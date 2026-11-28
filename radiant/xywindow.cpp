@@ -978,6 +978,12 @@ void XYWnd::constructContextMenu(){
 		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget );
 	} );
 
+	QMenu* displayMenu = new QMenu( "Display", m_mnuDrop );
+	m_mnuDrop->addMenu( displayMenu );
+	create_check_menu_item_with_mnemonic( displayMenu, "Colorize selection", "ColorizeSelection" );
+	create_check_menu_item_with_mnemonic( displayMenu, "Show wireframe", "ShowWireframe" );
+	create_check_menu_item_with_mnemonic( displayMenu, "display vertex colors", "DisplayVertexColors" );
+
 	QMenu* newEntityMenu = new EntityMenu( "New Entity" );
 	m_mnuDrop->addMenu( newEntityMenu );
 	QObject::connect( newEntityMenu, &QMenu::triggered, entitycreate_activated ); //will receive submenu actions too

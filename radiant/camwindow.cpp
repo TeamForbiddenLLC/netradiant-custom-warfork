@@ -160,6 +160,7 @@ struct camwindow_globals_private_t
 	int m_strafeMode = 3;
 	bool m_bFaceWire = true;
 	bool m_bFaceFill = true;
+	bool m_bShowWireframe = false;
 	bool m_displayVertexColors = true;
 	int m_MSAA = 8;
 	bool m_bShowWorkzone = true;
@@ -1963,6 +1964,31 @@ void ShowSize3dToggle(){
 	}
 }
 
+ToggleItem g_display_vertex_colors( BoolExportCaller( g_camwindow_globals_private.m_displayVertexColors ) );
+void DisplayVertexColorsToggle(){
+	g_camwindow_globals_private.m_displayVertexColors ^= 1;
+	g_display_vertex_colors.update();
+	UpdateAllWindows();
+}
+
+ToggleItem g_colorize_selection( BoolExportCaller( g_camwindow_globals_private.m_bFaceFill ) );
+void ColorizeSelectionToggle(){
+	g_camwindow_globals_private.m_bFaceFill ^= 1;
+	g_colorize_selection.update();
+	if ( g_camwnd != 0 ) {
+		CamWnd_Update( *g_camwnd );
+	}
+}
+
+ToggleItem g_show_wireframe( BoolExportCaller( g_camwindow_globals_private.m_bShowWireframe ) );
+void ShowWireframeToggle(){
+	g_camwindow_globals_private.m_bShowWireframe ^= 1;
+	g_show_wireframe.update();
+	if ( g_camwnd != 0 ) {
+		CamWnd_Update( *g_camwnd );
+	}
+}
+
 void CamWnd::Cam_Draw(){
 //		globalOutputStream() << "Cam_Draw()\n";
 
@@ -2070,9 +2096,11 @@ void CamWnd::Cam_Draw(){
 //	}
 
 	{
+		const bool showWireOverlay = m_Camera.draw_mode == cd_texture_plus_wire
+		                             || ( g_camwindow_globals_private.m_bShowWireframe && m_Camera.draw_mode != cd_wire );
 		CamRenderer renderer( globalstate,
 		                      g_camwindow_globals_private.m_bFaceWire ? m_state_facewire : 0,
-		                      m_Camera.draw_mode == cd_texture_plus_wire ? m_state_wire : 0,
+		                      showWireOverlay ? m_state_wire : 0,
 		                      m_state_select0,
 		                      g_camwindow_globals_private.m_bFaceFill ? m_state_select1 : 0,
 		                      m_view.getViewer() );
@@ -2581,6 +2609,9 @@ void CamWnd_Construct(){
 	GlobalToggles_insert( "ShowStats", makeCallbackF( ShowStatsToggle ), ToggleItem::AddCallbackCaller( g_show_stats ) );
 	GlobalToggles_insert( "ShowWorkzone3d", makeCallbackF( ShowWorkzone3dToggle ), ToggleItem::AddCallbackCaller( g_show_workzone3d ) );
 	GlobalToggles_insert( "ShowSize3d", makeCallbackF( ShowSize3dToggle ), ToggleItem::AddCallbackCaller( g_show_size3d ) );
+	GlobalToggles_insert( "DisplayVertexColors", makeCallbackF( DisplayVertexColorsToggle ), ToggleItem::AddCallbackCaller( g_display_vertex_colors ) );
+	GlobalToggles_insert( "ColorizeSelection", makeCallbackF( ColorizeSelectionToggle ), ToggleItem::AddCallbackCaller( g_colorize_selection ) );
+	GlobalToggles_insert( "ShowWireframe", makeCallbackF( ShowWireframeToggle ), ToggleItem::AddCallbackCaller( g_show_wireframe ) );
 
 	GlobalPreferenceSystem().registerPreference( "ShowStats", BoolImportStringCaller( g_camwindow_globals.m_showStats ), BoolExportStringCaller( g_camwindow_globals.m_showStats ) );
 	GlobalPreferenceSystem().registerPreference( "ShowWorkzone3d", BoolImportStringCaller( g_camwindow_globals_private.m_bShowWorkzone ), BoolExportStringCaller( g_camwindow_globals_private.m_bShowWorkzone ) );
@@ -2601,6 +2632,7 @@ void CamWnd_Construct(){
 	GlobalPreferenceSystem().registerPreference( "StrafeMode", IntImportStringCaller( g_camwindow_globals_private.m_strafeMode ), IntExportStringCaller( g_camwindow_globals_private.m_strafeMode ) );
 	GlobalPreferenceSystem().registerPreference( "CameraFaceWire", BoolImportStringCaller( g_camwindow_globals_private.m_bFaceWire ), BoolExportStringCaller( g_camwindow_globals_private.m_bFaceWire ) );
 	GlobalPreferenceSystem().registerPreference( "CameraFaceFill", BoolImportStringCaller( g_camwindow_globals_private.m_bFaceFill ), BoolExportStringCaller( g_camwindow_globals_private.m_bFaceFill ) );
+	GlobalPreferenceSystem().registerPreference( "CameraShowWireframe", BoolImportStringCaller( g_camwindow_globals_private.m_bShowWireframe ), BoolExportStringCaller( g_camwindow_globals_private.m_bShowWireframe ) );
 	GlobalPreferenceSystem().registerPreference( "CameraDisplayVertexColors", BoolImportStringCaller( g_camwindow_globals_private.m_displayVertexColors ), BoolExportStringCaller( g_camwindow_globals_private.m_displayVertexColors ) );
 	GlobalPreferenceSystem().registerPreference( "3DZoomInToPointer", BoolImportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ) );
 	GlobalPreferenceSystem().registerPreference( "fieldOfView", FloatImportStringCaller( camera_t::fieldOfView ), FloatExportStringCaller( camera_t::fieldOfView ) );
