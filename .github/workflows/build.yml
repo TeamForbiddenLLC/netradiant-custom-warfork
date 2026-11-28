@@ -3,7 +3,7 @@ name: build
 on: [workflow_dispatch]
 
 env:
-  MAKEBSP_RELEASE: '0.8.5'
+  MAKEBSP_RELEASE: '0.8.6'
 
 jobs:
   windows-msys:

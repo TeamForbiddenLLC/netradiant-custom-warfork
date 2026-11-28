@@ -982,6 +982,7 @@ void XYWnd::constructContextMenu(){
 	m_mnuDrop->addMenu( displayMenu );
 	create_check_menu_item_with_mnemonic( displayMenu, "Colorize selection", "ColorizeSelection" );
 	create_check_menu_item_with_mnemonic( displayMenu, "Show wireframe", "ShowWireframe" );
+	create_check_menu_item_with_mnemonic( displayMenu, "Show light radii", "ShowLightRadiuses" );
 	create_check_menu_item_with_mnemonic( displayMenu, "display vertex colors", "DisplayVertexColors" );
 
 	QMenu* newEntityMenu = new EntityMenu( "New Entity" );

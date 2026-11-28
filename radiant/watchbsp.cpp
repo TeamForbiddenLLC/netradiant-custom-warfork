@@ -616,7 +616,8 @@ void CWatchBSP::DoEBeginStep(){
 	m_timeout_timer.start();
 
 	if ( !m_bBSPPlugin ) {
-		globalOutputStream() << "=== running build command ===\n"
+		globalOutputStream() << '\n'
+		                     << "=== running build command ===\n"
 		                     << m_commands[m_iCurrentStep] << '\n';
 
 		if ( !Q_Exec( nullptr, const_cast<char*>( m_commands[m_iCurrentStep].c_str() ), nullptr, true, false ) ) {
