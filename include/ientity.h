@@ -68,6 +68,8 @@ public:
 	virtual void setKeyValue( const char* key, const char* value ) = 0;
 	virtual const char* getKeyValue( const char* key ) const = 0;
 	virtual bool hasKeyValue( const char* key ) const = 0;
+	virtual bool editorHideColor() const = 0;
+	virtual void setEditorHideColor( bool hideColor ) = 0;
 	virtual bool isContainer() const = 0;
 	virtual void attach( Observer& observer ) = 0;
 	virtual void detach( Observer& observer ) = 0;
@@ -132,7 +134,7 @@ inline const char* Entity_getColourValue( const Entity& entity ){
 
 inline bool path_getVertexColor( const scene::Path& path, Vector3& colour ){
 	Entity* entity = path_getEntity( path );
-	if ( entity == 0 || !string_parse_colour( entity->getKeyValue( "vertexcolor" ), colour ) ) {
+	if ( entity == 0 || entity->editorHideColor() || !string_parse_colour( entity->getKeyValue( "vertexcolor" ), colour ) ) {
 		return false;
 	}
 

@@ -409,7 +409,9 @@ private:
 	typedef UnsortedSet<Observer*, true> Observers;
 	Observers m_observers;
 
+	bool m_editorHideColor = false;
 	ObservedUndoableObject<KeyValues> m_undo;
+	ObservedUndoableObject<bool> m_editorHideColorUndo;
 	bool m_instanced;
 
 	bool m_observerMutex;
@@ -504,6 +506,7 @@ public:
 	EntityKeyValues( EntityClass* eclass ) :
 		m_eclass( eclass ),
 		m_undo( m_keyValues, UndoImportCaller( *this ) ),
+		m_editorHideColorUndo( m_editorHideColor, EditorHideColorImportCaller( *this ) ),
 		m_instanced( false ),
 		m_observerMutex( false ),
 		m_isContainer( !eclass->fixedsize ){
@@ -511,7 +514,9 @@ public:
 	EntityKeyValues( const EntityKeyValues& other ) :
 		Entity( other ),
 		m_eclass( &other.getEntityClass() ),
+		m_editorHideColor( other.m_editorHideColor ),
 		m_undo( m_keyValues, UndoImportCaller( *this ) ),
+		m_editorHideColorUndo( m_editorHideColor, EditorHideColorImportCaller( *this ) ),
 		m_instanced( false ),
 		m_observerMutex( false ),
 		m_isContainer( other.m_isContainer ){
@@ -552,6 +557,13 @@ public:
 	}
 	typedef MemberCaller<EntityKeyValues, void(const KeyValues&), &EntityKeyValues::importState> UndoImportCaller;
 
+	void importEditorHideColorState( const bool& hideColor ){
+		m_editorHideColor = hideColor;
+		m_entityKeyValueChanged();
+		SceneChangeNotify();
+	}
+	typedef MemberCaller<EntityKeyValues, void(const bool&), &EntityKeyValues::importEditorHideColorState> EditorHideColorImportCaller;
+
 	void attach( Observer& observer ) override {
 		ASSERT_MESSAGE( !m_observerMutex, "observer cannot be attached during iteration" );
 		m_observers.push_back( &observer );
@@ -590,12 +602,14 @@ public:
 		m_instanced = true;
 		forEachKeyValue_instanceAttach( map );
 		m_undo.instanceAttach( map );
+		m_editorHideColorUndo.instanceAttach( map );
 	}
 	void instanceDetach( MapFile* map ){
 		if ( m_counter != 0 ) {
 			m_counter->decrement();
 		}
 
+		m_editorHideColorUndo.instanceDetach( map );
 		m_undo.instanceDetach( map );
 		forEachKeyValue_instanceDetach( map );
 		m_instanced = false;
@@ -635,6 +649,17 @@ public:
 	}
 	bool hasKeyValue( const char* key ) const override {
 		return find( key ).has_value();
+	}
+	bool editorHideColor() const override {
+		return m_editorHideColor;
+	}
+	void setEditorHideColor( bool hideColor ) override {
+		if ( m_editorHideColor != hideColor ) {
+			m_editorHideColorUndo.save();
+			m_editorHideColor = hideColor;
+			m_entityKeyValueChanged();
+			SceneChangeNotify();
+		}
 	}
 
 	bool isContainer() const override {

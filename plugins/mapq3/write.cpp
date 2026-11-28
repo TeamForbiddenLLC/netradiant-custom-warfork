@@ -49,6 +49,14 @@ void Layer_Write( const Layer *layer, int& currentLayer, TokenWriter& writer ){
 	}
 }
 
+void EntityEditorHideColor_Write( const Entity& entity, TokenWriter& writer ){
+	if( entity.editorHideColor() ){
+		writer.writeToken( "//@$&" );
+		writer.writeToken( "editor_hidecolor" );
+		writer.nextLine();
+	}
+}
+
 
 inline MapExporter* Node_getMapExporter( scene::Node& node ){
 	return NodeTypeCast<MapExporter>::cast( node );
@@ -109,6 +117,7 @@ public:
 			m_writer.nextLine();
 
 			Layer_Write( node.m_layer, m_currentLayer, m_writer );
+			EntityEditorHideColor_Write( *entity, m_writer );
 
 			m_writer.writeToken( "{" );
 			m_writer.nextLine();

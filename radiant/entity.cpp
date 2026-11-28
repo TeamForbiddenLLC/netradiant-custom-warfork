@@ -49,6 +49,8 @@
 #include "patchmanip.h"
 #include "filterbar.h"
 
+#include <set>
+
 
 struct entity_globals_t
 {
@@ -167,6 +169,27 @@ public:
 
 void Scene_EntitySetKeyValue_Selected( const char* key, const char* value ){
 	GlobalSceneGraph().traverse( EntitySetKeyValueSelected( key, value ) );
+}
+
+void Scene_EntitySetEditorHideColor_Selected( bool hideColor ){
+	class EntitySetEditorHideColor : public SelectionSystem::Visitor
+	{
+		const bool m_hideColor;
+		mutable std::set<Entity*> m_visited;
+	public:
+		explicit EntitySetEditorHideColor( bool hideColor ) : m_hideColor( hideColor ){
+		}
+		void visit( scene::Instance& instance ) const override {
+			Entity* entity = path_getEntity( instance.path() );
+			if ( entity != 0 && m_visited.insert( entity ).second ) {
+				entity->setEditorHideColor( m_hideColor );
+			}
+		}
+	} visitor( hideColor );
+
+	const auto command = StringStream<64>( "entitySetEditorHideColor ", hideColor ? "1" : "0" );
+	UndoableCommand undo( command );
+	GlobalSelectionSystem().foreachSelected( visitor );
 }
 
 void Scene_EntitySetClassname_Selected( const char* classname ){

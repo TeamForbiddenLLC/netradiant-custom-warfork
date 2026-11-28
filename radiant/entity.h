@@ -28,6 +28,7 @@
 void Entity_createFromSelection( const char* name, const Vector3& origin );
 
 void Scene_EntitySetKeyValue_Selected( const char* key, const char* value );
+void Scene_EntitySetEditorHideColor_Selected( bool hideColor );
 void Scene_EntitySetClassname_Selected( const char* classname );
 
 

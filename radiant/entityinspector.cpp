@@ -99,6 +99,28 @@ const char* SelectedEntity_getValueForKey( const char* key ){
 	return "";
 }
 
+bool SelectedEntity_getEditorHideColor(){
+	class Visitor : public SelectionSystem::Visitor
+	{
+		mutable bool m_hideColor = false;
+		mutable bool m_found = false;
+	public:
+		bool value() const {
+			return m_hideColor;
+		}
+		void visit( scene::Instance& instance ) const override {
+			if ( !m_found ) {
+				if ( Entity* entity = path_getEntity( instance.path() ) ) {
+					m_hideColor = entity->editorHideColor();
+					m_found = true;
+				}
+			}
+		}
+	} visitor;
+	GlobalSelectionSystem().foreachSelected( visitor );
+	return visitor.value();
+}
+
 void Scene_EntitySetKeyValue_Selected_Undoable( const char* key, const char* value ){
 	const auto command = StringStream( "entitySetKeyValue -key ", Quoted( key ), " -value ", Quoted( value ) );
 	UndoableCommand undo( command );
@@ -179,6 +201,29 @@ public:
 		m_check->setChecked( atoi( value ) != 0 ); // atoi( empty ) is also 0
 	}
 	typedef MemberCaller<BooleanAttribute, void(), &BooleanAttribute::update> UpdateCaller;
+};
+
+class EditorHideColorAttribute final : public EntityAttribute
+{
+	QCheckBox* m_check;
+public:
+	EditorHideColorAttribute() :
+		m_check( new QCheckBox ){
+		QObject::connect( m_check, &QAbstractButton::clicked, [this](){ apply(); } );
+		update();
+	}
+	QWidget* getWidget() const override {
+		return m_check;
+	}
+	void release() override {
+		delete this;
+	}
+	void apply(){
+		Scene_EntitySetEditorHideColor_Selected( m_check->isChecked() );
+	}
+	void update() override {
+		m_check->setChecked( SelectedEntity_getEditorHideColor() );
+	}
 };
 
 
@@ -972,6 +1017,18 @@ public:
 
 typedef Static<EntityAttributeFactory> GlobalEntityAttributeFactory;
 
+bool EntityInspector_hasColorVisualization( const EntityClass& eclass ){
+	if ( classname_equal( eclass.name(), "light" ) || g_selectedKeyValues.contains( "vertexcolor" ) ) {
+		return true;
+	}
+	for ( const auto& attribute : eclass.m_attributes ) {
+		if ( string_equal( attribute.first.c_str(), "vertexcolor" ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void EntityInspector_setEntityClass( EntityClass *eclass ){
 	EntityClassList_selectEntityClass( eclass );
 	SpawnFlags_setEntityClass( eclass );
@@ -993,6 +1050,15 @@ void EntityInspector_setEntityClass( EntityClass *eclass ){
 				g_entityAttributes.push_back( attribute );
 				EntityInspector_appendAttribute( pair, *g_entityAttributes.back() );
 			}
+		}
+
+		if ( EntityInspector_hasColorVisualization( *eclass ) ) {
+			auto *attribute = new EditorHideColorAttribute();
+			g_entityAttributes.push_back( attribute );
+			const EntityClassAttributePair pair( CopiedString( "editor_hidecolor" ),
+				EntityClassAttribute( "boolean", "Hide Color", "",
+					"Disable this entity's color visualization in the 3D view." ) );
+			EntityInspector_appendAttribute( pair, *attribute );
 		}
 	}
 }

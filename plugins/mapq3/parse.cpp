@@ -208,6 +208,20 @@ NodeSmartReference Entity_parseTokens( Tokeniser& tokeniser, EntityCreator& enti
 	return g_nullNode;
 }
 
+bool read_editorHideColor( Tokeniser& tokeniser, bool& hideColor ){
+	const char* token = tokeniser.getToken();
+	if ( token == nullptr ) {
+		return false;
+	}
+	if ( !string_equal( token, "editor_hidecolor" ) ) {
+		tokeniser.ungetToken();
+		return true;
+	}
+	hideColor = true;
+	Tokeniser_skipToNextLine( tokeniser );
+	return true;
+}
+
 void Map_Read( scene::Node& root, Tokeniser& tokeniser, EntityCreator& entityTable, const PrimitiveParser& parser ){
 	LayersParser layersParser( root );
 	if( !layersParser.read_layers( tokeniser ) ){
@@ -220,7 +234,8 @@ void Map_Read( scene::Node& root, Tokeniser& tokeniser, EntityCreator& entityTab
 	for (;; )
 	{
 		tokeniser.nextLine();
-		if ( !layersParser.read_layer( tokeniser ) || !tokeniser.getToken() ) { // { or 0
+		bool editorHideColor = false;
+		if ( !layersParser.read_layer( tokeniser ) || !read_editorHideColor( tokeniser, editorHideColor ) || !tokeniser.getToken() ) { // { or 0
 			break;
 		}
 		Layer *entityLayer = layersParser.getCurrentLayer();
@@ -232,6 +247,7 @@ void Map_Read( scene::Node& root, Tokeniser& tokeniser, EntityCreator& entityTab
 			return;
 		}
 
+		Node_getEntity( entity )->setEditorHideColor( editorHideColor );
 		Node_getTraversable( root )->insert( entity );
 		if( !Node_getEntity( entity )->isContainer() )
 			entity.get().m_layer = entityLayer;

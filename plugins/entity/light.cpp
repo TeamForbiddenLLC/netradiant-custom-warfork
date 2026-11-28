@@ -1420,17 +1420,18 @@ public:
 	mutable Matrix4 m_projectionOrientation;
 
 	void renderSolid( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld, bool selected ) const {
-		renderer.SetState( g_lightColorize
+		const bool hideColor = m_entity.editorHideColor();
+		renderer.SetState( g_lightColorize && !hideColor
 		                   ? m_colour.state()
 		                   : m_entity.getEntityClass().m_state_wire, Renderer::eWireframeOnly );
-		renderer.SetState( m_colour.state(), Renderer::eFullMaterials );
+		renderer.SetState( hideColor ? m_entity.getEntityClass().m_state_fill : m_colour.state(), Renderer::eFullMaterials );
 		renderer.addRenderable( *this, localToWorld );
 
 		if( selected ){
 			if ( g_lightType != LIGHTTYPE_DOOM3 ) {
 				if ( g_lightRadii && !m_entity.hasKeyValue( "target" ) ) {
 					if ( renderer.getStyle() == Renderer::eFullMaterials ) {
-						renderer.SetState( m_colour.state_additive(), Renderer::eFullMaterials );
+						renderer.SetState( hideColor ? m_entity.getEntityClass().m_state_fill : m_colour.state_additive(), Renderer::eFullMaterials );
 						renderer.Highlight( Renderer::ePrimitive, false );
 						renderer.Highlight( Renderer::eFace, false );
 						renderer.addRenderable( m_radii_fill, localToWorld );
@@ -1616,7 +1617,7 @@ public:
 		return m_doom3Radius.m_center;
 	}
 	const Vector3& colour() const {
-		return m_colour.m_colour;
+		return m_entity.editorHideColor() ? m_entity.getEntityClass().color : m_colour.m_colour;
 	}
 
 	bool isProjected() const {
