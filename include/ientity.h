@@ -134,7 +134,7 @@ inline const char* Entity_getColourValue( const Entity& entity ){
 
 inline bool path_getVertexColor( const scene::Path& path, Vector3& colour ){
 	Entity* entity = path_getEntity( path );
-	if ( entity == 0 || entity->editorHideColor() || !string_parse_colour( entity->getKeyValue( "vertexcolor" ), colour ) ) {
+	if ( entity == 0 || !string_parse_colour( entity->getKeyValue( "vertexcolor" ), colour ) ) {
 		return false;
 	}
 

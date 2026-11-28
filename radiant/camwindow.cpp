@@ -160,6 +160,7 @@ struct camwindow_globals_private_t
 	int m_strafeMode = 3;
 	bool m_bFaceWire = true;
 	bool m_bFaceFill = true;
+	bool m_displayVertexColors = true;
 	int m_MSAA = 8;
 	bool m_bShowWorkzone = true;
 	bool m_bShowSize = true;
@@ -1887,7 +1888,7 @@ public:
 		m_state_stack.back().m_lights = &lights;
 	}
 	void SetColour( const Vector3& colour ) override {
-		if ( ( m_globalstate & RENDER_FILL ) != 0 ) {
+		if ( g_camwindow_globals_private.m_displayVertexColors && ( m_globalstate & RENDER_FILL ) != 0 ) {
 			m_state_stack.back().m_colour = colour;
 			m_state_stack.back().m_tinted = true;
 		}
@@ -2455,6 +2456,11 @@ void Camera_constructPreferences( PreferencesPage& page ){
 	    BoolExportCaller( g_camwindow_globals_private.m_bFaceFill )
 	);
 	page.appendCheckBox(
+	    "", "display vertex colors",
+	    BoolImportCaller( g_camwindow_globals_private.m_displayVertexColors ),
+	    BoolExportCaller( g_camwindow_globals_private.m_displayVertexColors )
+	);
+	page.appendCheckBox(
 	    "", "Selected faces wire",
 	    BoolImportCaller( g_camwindow_globals_private.m_bFaceWire ),
 	    BoolExportCaller( g_camwindow_globals_private.m_bFaceWire )
@@ -2595,6 +2601,7 @@ void CamWnd_Construct(){
 	GlobalPreferenceSystem().registerPreference( "StrafeMode", IntImportStringCaller( g_camwindow_globals_private.m_strafeMode ), IntExportStringCaller( g_camwindow_globals_private.m_strafeMode ) );
 	GlobalPreferenceSystem().registerPreference( "CameraFaceWire", BoolImportStringCaller( g_camwindow_globals_private.m_bFaceWire ), BoolExportStringCaller( g_camwindow_globals_private.m_bFaceWire ) );
 	GlobalPreferenceSystem().registerPreference( "CameraFaceFill", BoolImportStringCaller( g_camwindow_globals_private.m_bFaceFill ), BoolExportStringCaller( g_camwindow_globals_private.m_bFaceFill ) );
+	GlobalPreferenceSystem().registerPreference( "CameraDisplayVertexColors", BoolImportStringCaller( g_camwindow_globals_private.m_displayVertexColors ), BoolExportStringCaller( g_camwindow_globals_private.m_displayVertexColors ) );
 	GlobalPreferenceSystem().registerPreference( "3DZoomInToPointer", BoolImportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ) );
 	GlobalPreferenceSystem().registerPreference( "fieldOfView", FloatImportStringCaller( camera_t::fieldOfView ), FloatExportStringCaller( camera_t::fieldOfView ) );
 	//.  HACK: always show camera from start to have at least one ogl viewport shown = ogl initialized; otherwise loading map = loading textures = crash

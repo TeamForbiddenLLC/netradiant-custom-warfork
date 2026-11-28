@@ -1018,7 +1018,7 @@ public:
 typedef Static<EntityAttributeFactory> GlobalEntityAttributeFactory;
 
 bool EntityInspector_hasColorVisualization( const EntityClass& eclass ){
-	if ( classname_equal( eclass.name(), "light" ) || g_selectedKeyValues.contains( "vertexcolor" ) ) {
+	if ( g_selectedKeyValues.contains( "vertexcolor" ) ) {
 		return true;
 	}
 	for ( const auto& attribute : eclass.m_attributes ) {

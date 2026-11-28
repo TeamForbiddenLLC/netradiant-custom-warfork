@@ -1473,7 +1473,10 @@ public:
 		renderer.Highlight( Renderer::ePrimitiveWire );
 
 		Vector3 vertexColor;
-		const bool tinted = path_getVertexColor( path(), vertexColor );
+		Entity* entity = path_getEntity( path() );
+		const bool tinted = entity != 0
+		                     && !entity->editorHideColor()
+		                     && path_getVertexColor( path(), vertexColor );
 		if ( tinted ) {
 			renderer.SetColour( vertexColor );
 		}
