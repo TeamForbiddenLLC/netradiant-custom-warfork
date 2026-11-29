@@ -312,6 +312,8 @@ public:
 };
 
 filter_entity_classname g_filter_entity_func_group( "func_group" );
+filter_entity_classname g_filter_entity_func_trisoup( "func_trisoup" );
+filter_entity_classname g_filter_entity_func_trim( "func_trim" );
 filter_entity_classgroup g_filter_entity_func_detail( "func_detail" );
 filter_entity_classname g_filter_entity_light( "light" );
 filter_entity_classgroup g_filter_entity_trigger( "trigger_" );
@@ -379,6 +381,8 @@ filter_entity_point g_filter_entity_point;
 void Entity_InitFilters(){
 	add_entity_filter( g_filter_entity_world, EXCLUDE_WORLD );
 	add_entity_filter( g_filter_entity_func_group, EXCLUDE_FUNC_GROUPS );
+	add_entity_filter( g_filter_entity_func_trisoup, EXCLUDE_FUNC_GROUPS );
+	add_entity_filter( g_filter_entity_func_trim, EXCLUDE_FUNC_TRIMS );
 	if( string_equal( GlobalRadiant().getRequiredGameDescriptionKeyValue( "brushtypes" ), "quake" ) ){
 		add_entity_filter( g_filter_entity_func_detail, EXCLUDE_DETAILS );
 		add_entity_filter( g_filter_entity_not_func_detail, EXCLUDE_STRUCTURAL );

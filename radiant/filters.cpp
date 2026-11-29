@@ -193,6 +193,7 @@ void Filters_constructMenu( QMenu* menu ){
 		create_check_menu_item_with_mnemonic( menu, "Decals", "FilterDecals" );
 	}
 	create_check_menu_item_with_mnemonic( menu, "FuncGroups", "FilterFuncGroups" );
+	create_check_menu_item_with_mnemonic( menu, "FuncTrims", "FilterFuncTrims" );
 	create_check_menu_item_with_mnemonic( menu, "Point Entities", "FilterPointEntities" );
 	create_check_menu_item_with_mnemonic( menu, "Sky", "FilterSky" );
 	// filter manipulation
@@ -246,6 +247,7 @@ void ConstructFilters(){
 		add_filter_command( EXCLUDE_DECALS, "FilterDecals", QKeySequence( "Shift+D" ) );
 	}
 	add_filter_command( EXCLUDE_FUNC_GROUPS, "FilterFuncGroups" );
+	add_filter_command( EXCLUDE_FUNC_TRIMS, "FilterFuncTrims" );
 	add_filter_command( EXCLUDE_POINT_ENT, "FilterPointEntities" );
 	add_filter_command( EXCLUDE_SKY, "FilterSky" );
 

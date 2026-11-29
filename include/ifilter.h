@@ -50,6 +50,7 @@ enum
 	EXCLUDE_POINT_ENT        = 0x00400000,
 	EXCLUDE_SKY              = 0x00800000,
 	EXCLUDE_SKIP             = 0x01000000,
+	EXCLUDE_FUNC_TRIMS       = 0x02000000,
 };
 
 class Filter
