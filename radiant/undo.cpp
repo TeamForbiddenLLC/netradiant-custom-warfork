@@ -174,18 +174,19 @@ class RadiantUndoSystem final : public UndoSystem
 			}
 			m_pending = new Operation( command );
 		}
-		bool finish( const char* command ){
+		bool finish( const char* command, bool forceOperation ){
 			if ( m_pending != 0 ) {
-				delete m_pending;
+				if ( !forceOperation ) {
+					delete m_pending;
+					m_pending = 0;
+					return false;
+				}
+				m_stack.push_back( m_pending );
 				m_pending = 0;
-				return false;
 			}
-			else
-			{
-				ASSERT_MESSAGE( !m_stack.empty(), "undo stack empty" );
-				m_stack.back()->m_command = command;
-				return true;
-			}
+			ASSERT_MESSAGE( !m_stack.empty(), "undo stack empty" );
+			m_stack.back()->m_command = command;
+			return true;
 		}
 		void save( Undoable* undoable ){
 			if ( m_pending != 0 ) {
@@ -236,7 +237,7 @@ class RadiantUndoSystem final : public UndoSystem
 	Trackers m_trackers;
 public:
 	RadiantUndoSystem()
-		: m_undo_levels( 512 ){
+		: m_undo_levels( 1024 ){
 	}
 	~RadiantUndoSystem(){
 		clear();
@@ -272,8 +273,8 @@ public:
 		m_undo_stack.start( "unnamedCommand" );
 		mark_undoables( &m_undo_stack );
 	}
-	bool finishUndo( const char* command ){
-		bool changed = m_undo_stack.finish( command );
+	bool finishUndo( const char* command, bool forceOperation = false ){
+		bool changed = m_undo_stack.finish( command, forceOperation );
 		mark_undoables( 0 );
 		return changed;
 	}
@@ -281,8 +282,8 @@ public:
 		m_redo_stack.start( "unnamedCommand" );
 		mark_undoables( &m_redo_stack );
 	}
-	bool finishRedo( const char* command ){
-		bool changed = m_redo_stack.finish( command );
+	bool finishRedo( const char* command, bool forceOperation = false ){
+		bool changed = m_redo_stack.finish( command, forceOperation );
 		mark_undoables( 0 );
 		return changed;
 	}
@@ -295,7 +296,8 @@ public:
 		trackersBegin();
 	}
 	void finish( const char* command ) override {
-		if ( finishUndo( command ) ) {
+		const bool trackedChange = trackersFinish();
+		if ( finishUndo( command, trackedChange ) ) {
 			globalOutputStream() << command << '\n';
 		}
 	}
@@ -311,7 +313,7 @@ public:
 			startRedo();
 			trackersUndo();
 			operation->m_snapshot.restore();
-			finishRedo( operation->m_command.c_str() );
+			finishRedo( operation->m_command.c_str(), true );
 			m_undo_stack.pop_back();
 		}
 	}
@@ -327,7 +329,7 @@ public:
 			startUndo();
 			trackersRedo();
 			operation->m_snapshot.restore();
-			finishUndo( operation->m_command.c_str() );
+			finishUndo( operation->m_command.c_str(), true );
 			m_redo_stack.pop_back();
 		}
 	}
@@ -356,6 +358,14 @@ public:
 		{
 			tr->begin();
 		}
+	}
+	bool trackersFinish() const {
+		bool changed = false;
+		for ( auto *tr : m_trackers )
+		{
+			changed |= tr->finish();
+		}
+		return changed;
 	}
 	void trackersUndo() const {
 		for ( auto *tr : m_trackers )

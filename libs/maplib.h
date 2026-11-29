@@ -92,6 +92,9 @@ public:
 	void begin() override {
 		m_pending = Pending( &UndoFileChangeTracker::pushOperation );
 	}
+	bool finish() override {
+		return false;
+	}
 	void undo() override {
 		m_pending = Pending( &UndoFileChangeTracker::pop );
 	}
