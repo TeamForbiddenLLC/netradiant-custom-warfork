@@ -55,6 +55,9 @@
 #include "xywindow.h"
 #include "windowobservers.h"
 #include "renderstate.h"
+#include "stringio.h"
+
+#include <cmath>
 
 #include "timer.h"
 
@@ -146,6 +149,10 @@ void CameraMovedNotify(){
 }
 
 
+constexpr float kTextureBrightnessMin = 0.0f;
+constexpr float kTextureBrightnessMax = 1.0f;
+constexpr float kTextureBrightnessDefault = 0.90f;
+
 struct camwindow_globals_private_t
 {
 	int m_nMoveSpeed = 500;
@@ -162,12 +169,45 @@ struct camwindow_globals_private_t
 	bool m_bFaceFill = true;
 	bool m_bShowWireframe = false;
 	bool m_displayVertexColors = true;
+	float m_textureBrightness = kTextureBrightnessDefault;
 	int m_MSAA = 8;
 	bool m_bShowWorkzone = true;
 	bool m_bShowSize = true;
 };
 
 camwindow_globals_private_t g_camwindow_globals_private;
+
+float TextureBrightness_clamp( float value ){
+	if( !std::isfinite( value ) )
+		return kTextureBrightnessDefault;
+	if( value < kTextureBrightnessMin )
+		return kTextureBrightnessMin;
+	if( value > kTextureBrightnessMax )
+		return kTextureBrightnessMax;
+	return value;
+}
+
+void TextureBrightness_importString( const char* value ){
+	float parsed;
+	if( !string_parse_float( value, parsed ) ){
+		g_camwindow_globals_private.m_textureBrightness = kTextureBrightnessDefault;
+		return;
+	}
+	g_camwindow_globals_private.m_textureBrightness = TextureBrightness_clamp( parsed );
+}
+
+void TextureBrightness_importFloat( float value ){
+	g_camwindow_globals_private.m_textureBrightness = TextureBrightness_clamp( value );
+	SceneChangeNotify();
+}
+
+void TextureBrightness_exportFloat( const FloatImportCallback& importer ){
+	importer( g_camwindow_globals_private.m_textureBrightness );
+}
+
+typedef FreeCaller<void(const char*), TextureBrightness_importString> TextureBrightnessImportStringCaller;
+typedef FreeCaller<void(float), TextureBrightness_importFloat> TextureBrightnessImportFloatCaller;
+typedef FreeCaller<void(const FloatImportCallback&), TextureBrightness_exportFloat> TextureBrightnessExportFloatCaller;
 
 
 const Matrix4 g_opengl2radiant(
@@ -1834,13 +1874,14 @@ class CamRenderer : public Renderer
 {
 	struct state_type
 	{
-		state_type() : m_highlight( 0 ), m_state( 0 ), m_lights( 0 ), m_colour( 1, 1, 1 ), m_tinted( false ){
+		state_type() : m_highlight( 0 ), m_state( 0 ), m_lights( 0 ), m_colour( 1, 1, 1 ), m_tinted( false ), m_textureBrightness( false ){
 		}
 		unsigned int m_highlight;
 		Shader* m_state;
 		const LightList* m_lights;
 		Vector3 m_colour;
 		bool m_tinted;
+		bool m_textureBrightness;
 	};
 
 	std::vector<state_type> m_state_stack;
@@ -1898,6 +1939,12 @@ public:
 		m_state_stack.back().m_colour = Vector3( 1, 1, 1 );
 		m_state_stack.back().m_tinted = false;
 	}
+	void EnableTextureBrightness() override {
+		m_state_stack.back().m_textureBrightness = true;
+	}
+	void DisableTextureBrightness() override {
+		m_state_stack.back().m_textureBrightness = false;
+	}
 	void addRenderable( const OpenGLRenderable& renderable, const Matrix4& world ) override {
 		if ( m_state_stack.back().m_highlight & ePrimitive ) {
 			m_state_select0->addRenderable( renderable, world, m_state_stack.back().m_lights );
@@ -1912,7 +1959,22 @@ public:
 			m_state_facewire->addRenderable( renderable, world, m_state_stack.back().m_lights );
 		}
 
-		const Vector3* tint = m_state_stack.back().m_tinted ? &m_state_stack.back().m_colour : 0;
+		const bool textured = ( m_globalstate & RENDER_TEXTURE ) != 0;
+		const bool applyBrightness = textured && m_state_stack.back().m_textureBrightness;
+		Vector3 tintedColour( 1, 1, 1 );
+		const Vector3* tint = 0;
+		if ( m_state_stack.back().m_tinted || applyBrightness ) {
+			if ( m_state_stack.back().m_tinted ) {
+				tintedColour = m_state_stack.back().m_colour;
+			}
+			if ( applyBrightness ) {
+				const float brightness = g_camwindow_globals_private.m_textureBrightness;
+				tintedColour[0] *= brightness;
+				tintedColour[1] *= brightness;
+				tintedColour[2] *= brightness;
+			}
+			tint = &tintedColour;
+		}
 		m_state_stack.back().m_state->addRenderable( renderable, world, m_state_stack.back().m_lights, tint );
 	}
 
@@ -2488,6 +2550,14 @@ void Camera_constructPreferences( PreferencesPage& page ){
 	    BoolImportCaller( g_camwindow_globals_private.m_displayVertexColors ),
 	    BoolExportCaller( g_camwindow_globals_private.m_displayVertexColors )
 	);
+	page.appendSpinner(
+	    "Texture brightness",
+	    kTextureBrightnessMin,
+	    kTextureBrightnessMax,
+	    FloatImportCallback( TextureBrightnessImportFloatCaller() ),
+	    FloatExportCallback( TextureBrightnessExportFloatCaller() ),
+	    2
+	);
 	page.appendCheckBox(
 	    "", "Selected faces wire",
 	    BoolImportCaller( g_camwindow_globals_private.m_bFaceWire ),
@@ -2536,7 +2606,6 @@ void Camera_registerPreferencesPage(){
 }
 
 #include "preferencesystem.h"
-#include "stringio.h"
 #include "dialog.h"
 
 typedef FreeCaller<void(bool), CamWnd_Move_Discrete_Import> CamWndMoveDiscreteImportCaller;
@@ -2634,6 +2703,7 @@ void CamWnd_Construct(){
 	GlobalPreferenceSystem().registerPreference( "CameraFaceFill", BoolImportStringCaller( g_camwindow_globals_private.m_bFaceFill ), BoolExportStringCaller( g_camwindow_globals_private.m_bFaceFill ) );
 	GlobalPreferenceSystem().registerPreference( "CameraShowWireframe", BoolImportStringCaller( g_camwindow_globals_private.m_bShowWireframe ), BoolExportStringCaller( g_camwindow_globals_private.m_bShowWireframe ) );
 	GlobalPreferenceSystem().registerPreference( "CameraDisplayVertexColors", BoolImportStringCaller( g_camwindow_globals_private.m_displayVertexColors ), BoolExportStringCaller( g_camwindow_globals_private.m_displayVertexColors ) );
+	GlobalPreferenceSystem().registerPreference( "TextureBrightness", TextureBrightnessImportStringCaller(), FloatExportStringCaller( g_camwindow_globals_private.m_textureBrightness ) );
 	GlobalPreferenceSystem().registerPreference( "3DZoomInToPointer", BoolImportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ) );
 	GlobalPreferenceSystem().registerPreference( "fieldOfView", FloatImportStringCaller( camera_t::fieldOfView ), FloatExportStringCaller( camera_t::fieldOfView ) );
 	//.  HACK: always show camera from start to have at least one ogl viewport shown = ogl initialized; otherwise loading map = loading textures = crash

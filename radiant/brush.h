@@ -3622,6 +3622,7 @@ public:
 		const bool tinted = entity != 0
 		                     && !entity->editorHideColor()
 		                     && path_getVertexColor( path(), vertexColor );
+		renderer.EnableTextureBrightness();
 		if ( tinted ) {
 			renderer.SetColour( vertexColor );
 		}
@@ -3635,6 +3636,7 @@ public:
 		if ( tinted ) {
 			renderer.ClearColour();
 		}
+		renderer.DisableTextureBrightness();
 
 		renderComponentsSelected( renderer, volume, localToWorld );
 	}

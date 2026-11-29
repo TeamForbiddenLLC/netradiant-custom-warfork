@@ -59,6 +59,10 @@ public:
 	virtual void ClearColour(){
 	}
 	virtual void addRenderable( const OpenGLRenderable& renderable, const Matrix4& world ) = 0;
+	virtual void EnableTextureBrightness(){
+	}
+	virtual void DisableTextureBrightness(){
+	}
 };
 
 class VolumeTest;
