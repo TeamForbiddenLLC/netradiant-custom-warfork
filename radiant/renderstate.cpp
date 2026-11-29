@@ -1930,7 +1930,15 @@ void OpenGLShader::construct( const char* name ){
 			hiddenLine.m_depthfunc = GL_GREATER;
 			hiddenLine.m_linestipple_factor = 2;
 		}
-		else if ( string_equal( name + 1, "WIRE_OVERLAY" ) ) {
+		else if ( string_equal( name + 1, "MANIP_PLANE_WIRE_OPAQUE" ) ) {
+			state.m_colour = Vector4( 1, 1, 0, 1 );
+			state.m_state = RENDER_COLOURWRITE;
+			state.m_sort = OpenGLState::eSortGUI1;
+			state.m_linewidth = 2;
+		}
+		else if ( string_equal( name + 1, "WIRE_OVERLAY" )
+		    || string_equal( name + 1, "MANIP_WIRE_OVERLAY" ) ) {
+			const bool manipWire = string_equal( name + 1, "MANIP_WIRE_OVERLAY" );
 #if 0
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST;
 			state.m_sort = OpenGLState::eSortOverlayFirst;
@@ -1938,12 +1946,21 @@ void OpenGLShader::construct( const char* name ){
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST;
 			state.m_sort = OpenGLState::eSortGUI1;
 			state.m_depthfunc = GL_LEQUAL;
+			if( manipWire )
+				state.m_linewidth = 2;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
 			hiddenLine.m_depthfunc = GL_GREATER;
+			if( manipWire )
+				hiddenLine.m_linewidth = 2;
 #endif
+		}
+		else if ( string_equal( name + 1, "MANIP_WIRE_OPAQUE" ) ) {
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE;
+			state.m_sort = OpenGLState::eSortGUI1;
+			state.m_linewidth = 2;
 		}
 		else if ( string_equal( name + 1, "FLATSHADE_OVERLAY" ) ) {
 			state.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_OVERRIDE;
@@ -1954,6 +1971,10 @@ void OpenGLShader::construct( const char* name ){
 			hiddenLine.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_OVERRIDE | RENDER_POLYGONSTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
 			hiddenLine.m_depthfunc = GL_GREATER;
+		}
+		else if ( string_equal( name + 1, "MANIP_FILL_OPAQUE" ) ) {
+			state.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_OVERRIDE;
+			state.m_sort = OpenGLState::eSortGUI1;
 		}
 		else if ( string_equal( name + 1, "CLIPPER_OVERLAY" ) ) {
 			state.m_colour = Vector4( g_xywindow_globals.color_clipper, 1 );

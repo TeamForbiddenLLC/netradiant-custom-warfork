@@ -21,6 +21,8 @@
 
 #include "selection.h"
 
+#include <cmath>
+
 #include "selection_.h"
 #include "selection_render.h"
 #include "selection_volume.h"
@@ -59,6 +61,9 @@
 #include "grid.h"
 #include "brush.h"
 
+
+float g_manipulatorScale = 1.5f;
+bool g_manipulatorDepthOcclusion = false;
 
 #if defined( _DEBUG ) && !defined( _DEBUG_QUICKER )
 class test_quat
@@ -795,7 +800,30 @@ public:
 Shader* BuildManipulator::m_state_point;
 Shader* BuildManipulator::m_state_line;
 
+namespace
+{
+Shader* g_manipWireOccluded;
+Shader* g_manipWireOpaque;
+Shader* g_manipFillOccluded;
+Shader* g_manipFillOpaque;
+Shader* g_manipPlaneWireOccluded;
+Shader* g_manipPlaneWireOpaque;
+}
 
+void UpdateManipulatorShaderStates(){
+	Shader* wire = g_manipulatorDepthOcclusion ? g_manipWireOccluded : g_manipWireOpaque;
+	TranslateManipulator::m_state_wire =
+	RotateManipulator::m_state_outer =
+	SkewManipulator::m_state_wire =
+	BuildManipulator::m_state_line = wire;
+
+	Shader* fill = g_manipulatorDepthOcclusion ? g_manipFillOccluded : g_manipFillOpaque;
+	TranslateManipulator::m_state_fill =
+	ScaleManipulator::m_state_fill =
+	SkewManipulator::m_state_fill = fill;
+
+	DragManipulator::m_state_wire = g_manipulatorDepthOcclusion ? g_manipPlaneWireOccluded : g_manipPlaneWireOpaque;
+}
 
 class TransformOriginTranslatable
 {
@@ -868,7 +896,7 @@ public:
 	}
 
 	void render( Renderer& renderer, const VolumeTest& volume, const Matrix4& pivot2world ) override {
-		m_pivot.update( pivot2world, volume.GetModelview(), volume.GetProjection(), volume.GetViewport() );
+		m_pivot.update( pivot2world, volume.GetModelview(), volume.GetProjection(), volume.GetViewport(), g_manipulatorScale );
 
 		// temp hack
 		UpdateColours();
@@ -882,7 +910,7 @@ public:
 		if( g_modifiers != c_modifierNone )
 			return selectionChange( nullptr );
 
-		m_pivot.update( pivot2world, view.GetModelview(), view.GetProjection(), view.GetViewport() );
+		m_pivot.update( pivot2world, view.GetModelview(), view.GetProjection(), view.GetViewport(), g_manipulatorScale );
 
 		SelectionPool selector;
 		{
@@ -1293,7 +1321,7 @@ public:
 
 			if ( m_pivot_moving || movingOrigin ) {
 				Pivot2World pivot;
-				pivot.update( GetPivot2World(), view.GetModelview(), view.GetProjection(), view.GetViewport() );
+				pivot.update( GetPivot2World(), view.GetModelview(), view.GetProjection(), view.GetViewport(), 1.0f );
 
 				m_manip2pivot_start = matrix4_multiplied_by_matrix4( matrix4_full_inverse( m_pivot2world_start ), pivot.m_worldSpace );
 
@@ -1789,12 +1817,13 @@ public:
 		g_state_clipped = GlobalShaderCache().capture( "$DEBUG_CLIPPED" );
 #endif
 		m_state = GlobalShaderCache().capture( "$POINT" );
-		TranslateManipulator::m_state_wire =
-		RotateManipulator::m_state_outer =
-		SkewManipulator::m_state_wire =
-		BuildManipulator::m_state_line = GlobalShaderCache().capture( "$WIRE_OVERLAY" );
-		TranslateManipulator::m_state_fill =
-		SkewManipulator::m_state_fill = GlobalShaderCache().capture( "$FLATSHADE_OVERLAY" );
+		g_manipWireOccluded = GlobalShaderCache().capture( "$MANIP_WIRE_OVERLAY" );
+		g_manipWireOpaque = GlobalShaderCache().capture( "$MANIP_WIRE_OPAQUE" );
+		g_manipFillOccluded = GlobalShaderCache().capture( "$FLATSHADE_OVERLAY" );
+		g_manipFillOpaque = GlobalShaderCache().capture( "$MANIP_FILL_OPAQUE" );
+		g_manipPlaneWireOccluded = GlobalShaderCache().capture( "$PLANE_WIRE_OVERLAY" );
+		g_manipPlaneWireOpaque = GlobalShaderCache().capture( "$MANIP_PLANE_WIRE_OPAQUE" );
+		UpdateManipulatorShaderStates();
 		TransformOriginManipulator::m_state =
 		ClipManipulator::m_state =
 		SkewManipulator::m_state_point =
@@ -1802,19 +1831,21 @@ public:
 		UVManipulator::m_state_point = GlobalShaderCache().capture( "$BIGPOINT" );
 		RenderablePivot::StaticShader::instance() = GlobalShaderCache().capture( "$PIVOT" );
 		UVManipulator::m_state_line = GlobalShaderCache().capture( "$BLENDLINE" );
-		DragManipulator::m_state_wire = GlobalShaderCache().capture( "$PLANE_WIRE_OVERLAY" );
 	}
 
 	static void destroyStatic(){
 #if defined( DEBUG_SELECTION )
 		GlobalShaderCache().release( "$DEBUG_CLIPPED" );
 #endif
+		GlobalShaderCache().release( "$MANIP_PLANE_WIRE_OPAQUE" );
 		GlobalShaderCache().release( "$PLANE_WIRE_OVERLAY" );
 		GlobalShaderCache().release( "$BLENDLINE" );
 		GlobalShaderCache().release( "$PIVOT" );
 		GlobalShaderCache().release( "$BIGPOINT" );
+		GlobalShaderCache().release( "$MANIP_FILL_OPAQUE" );
 		GlobalShaderCache().release( "$FLATSHADE_OVERLAY" );
-		GlobalShaderCache().release( "$WIRE_OVERLAY" );
+		GlobalShaderCache().release( "$MANIP_WIRE_OPAQUE" );
+		GlobalShaderCache().release( "$MANIP_WIRE_OVERLAY" );
 		GlobalShaderCache().release( "$POINT" );
 	}
 };
@@ -2310,7 +2341,66 @@ void RadiantSelectionSystem::renderSolid( Renderer& renderer, const VolumeTest& 
 #include "preferencesystem.h"
 #include "preferences.h"
 
+namespace
+{
+constexpr float kManipulatorScaleMin = 0.5f;
+constexpr float kManipulatorScaleMax = 3.0f;
+constexpr float kManipulatorScaleDefault = 1.5f;
+
+float ManipulatorScale_clamp( float value ){
+	if( !std::isfinite( value ) )
+		return kManipulatorScaleDefault;
+	if( value < kManipulatorScaleMin )
+		return kManipulatorScaleMin;
+	if( value > kManipulatorScaleMax )
+		return kManipulatorScaleMax;
+	return value;
+}
+
+void ManipulatorScale_importString( const char* value ){
+	float parsed;
+	if( !string_parse_float( value, parsed ) ){
+		g_manipulatorScale = kManipulatorScaleDefault;
+		return;
+	}
+	g_manipulatorScale = ManipulatorScale_clamp( parsed );
+}
+
+void ManipulatorScale_importFloat( float value ){
+	g_manipulatorScale = ManipulatorScale_clamp( value );
+	SceneChangeNotify();
+}
+
+void ManipulatorScale_exportFloat( const FloatImportCallback& importer ){
+	importer( g_manipulatorScale );
+}
+
+void ManipulatorDepthOcclusion_importString( const char* value ){
+	g_manipulatorDepthOcclusion = string_equal( value, "true" );
+	UpdateManipulatorShaderStates();
+}
+
+void ManipulatorDepthOcclusion_importBool( bool value ){
+	g_manipulatorDepthOcclusion = value;
+	UpdateManipulatorShaderStates();
+	SceneChangeNotify();
+}
+
+void ManipulatorDepthOcclusion_exportBool( const BoolImportCallback& importer ){
+	importer( g_manipulatorDepthOcclusion );
+}
+}
+
+typedef FreeCaller<void(const char*), ManipulatorScale_importString> ManipulatorScaleImportStringCaller;
+typedef FreeCaller<void(float), ManipulatorScale_importFloat> ManipulatorScaleImportFloatCaller;
+typedef FreeCaller<void(const FloatImportCallback&), ManipulatorScale_exportFloat> ManipulatorScaleExportFloatCaller;
+typedef FreeCaller<void(const char*), ManipulatorDepthOcclusion_importString> ManipulatorDepthOcclusionImportStringCaller;
+typedef FreeCaller<void(bool), ManipulatorDepthOcclusion_importBool> ManipulatorDepthOcclusionImportBoolCaller;
+typedef FreeCaller<void(const BoolImportCallback&), ManipulatorDepthOcclusion_exportBool> ManipulatorDepthOcclusionExportBoolCaller;
+
 void SelectionSystem_constructPreferences( PreferencesPage& page ){
+	page.appendSpinner( "Manipulator scale", kManipulatorScaleMin, kManipulatorScaleMax, FloatImportCallback( ManipulatorScaleImportFloatCaller() ), FloatExportCallback( ManipulatorScaleExportFloatCaller() ), 2 );
+	page.appendCheckBox( "", "Manipulator depth occlusion", BoolImportCallback( ManipulatorDepthOcclusionImportBoolCaller() ), BoolExportCallback( ManipulatorDepthOcclusionExportBoolCaller() ) );
 	page.appendSpinner( "Selector size (pixels)", g_SELECT_EPSILON, 2, 64 );
 	page.appendCheckBox( "", "Prefer point entities in 2D", getSelectionSystem().m_bPreferPointEntsIn2D );
 	page.appendCheckBox( "", "Create brushes in 3D", g_3DCreateBrushes );
@@ -2353,6 +2443,8 @@ void SelectionSystem_Construct(){
 
 	GlobalShaderCache().attachRenderable( getSelectionSystem() );
 
+	GlobalPreferenceSystem().registerPreference( "ManipulatorScale", ManipulatorScaleImportStringCaller(), FloatExportStringCaller( g_manipulatorScale ) );
+	GlobalPreferenceSystem().registerPreference( "ManipulatorDepthOcclusion", ManipulatorDepthOcclusionImportStringCaller(), BoolExportStringCaller( g_manipulatorDepthOcclusion ) );
 	GlobalPreferenceSystem().registerPreference( "SELECT_EPSILON", IntImportStringCaller( g_SELECT_EPSILON ), IntExportStringCaller( g_SELECT_EPSILON ) );
 	GlobalPreferenceSystem().registerPreference( "PreferPointEntsIn2D", BoolImportStringCaller( getSelectionSystem().m_bPreferPointEntsIn2D ), BoolExportStringCaller( getSelectionSystem().m_bPreferPointEntsIn2D ) );
 	GlobalPreferenceSystem().registerPreference( "3DCreateBrushes", BoolImportStringCaller( g_3DCreateBrushes ), BoolExportStringCaller( g_3DCreateBrushes ) );

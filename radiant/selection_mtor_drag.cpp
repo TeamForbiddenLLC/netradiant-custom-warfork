@@ -496,7 +496,7 @@ public:
 			renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
 			renderer.SetState( m_state_wire, Renderer::eFullMaterials );
 			if( m_polygons.back().size() == 1 ){
-				Pivot2World_viewplaneSpace( m_renderCircle.m_viewplaneSpace, matrix4_translation_for_vec3( m_polygons.back()[0] ), volume.GetModelview(), volume.GetProjection(), volume.GetViewport() );
+				Pivot2World_viewplaneSpace( m_renderCircle.m_viewplaneSpace, matrix4_translation_for_vec3( m_polygons.back()[0] ), volume.GetModelview(), volume.GetProjection(), volume.GetViewport(), g_manipulatorScale );
 				renderer.addRenderable( m_renderCircle, m_renderCircle.m_viewplaneSpace );
 			}
 			else{

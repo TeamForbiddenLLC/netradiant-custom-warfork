@@ -76,7 +76,7 @@ public:
 	}
 
 	void render( Renderer& renderer, const VolumeTest& volume, const Matrix4& pivot2world ) override {
-		m_pivot.update( pivot2world, volume.GetModelview(), volume.GetProjection(), volume.GetViewport() );
+		m_pivot.update( pivot2world, volume.GetModelview(), volume.GetProjection(), volume.GetViewport(), g_manipulatorScale );
 
 		// temp hack
 		UpdateColours();
@@ -122,7 +122,7 @@ public:
 		if( g_modifiers != c_modifierNone )
 			return selectionChange( nullptr );
 
-		m_pivot.update( pivot2world, view.GetModelview(), view.GetProjection(), view.GetViewport() );
+		m_pivot.update( pivot2world, view.GetModelview(), view.GetProjection(), view.GetViewport(), g_manipulatorScale );
 
 		SelectionPool selector;
 

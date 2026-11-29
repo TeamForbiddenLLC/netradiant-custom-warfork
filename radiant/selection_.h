@@ -28,6 +28,7 @@
 #include "rect_t.h"
 
 inline int g_SELECT_EPSILON = 12;
+extern float g_manipulatorScale;
 
 using DeviceVector = Vector2;
 
@@ -117,10 +118,10 @@ struct Pivot2World
 	Matrix4 m_viewplaneSpace;
 	Vector3 m_axis_screen;
 
-	void update( const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport ){
-		Pivot2World_worldSpace( m_worldSpace, pivot2world, modelview, projection, viewport );
-		Pivot2World_viewpointSpace( m_viewpointSpace, m_axis_screen, pivot2world, modelview, projection, viewport );
-		Pivot2World_viewplaneSpace( m_viewplaneSpace, pivot2world, modelview, projection, viewport );
+	void update( const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport, float scaleFactor = 1.0f ){
+		Pivot2World_worldSpace( m_worldSpace, pivot2world, modelview, projection, viewport, scaleFactor );
+		Pivot2World_viewpointSpace( m_viewpointSpace, m_axis_screen, pivot2world, modelview, projection, viewport, scaleFactor );
+		Pivot2World_viewplaneSpace( m_viewplaneSpace, pivot2world, modelview, projection, viewport, scaleFactor );
 	}
 };
 

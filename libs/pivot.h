@@ -155,6 +155,13 @@ inline void pivot_perspective( Matrix4& scale, const Matrix4& pivot2screen ){
 	scale[0] = scale[5] = scale[10] = pivot2screen[15];
 }
 
+inline void applyPivotScale( Matrix4& localToWorld, float scale ){
+	if( scale == 1.0f )
+		return;
+
+	matrix4_multiply_by_matrix4( localToWorld, matrix4_scale_for_vec3( Vector3( scale, scale, scale ) ) );
+}
+
 inline void ConstructDevice2Manip( Matrix4& device2manip, const Matrix4& object2world, const Matrix4& world2view, const Matrix4& view2device, const Matrix4& device2screen ){
 	Matrix4 pivot2screen;
 	ConstructObject2Screen( pivot2screen, object2world, world2view, view2device, device2screen );
@@ -170,7 +177,7 @@ inline void ConstructDevice2Manip( Matrix4& device2manip, const Matrix4& object2
 	matrix4_full_invert( device2manip );
 }
 
-inline void Pivot2World_worldSpace( Matrix4& manip2world, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport ){
+inline void Pivot2World_worldSpace( Matrix4& manip2world, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport, float scaleFactor = 1.0f ){
 	manip2world = pivot2world;
 
 	Matrix4 pivot2screen;
@@ -181,9 +188,10 @@ inline void Pivot2World_worldSpace( Matrix4& manip2world, const Matrix4& pivot2w
 	matrix4_multiply_by_matrix4( manip2world, scale );
 	pivot_perspective( scale, pivot2screen );
 	matrix4_multiply_by_matrix4( manip2world, scale );
+	applyPivotScale( manip2world, scaleFactor );
 }
 
-inline void Pivot2World_viewpointSpace( Matrix4& manip2world, Vector3& axis, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport ){
+inline void Pivot2World_viewpointSpace( Matrix4& manip2world, Vector3& axis, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport, float scaleFactor = 1.0f ){
 	manip2world = pivot2world;
 
 	Matrix4 pivot2screen;
@@ -199,9 +207,10 @@ inline void Pivot2World_viewpointSpace( Matrix4& manip2world, Vector3& axis, con
 
 	pivot_perspective( scale, pivot2screen );
 	matrix4_multiply_by_matrix4( manip2world, scale );
+	applyPivotScale( manip2world, scaleFactor );
 }
 
-inline void Pivot2World_viewplaneSpace( Matrix4& manip2world, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport ){
+inline void Pivot2World_viewplaneSpace( Matrix4& manip2world, const Matrix4& pivot2world, const Matrix4& modelview, const Matrix4& projection, const Matrix4& viewport, float scaleFactor = 1.0f ){
 	manip2world = pivot2world;
 
 	Matrix4 pivot2screen;
@@ -216,6 +225,7 @@ inline void Pivot2World_viewplaneSpace( Matrix4& manip2world, const Matrix4& piv
 
 	pivot_perspective( scale, pivot2screen );
 	matrix4_multiply_by_matrix4( manip2world, scale );
+	applyPivotScale( manip2world, scaleFactor );
 }
 
 

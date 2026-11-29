@@ -133,11 +133,13 @@ struct RenderableArrowHead : public OpenGLRenderable
 
 const float arrowhead_length = 16;
 const float arrowhead_radius = 4;
+const float arrowcube_half_size = arrowhead_radius;
+const std::size_t arrowcube_vertex_count = 3 * 2 * 6;
 
-inline void draw_arrowline( const float length, PointVertex* line, const std::size_t axis ){
+inline void draw_arrowline( const float length, PointVertex* line, const std::size_t axis, const float headLength = arrowhead_length ){
 	( *line++ ).vertex = vertex3f_identity;
 	( *line ).vertex = vertex3f_identity;
-	vertex3f_to_array( ( *line ).vertex )[axis] = length - arrowhead_length;
+	vertex3f_to_array( ( *line ).vertex )[axis] = length - headLength;
 }
 
 template<typename VertexRemap, typename NormalRemap>
@@ -202,6 +204,46 @@ void draw_arrowhead( const std::size_t segments, const float length, FlatShadedV
 			NormalRemap::z( point.normal ) = 0;
 		}
 	}
+}
+
+template<typename VertexRemap, typename NormalRemap>
+void draw_arrowcube( const float length, FlatShadedVertex* vertices, VertexRemap, NormalRemap ){
+	std::size_t index = 0;
+	const float x0 = length - arrowcube_half_size * 2;
+	const float x1 = length;
+	const float h = arrowcube_half_size;
+
+	auto point = [&]( float x, float y, float z, float nx, float ny, float nz ){
+		FlatShadedVertex& vertex = vertices[index++];
+		VertexRemap::x( vertex.vertex ) = x;
+		VertexRemap::y( vertex.vertex ) = y;
+		VertexRemap::z( vertex.vertex ) = z;
+		NormalRemap::x( vertex.normal ) = nx;
+		NormalRemap::y( vertex.normal ) = ny;
+		NormalRemap::z( vertex.normal ) = nz;
+	};
+
+	auto quad = [&](
+	    float ax, float ay, float az,
+	    float bx, float by, float bz,
+	    float cx, float cy, float cz,
+	    float dx, float dy, float dz,
+	    float nx, float ny, float nz
+	){
+		point( ax, ay, az, nx, ny, nz );
+		point( bx, by, bz, nx, ny, nz );
+		point( cx, cy, cz, nx, ny, nz );
+		point( ax, ay, az, nx, ny, nz );
+		point( cx, cy, cz, nx, ny, nz );
+		point( dx, dy, dz, nx, ny, nz );
+	};
+
+	quad( x1, h, -h, x1, -h, -h, x1, -h, h, x1, h, h, 1, 0, 0 );
+	quad( x0, -h, -h, x0, h, -h, x0, h, h, x0, -h, h, -1, 0, 0 );
+	quad( x0, h, -h, x1, h, -h, x1, h, h, x0, h, h, 0, 1, 0 );
+	quad( x0, -h, h, x1, -h, h, x1, -h, -h, x0, -h, -h, 0, -1, 0 );
+	quad( x0, h, h, x1, h, h, x1, -h, h, x0, -h, h, 0, 0, 1 );
+	quad( x0, -h, -h, x1, -h, -h, x1, h, -h, x0, h, -h, 0, 0, -1 );
 }
 
 template<typename Triple>
