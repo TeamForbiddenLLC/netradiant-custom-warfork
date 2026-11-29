@@ -471,6 +471,14 @@ bool Texture_IsShown( IShader* shader, const TextureBrowser& textureBrowser ){
 		return false;
 	}
 
+	// "textures/" is the editor's internal NULL-texture sentinel, not a
+	// browsable texture. It can still become an active shader because every
+	// Face/Patch starts with it before its real shader is parsed.
+	const char* textureName = shader_get_textureName( shader->getName() );
+	if ( string_empty( textureName ) ) {
+		return false;
+	}
+
 	if ( !textureBrowser.m_showShaders && !shader->IsDefault() ) {
 		return false;
 	}
@@ -484,7 +492,7 @@ bool Texture_IsShown( IShader* shader, const TextureBrowser& textureBrowser ){
 	}
 
 	if( textureBrowser.m_hideNonShadersInCommon && shader->IsDefault() && !shader->IsInUse() //&& g_TextureBrowser_currentDirectory != ""
-	 && shader_equal_prefix( shader_get_textureName( shader->getName() ), TextureBrowser_getCommonShadersDir() ) ){
+	 && shader_equal_prefix( textureName, TextureBrowser_getCommonShadersDir() ) ){
 		return false;
 	}
 
@@ -492,7 +500,7 @@ bool Texture_IsShown( IShader* shader, const TextureBrowser& textureBrowser ){
 		return textureBrowser.m_found_shaders.contains( shader->getName() );
 	}
 	else {
-		if ( !shader_equal_prefix( shader_get_textureName( shader->getName() ), g_TextureBrowser_currentDirectory.c_str() ) ) {
+		if ( !shader_equal_prefix( textureName, g_TextureBrowser_currentDirectory.c_str() ) ) {
 			return false;
 		}
 	}
