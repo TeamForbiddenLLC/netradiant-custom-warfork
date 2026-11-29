@@ -113,6 +113,7 @@
 #include "renderstate.h"
 #include "feedback.h"
 #include "referencecache.h"
+#include "issuebrowser.h"
 
 #include "colors.h"
 #include "tools.h"
@@ -724,6 +725,12 @@ void LayersBrowser_ToggleShow(){
 	GroupDialog_showPage( g_page_layers);
 }
 
+QWidget* g_page_issues;
+
+void IssueBrowser_ToggleShow(){
+	GroupDialog_showPage( g_page_issues );
+}
+
 
 static class EverySecondTimer
 {
@@ -948,6 +955,7 @@ void create_view_menu( QMenuBar *menubar, MainFrame::EViewStyle style ){
 	create_menu_item_with_mnemonic( menu, "Model Browser", "ToggleModelBrowser" );
 	create_menu_item_with_mnemonic( menu, "Entity Inspector", "ToggleEntityInspector" );
 	create_menu_item_with_mnemonic( menu, "Layers Browser", "ToggleLayersBrowser" );
+	create_menu_item_with_mnemonic( menu, "Issue Browser", "ToggleIssueBrowser" );
 	create_menu_item_with_mnemonic( menu, "&Surface Inspector", "SurfaceInspector" );
 	create_menu_item_with_mnemonic( menu, "Entity List", "ToggleEntityList" );
 
@@ -1711,6 +1719,7 @@ void MainFrame::Create(){
 	g_page_models = GroupDialog_addPage( "Models", ModelBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Models" ) );
 
 	g_page_layers = GroupDialog_addPage( "Layers", LayersBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Layers" ) );
+	g_page_issues = GroupDialog_addPage( "Issues", IssueBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Issues" ) );
 
 	window->show();
 
@@ -1911,6 +1920,7 @@ void MainFrame::Shutdown(){
 
 	ModelBrowser_destroyWindow();
 	LayersBrowser_destroyWindow();
+	IssueBrowser_destroyWindow();
 	TextureBrowser_destroyWindow();
 
 	DeleteCamWnd( m_pCamWnd );
@@ -2079,6 +2089,7 @@ void MainFrame_Construct(){
 	GlobalCommands_insert( "ToggleEntityInspector", makeCallbackF( EntityInspector_ToggleShow ), QKeySequence( "N" ) );
 	GlobalCommands_insert( "ToggleModelBrowser", makeCallbackF( ModelBrowser_ToggleShow ), QKeySequence( "/" ) );
 	GlobalCommands_insert( "ToggleLayersBrowser", makeCallbackF( LayersBrowser_ToggleShow ), QKeySequence( "L" ) );
+	GlobalCommands_insert( "ToggleIssueBrowser", makeCallbackF( IssueBrowser_ToggleShow ) );
 	GlobalCommands_insert( "ToggleEntityList", makeCallbackF( EntityList_toggleShown ), QKeySequence( "Shift+L" ) );
 
 	Select_registerCommands();
