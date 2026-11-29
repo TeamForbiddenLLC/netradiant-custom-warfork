@@ -201,11 +201,12 @@ public:
 		const char* key = element.attribute( "key" );
 		const char* name = element.attribute( "name" );
 		const char* value = element.attribute( "value" );
+		const bool separator = string_equal( type, "separator" );
 
-		ASSERT_MESSAGE( !string_empty( key ), "key attribute not specified" );
+		ASSERT_MESSAGE( separator || !string_empty( key ), "key attribute not specified" );
 		ASSERT_MESSAGE( !string_empty( name ), "name attribute not specified" );
 
-		m_attribute = &EntityClass_insertAttribute( *entityClass, key, EntityClassAttribute( type, name, value ) ).second;
+		m_attribute = &EntityClass_insertAttribute( *entityClass, separator ? "" : key, EntityClassAttribute( type, name, value ) ).second;
 
 		if ( string_equal( type, "flag" ) ) {
 			std::size_t bit = atoi( element.attribute( "bit" ) );
@@ -227,8 +228,10 @@ public:
 				entityClass->has_direction_key = true;
 		}
 
-		m_comment << key;
-		m_comment << " : ";
+		if( !separator ) {
+			m_comment << key;
+			m_comment << " : ";
+		}
 	}
 	TreeXMLImporter& pushElement( const XMLElement& element ) override {
 		ERROR_MESSAGE( PARSE_ERROR( element.name(), "attribute" ) );
@@ -269,7 +272,8 @@ bool attributeSupported( const char* name ){
 	    || string_equal( name, "texture" )
 	    || string_equal( name, "model" )
 	    || string_equal( name, "skin" )
-	    || string_equal( name, "flag" );
+	    || string_equal( name, "flag" )
+	    || string_equal( name, "separator" );
 }
 
 typedef std::map<CopiedString, ListAttributeType> ListAttributeTypes;

@@ -92,6 +92,10 @@ inline const char* EntityClassAttributePair_getDescription( const EntityClassAtt
 	return EntityClassAttributePair_getName( attributePair );
 }
 
+inline bool EntityClassAttribute_isSeparator( const EntityClassAttribute& attribute ){
+	return string_equal( attribute.m_type.c_str(), "separator" );
+}
+
 inline bool classname_equal( const char* classname, const char* other ){
 	return string_equal_nocase( classname, other );
 }

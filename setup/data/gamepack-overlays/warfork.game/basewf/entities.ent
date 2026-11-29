@@ -7,6 +7,90 @@
 -->
 <classes>
 
+<list name="miscModelCollisionType">
+  <item name="Object (default)" value="object"/>
+  <item name="Wrap" value="wrap"/>
+  <item name="Extrude" value="extrude"/>
+  <item name="Object detail" value="objectdetail"/>
+  <item name="Wrap detail" value="wrapdetail"/>
+  <item name="Terrain" value="terrain"/>
+  <item name="None" value="none"/>
+</list>
+
+<list name="worldspawnShadingModel">
+  <item name="Halflambert (Warfork default)" value="halflambert"/>
+  <item name="Lambert" value="lambert"/>
+  <item name="Quadratic" value="quadratic"/>
+  <item name="Double quadratic" value="doublequadratic"/>
+  <item name="Unreal" value="unreal"/>
+</list>
+
+<list name="lightFalloffModel">
+  <item name="Standard (default)" value="standard"/>
+  <item name="Soft" value="soft"/>
+  <item name="Linear" value="linear"/>
+  <item name="Unreal" value="unreal"/>
+  <item name="Smoothstep" value="smoothstep"/>
+</list>
+
+<list name="exposureFilter">
+  <item name="Soft knee" value="softknee"/>
+  <item name="Reinhard (Warfork default)" value="reinhard"/>
+  <item name="Filmic" value="filmic"/>
+  <item name="Linear" value="linear"/>
+</list>
+
+<list name="saturationRamp">
+  <item name="Filmic" value="filmic"/>
+  <item name="Power" value="power"/>
+  <item name="Half power" value="halfpower"/>
+  <item name="Midtone" value="midtone"/>
+  <item name="Off (default)" value="off"/>
+</list>
+
+<list name="funcLightType">
+  <item name="Point" value="point"/>
+  <item name="Spot (default)" value="spot"/>
+  <item name="Surface" value="surface"/>
+</list>
+
+<list name="tagLightType">
+  <item name="Point" value="point"/>
+  <item name="Spot (default)" value="spot"/>
+</list>
+
+<list name="doorTeamFilter">
+  <item name="Everyone (default)" value="0"/>
+  <item name="Players" value="1"/>
+  <item name="Forbidden" value="2"/>
+  <item name="Icy" value="3"/>
+</list>
+
+<list name="particleTeamFilter">
+  <item name="No team colors (default)" value="0"/>
+  <item name="Forbidden" value="2"/>
+  <item name="Icy" value="3"/>
+</list>
+
+<list name="clockStyle">
+  <item name="Seconds only (xx)" value="0"/>
+  <item name="Minutes and seconds (xx:xx)" value="1"/>
+  <item name="Hours, minutes and seconds (xx:xx:xx)" value="2"/>
+</list>
+
+<list name="textHorizontalAlign">
+  <item name="Left (default)" value="left"/>
+  <item name="Center" value="center"/>
+  <item name="Right" value="right"/>
+</list>
+
+<list name="textVerticalAlign">
+  <item name="Baseline (default)" value="baseline"/>
+  <item name="Top" value="top"/>
+  <item name="Center" value="center"/>
+  <item name="Bottom" value="bottom"/>
+</list>
+
 <!--
 =============================================================================
 
@@ -27,13 +111,12 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="ambient" name="Ambient Light">Constant macro-ambient occlusion light intensity (default 0). Discouraged: it flattens light/shade variation.</real>
 <color key="_color" name="Ambient Color">Global ambient color (default 1 1 1). Legacy unprefixed color is also accepted by makebsp.</color>
 <color key="ambient_sky" name="Sky Ambient Color">Sky-facing ambient color; overrides color for upward surfaces.</color>
-<string key="shading" name="Angular Shading Model">halflambert (Warfork default), lambert, quadratic, doublequadratic, unreal.</string>
-<string key="attenuation" name="Falloff Model">standard (default), soft, linear, unreal, smoothstep.</string>
-<string key="exposurefilter" name="Exposure Filter">softknee, reinhard (default), filmic, linear/off.</string>
+<worldspawnShadingModel key="shading" name="Angular Shading Model" value="halflambert">Global angular shading model. Valid values: halflambert (Warfork default), lambert, quadratic, doublequadratic, unreal.</worldspawnShadingModel>
+<lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Global distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
+<exposureFilter key="exposurefilter" name="Exposure Filter" value="reinhard">Global tonemapping exposure filter. Valid values: softknee, reinhard (Warfork default), filmic, linear. Alias: off.</exposureFilter>
 <real key="saturation" name="Saturation">Global lightmap saturation multiplier (Warfork default 1.5).</real>
-<string key="saturationramp" name="Saturation Curve">filmic, power, halfpower, midtone, off.</string>
+<saturationRamp key="saturationramp" name="Saturation Curve" value="off">Saturation contrast curve. Valid values: filmic, power, halfpower, midtone, off (compiler default).</saturationRamp>
 <real key="cutoff" name="Cutoff Anchor">Auto-scaled cutoff budget for the reference light (profile default 1.0).</real>
-<real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold (0 = auto-scaling).</real>
 <real key="fadeout" name="Fade Out">Fraction of light reach used for a soft fade (profile default 0.05).</real>
 <real key="backsplashspot" name="Spot Backsplash">Default spotlight backsplash fraction (0..1).</real>
 <real key="backsplashsurface" name="Surface Backsplash">Default surface-light backsplash fraction (0..1).</real>
@@ -56,7 +139,6 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="_lightingIntensity" name="LDR Lighting Intensity">Fixed scale for 8-bit lightmap/grid output (profile default 3.0).</real>
 -------- LIGHTMAP KEYS --------
 <real key="samplesize" name="Lightmap Sample Size">Global lightmap sample size in game units (profile default 4).</real>
-<boolean key="deluxe" name="Deluxe Maps">Generate deluxe/direction maps (on by default for qfusion).</boolean>
 <real key="deluxe_minangle" name="Deluxe Min Angle">Deluxe blend minimum angle, 0..90 (profile default 15).</real>
 <real key="supersample" name="Supersample Radius">Global supersampling trace radius (0 = off).</real>
 <real key="smooth" name="Lightmap Smooth Radius">Global lightmap smoothing radius (default 0.35; 0 disables).</real>
@@ -82,8 +164,6 @@ If you see this, the currently selected brush is not part of an entity.
 <boolean key="castshadows" name="World Shadow Casting">Whether the world casts shadows (default 1). Alias: cs.</boolean>
 -------- COMPILER KEYS (informational) --------
 <boolean key="_keeplights" name="Keep Light Entities">Keep light entities in the BSP; Warfork needs this set to 1 for realtime lights.</boolean>
-<string key="_makebsp_profile" name="makebsp Profile">Injected by makebsp: name of the profile used for this compile.</string>
-<string key="_makebsp_version" name="makebsp Version">Injected by makebsp: compiler version string.</string>
 -------- NOTES --------
 makebsp keys are case-insensitive and ignore a single leading underscore; the profile in makebspdata/warfork.json supplies the defaults listed above. Command-line switches override worldspawn keys.
   </group>
@@ -787,7 +867,7 @@ Normal sliding door entity. By default, the door will activate when player walks
 <real key="health" name="Health">(default 0) if set to any non-zero value, the button must take damage (any amount) to activate.</real>
 <integer key="dmg" name="Damage">damage to inflict on player when he blocks operation of door (default 2). Door will reverse direction when blocked unless CRUSHER spawnflag is set.</integer>
 <string key="team" name="Team Name">assign the same team name to multiple doors that should operate together (see Notes).</string>
-<integer key="gameteam" name="Team Filter">makes the door only openable by a player of a specific team (0 = everyone, 1 = FFA players, 2 = alpha,  3 = beta)</integer>
+<doorTeamFilter key="gameteam" name="Team Filter" value="0">Makes the door only openable by a player of a specific team (0 = everyone, default; 1 = players; 2 = Forbidden; 3 = Icy).</doorTeamFilter>
 <sound key="noise_start" name="Start Sound">overrides default start moving sound</sound>
 <sound key="noise" name="Sound File">overrides default movement sound</sound>
 <sound key="noise_stop" name="Stop Sound">overrides default stop moving sound</sound>
@@ -1103,7 +1183,7 @@ Target a target_string with this, to print a clock. The default is to be a time 
 <targetname key="targetname" name="Target Name">name to be targeted with.</targetname>
 <target key="pathtarget" name="Path Target">countdown will fire this one</target>
 <integer key="count" name="Count">a value.</integer>
-<integer key="style" name="Style">0 "xx", 1 "xx:xx", 2 "xx:xx:xx"</integer>
+<clockStyle key="style" name="Style" value="2">Clock display format: 0 = xx, 1 = xx:xx, 2 = xx:xx:xx (time of day, default).</clockStyle>
 <boolean key="notfree" name="Hidden for Solo">Set to 1 to hide this entity in non-team-based gametypes (ffa, dm, duel, race, ...) and in team gametypes limited to one player per team.</boolean>
 <boolean key="notduel" name="Hidden for Duels">Set to 1 to hide this entity in team-based gametypes with exactly one player per team.</boolean>
 <boolean key="notteam" name="Hidden for Teamplay">Set to 1 to hide this entity in team-based gametypes with more than one player per team (e.g. CTF, TDM).</boolean>
@@ -1244,11 +1324,8 @@ A sun is created when the sun key is present; aim it with target or angles.
 <angles key="angles" name="Pitch Yaw Roll">Spotlight/sun aim angles.</angles>
 <boolean key="sun" name="Sun Light">Presence marks this light as a sun.</boolean>
 -------- FALLOFF / CULLING --------
-<string key="attenuation" name="Falloff Model">standard, soft, linear, unreal, smoothstep. The LINEAR_ATTN spawnflag forces linear.</string>
-<real key="atten_distscale" name="Distance Scale">Falloff distance scale; 0.5 doubles the reach.</real>
-<real key="atten_anglescale" name="Angle Scale">Angular falloff scale.</real>
+<lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep. The LINEAR_ATTN spawnflag forces linear.</lightFalloffModel>
 <real key="cutoff" name="Cutoff">Auto-scaled cutoff anchor for culling.</real>
-<real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold.</real>
 <real key="fadeout" name="Fade Out">Fraction of light reach used for a soft fade.</real>
 <real key="prestep" name="Singularity Offset">Offset of the light singularity (default 16). Aliases: rampoffset, extradist.</real>
 -------- LIGHTMAP / GRID --------
@@ -1261,6 +1338,8 @@ A sun is created when the sun key is present; aim it with target or angles.
 <texture key="lightimage" name="Color From Shader">Derive the light color from a shader's average color.</texture>
 <texture key="haloshader" name="Halo Shader">Light halo shader ("none" or "0" disables).</texture>
 <real key="haloscale" name="Halo Scale">Halo size multiplier (default 1).</real>
+<separator name="------ Advanced keys -----"/>
+<real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold (0 = auto-scaling).</real>
 -------- SPAWNFLAGS --------
 <flag key="LINEAR_ATTN" name="Linear Attn" bit="0">Use linear distance falloff (read by makebsp). Equivalent to the attenuation key set to linear.</flag>
 <flag key="START_OFF" name="Start Off" bit="6">Light starts switched off (game spawnflag).</flag>
@@ -1470,7 +1549,7 @@ Compiler-only model instance: makebsp bakes the model into the BSP at compile ti
 -------- KEYS --------
 <real3 key="origin" name="World Origin">Base translation/position of the model (X Y Z).</real3>
 <angle key="angle" name="Yaw Angle">Yaw angle, used only when angles is 0 0 0.</angle>
-<angles key="angles" name="Pitch Yaw Roll">Model orientation in PITCH YAW ROLL.</angles>
+<angles key="angles" name="Pitch Yaw Roll">Model orientation in PITCH YAW ROLL; also aims generated spotlights on tag_light models.</angles>
 <model key="model" name="Model File">Path to the model file to load.</model>
 <string key="modelscale" name="Model Scale">Uniform scale factor applied to all axes (default 1).</string>
 <real3 key="modelscale_vec" name="Non-uniform Scale">Non-uniform scale vector (X Y Z); 0 0 0 falls back to modelscale. A negative determinant flips the winding.</real3>
@@ -1485,12 +1564,36 @@ Compiler-only model instance: makebsp bakes the model into the BSP at compile ti
 <real key="lightmapscale" name="Lightmap Scale">Lightmap resolution factor (0.01..16, default 1).</real>
 <boolean key="forceuvgen" name="Force Lightmap UVs">Generate fresh lightmap UVs instead of using the model's UVs.</boolean>
 <boolean key="castshadows" name="Cast Shadows">Cast shadows into the lightmap (default 1). Alias: cs.</boolean>
-<string key="collisiontype" name="Collision Type">object (default), wrap, extrude, objectdetail, wrapdetail, terrain, none/nosolid/nonsolid.</string>
+<miscModelCollisionType key="collisiontype" name="Collision Type" value="object">Overrides how makebsp generates the model collision mesh.
+ object: standard HACD decomposition (default)
+ wrap: loose outer HACD envelope
+ extrude: per-polygon extruded collision
+ objectdetail: extruded detail + object playerclip
+ wrapdetail: extruded detail + wrap playerclip
+ terrain: extruded terrain collision
+ none: no collision (compiler aliases: nosolid, nonsolid)</miscModelCollisionType>
 <string key="modelgroup" name="Model Group">Bind this model to a brush entity with the same modelgroup. Alias: modelsgroup.</string>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project onto this model.</string>
 <integer key="maxtriangles" name="Max Triangles">Triangle budget before decimation. Alias: maxtriangle.</integer>
-<real key="light" name="Light Intensity">Only for models using the tag_light shader: intensity of the generated lights.</real>
-<string key="lighttype" name="Light Type">Only for tag_light models: point/pointlight generates point lights; anything else generates spotlights.</string>
+<separator name="------ Light keys (tag_light models only) -----"/>
+<real key="light" name="Light Intensity">Intensity of the generated lights.</real>
+<color key="_color" name="Light Color">Light color (float RGB, int RGB, or #RRGGBB).</color>
+<real key="radius" name="Spot Radius">Spotlight radius at the target point (default 64).</real>
+<real key="softness" name="Spot Softness">Spotlight edge softness (default 1).</real>
+<real key="backsplash" name="Backsplash">Spotlight backsplash fraction (default 0.1).</real>
+<tagLightType key="lighttype" name="Light Type" value="spot">Generated light type: point generates point lights; spot (default) generates spotlights. Alias: pointlight.</tagLightType>
+<lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
+<real key="cutoff" name="Cutoff">Auto-scaled cutoff anchor for culling.</real>
+<real key="fadeout" name="Fade Out">Fraction of light reach used for a soft fade.</real>
+<real key="prestep" name="Singularity Offset">Offset of the light singularity (default 16). Aliases: rampoffset, extradist.</real>
+<real key="grid_ambientscale" name="Grid Ambient Scale">Multiplier for ambient contribution to the lightgrid.</real>
+<real key="grid_directscale" name="Grid Direct Scale">Multiplier for direct contribution to the lightgrid.</real>
+<real key="grid_maxambient" name="Grid Max Ambient">Ambient grid luma cap (0 = uncapped).</real>
+<real key="grid_maxdirect" name="Grid Max Direct">Direct grid luma cap (0 = uncapped).</real>
+<boolean key="nodeluxe" name="No Deluxe">Exclude this light from deluxe direction maps.</boolean>
+<boolean key="backsplash_nodeluxe" name="No Backsplash Deluxe">Exclude backsplash from deluxe direction maps.</boolean>
+<texture key="haloshader" name="Halo Shader">Light halo shader ("none" or "0" disables).</texture>
+<real key="haloscale" name="Halo Scale">Halo size multiplier (default 1).</real>
 -------- NOTES --------
 makebsp ignores the legacy q3map2 keys _frame, _remap* (including _remap2, etc.), _castshadows, _receiveshadows and _lightmapscale, and it ignores misc_model spawnflags entirely. Use samplesize, castshadows and lightmapscale instead.
 With type set to surface/surfacelight, makebsp also applies these surface-light keys to the model surfaces: light, color, backsplash, subdivide, cutoff, fadeout, nodeluxe, backsplash_nodeluxe, grid_ambientscale, grid_directscale and attenuation.
@@ -1560,7 +1663,7 @@ Generates particles
 <texture key="shaderName" name="Shader Name">the particle shader to use.</texture>
 <real key="size" name="Particle Size">the radius of a particle.</real>
 <real key="delay" name="Fade Delay">time before the particle dissapears.</real>
-<integer key="gameteam" name="Team Filter">use teamcolors on the sprites. 2 ALPHA, 3 BETA.</integer>
+<particleTeamFilter key="gameteam" name="Team Filter" value="0">Use team colors on the sprites: 2 = Forbidden, 3 = Icy; 0 = no team colors (default).</particleTeamFilter>
 <real key="speed" name="Speed">Speed at which the particles will be thrown</real>
 <integer key="count" name="Count">Number of particles per second</integer>
 <color key="_color" name="Color">color of the light emitted by the particle.</color>
@@ -1725,7 +1828,7 @@ collisiontype none (also nonsolid) is accepted by the compiler for render-only g
   <group name="func_light" color="0 .5 .8">
 Compiler-only entity whose brush faces emit point, spot or surface lights. The entity itself is consumed by the compiler, but its brushes are kept: they are moved into worldspawn and remain part of the BSP. Only visible faces generate light - faces using nodraw, skip, sky or similar non-drawn shaders are ignored.
 -------- KEYS --------
-<string key="type" name="Light Type">point, spot (default), or surface. Aliases: pointlight, spotlight, surfacelight.</string>
+<funcLightType key="type" name="Light Type" value="spot">Light type: point, spot (default), or surface. Aliases: pointlight, spotlight, surfacelight.</funcLightType>
 <real key="nudge" name="Face Offset">Offset from the brush face (default 1.0 spot / 0.01 point).</real>
 <real key="light" name="Intensity">Emission intensity.</real>
 <color key="_color" name="Light Color">Light color; derived from the surface lightimage if omitted.</color>
@@ -1737,9 +1840,8 @@ Compiler-only entity whose brush faces emit point, spot or surface lights. The e
 <direction key="dir" name="Direction">Spotlight aim direction.</direction>
 <angles key="angles" name="Pitch Yaw Roll">Spotlight aim angles.</angles>
 <real key="prestep" name="Singularity Offset">Offset from the face (default 16). Aliases: rampoffset, extradist.</real>
-<string key="attenuation" name="Falloff Model">standard, soft, linear, unreal, smoothstep.</string>
+<lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
 <real key="cutoff" name="Cutoff">Auto-scaled cutoff anchor.</real>
-<real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold.</real>
 <real key="fadeout" name="Fade Out">Soft fade fraction.</real>
 <boolean key="nodeluxe" name="No Deluxe">Exclude from deluxe direction maps.</boolean>
 <boolean key="backsplash_nodeluxe" name="No Backsplash Deluxe">Exclude backsplash from deluxe maps.</boolean>
@@ -1763,6 +1865,8 @@ Compiler-only entity whose brush faces emit point, spot or surface lights. The e
 <real key="chamfer_convexwidth" name="Convex Chamfer Width">Per-entity convex-edge chamfer width.</real>
 <real key="chamfer_concavewidth" name="Concave Chamfer Width">Per-entity concave-edge chamfer width.</real>
 <boolean key="nosolid" name="Render Only">Render the brushes without collision. Also nonsolid / collisiontype none.</boolean>
+<separator name="------ Advanced keys -----"/>
+<real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold.</real>
 -------- NOTES --------
 collisiontype none (also nonsolid) is accepted by the compiler for render-only brushes; it has no editor widget.
   </group>
@@ -1808,8 +1912,8 @@ Point entity that generates text geometry from a TrueType font atlas.
 <string key="text" name="Text">Text to render.</string>
 <texture key="font" name="Font Atlas">Font atlas descriptor (fallback keys: shader, texture).</texture>
 <real key="height" name="Glyph Height">Glyph height in world units (default 32). Alias: size.</real>
-<string key="align" name="Horizontal Align">left (default), center/middle, right.</string>
-<string key="valign" name="Vertical Align">baseline (default), top, center/middle, bottom.</string>
+<textHorizontalAlign key="align" name="Horizontal Align" value="left">Horizontal text alignment: left (default), center, right. Alias: middle.</textHorizontalAlign>
+<textVerticalAlign key="valign" name="Vertical Align" value="baseline">Vertical text alignment: baseline (default), top, center, bottom. Alias: middle.</textVerticalAlign>
 <real key="tracking" name="Tracking">Inter-character spacing (default 0).</real>
 <real key="distance" name="Projection Depth">Projection depth (default 64). Alias: depth.</real>
 <angles key="angles" name="Pitch Yaw Roll">Projection direction.</angles>

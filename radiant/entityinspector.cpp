@@ -44,6 +44,7 @@
 #include <QCheckBox>
 #include "gtkutil/lineedit.h"
 #include <QLabel>
+#include <QFont>
 #include <QPushButton>
 #include <QToolButton>
 #include <QKeyEvent>
@@ -171,6 +172,29 @@ public:
 	virtual QWidget* getWidget() const = 0;
 	virtual void update() = 0;
 	virtual void release() = 0;
+};
+
+class SeparatorAttribute final : public EntityAttribute
+{
+	QLabel* m_label;
+public:
+	SeparatorAttribute( const char* text ) :
+		m_label( new QLabel( text ) )
+	{
+		QFont font = m_label->font();
+		font.setBold( true );
+		m_label->setFont( font );
+		m_label->setAlignment( Qt::AlignmentFlag::AlignHCenter );
+		m_label->setStyleSheet( "padding-top: 6px; padding-bottom: 3px;" );
+	}
+	QWidget* getWidget() const override {
+		return m_label;
+	}
+	void update() override {
+	}
+	void release() override {
+		delete this;
+	}
 };
 
 class BooleanAttribute final : public EntityAttribute
@@ -821,6 +845,9 @@ void Entity_GetKeyValues( const Entity& entity, KeyValues& keyvalues, KeyValues&
 
 	for ( const auto& [ key, value ] : entity.getEntityClass().m_attributes )
 	{
+		if( EntityClassAttribute_isSeparator( value ) ) {
+			continue;
+		}
 		defaultValues.insert( KeyValues::value_type( key, value.m_value ) );
 	}
 }
@@ -960,6 +987,11 @@ void EntityClassList_selectEntityClass( EntityClass* eclass ){
 }
 
 void EntityInspector_appendAttribute( const EntityClassAttributePair& attributePair, EntityAttribute& attribute ){
+	if( EntityClassAttribute_isSeparator( attributePair.second ) ) {
+		g_attributeBox->addWidget( attribute.getWidget(), g_attributeBox->rowCount(), 0, 1, 2 );
+		return;
+	}
+
 	const char* keyname = attributePair.first.c_str(); //EntityClassAttributePair_getName( attributePair );
 	auto *label = new QLabel( keyname );
 	EntityAttribute_setTooltip( label, attributePair.second.m_name.c_str(), attributePair.second.m_description.c_str() );
@@ -1002,14 +1034,18 @@ public:
 		m_creators.insert( Creators::value_type( "model", &StatelessAttributeCreator<ModelAttribute>::create ) );
 		m_creators.insert( Creators::value_type( "skin", &StatelessAttributeCreator<StringAttribute>::create ) );
 	}
-	EntityAttribute* create( const char* type, const char* name ){
+	EntityAttribute* create( const char* type, const char* key, const char* name ){
+		if( string_equal( type, "separator" ) ) {
+			return new SeparatorAttribute( name );
+		}
+
 		Creators::iterator i = m_creators.find( type );
 		if ( i != m_creators.end() ) {
-			return ( *i ).second( name );
+			return ( *i ).second( key );
 		}
 		const ListAttributeType* listType = GlobalEntityClassManager().findListType( type );
 		if ( listType != 0 ) {
-			return new ListAttribute( name, *listType );
+			return new ListAttribute( key, *listType );
 		}
 		return 0;
 	}
@@ -1045,7 +1081,7 @@ void EntityInspector_setEntityClass( EntityClass *eclass ){
 
 		for ( const EntityClassAttributePair &pair : eclass->m_attributes )
 		{
-			EntityAttribute* attribute = GlobalEntityAttributeFactory::instance().create( pair.second.m_type.c_str(), pair.first.c_str() );
+			EntityAttribute* attribute = GlobalEntityAttributeFactory::instance().create( pair.second.m_type.c_str(), pair.first.c_str(), pair.second.m_name.c_str() );
 			if ( attribute != 0 ) {
 				g_entityAttributes.push_back( attribute );
 				EntityInspector_appendAttribute( pair, *g_entityAttributes.back() );
