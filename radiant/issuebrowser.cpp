@@ -54,7 +54,6 @@ namespace
 enum class IssueKind
 {
 	MissingClassname,
-	DuplicateTargetname,
 	MissingTargetReference,
 };
 
@@ -93,17 +92,6 @@ inline bool key_empty( const char* value ){
 	return key_copy( value ).empty();
 }
 
-inline std::string make_unique_targetname( const std::string& base, std::unordered_set<std::string>& usedNames ){
-	const std::string stem = base.empty() ? std::string( "target" ) : base;
-	std::size_t suffix = 1;
-	for( ;; ){
-		std::string candidate = stem + "_" + std::to_string( suffix++ );
-		if( usedNames.insert( candidate ).second ){
-			return candidate;
-		}
-	}
-}
-
 std::vector<EntityRecord> collect_entities(){
 	std::vector<EntityRecord> entities;
 
@@ -140,8 +128,6 @@ const char* issue_kind_text( IssueKind kind ){
 	{
 	case IssueKind::MissingClassname:
 		return "Missing classname";
-	case IssueKind::DuplicateTargetname:
-		return "Duplicate targetname";
 	case IssueKind::MissingTargetReference:
 		return "Broken target reference";
 	}
@@ -153,7 +139,6 @@ const char* issue_severity_text( IssueKind kind ){
 	{
 	case IssueKind::MissingClassname:
 		return "Error";
-	case IssueKind::DuplicateTargetname:
 	case IssueKind::MissingTargetReference:
 		return "Warning";
 	}
@@ -164,7 +149,6 @@ std::vector<IssueEntry> build_issues(){
 	const std::vector<EntityRecord> entities = collect_entities();
 	std::vector<IssueEntry> issues;
 
-	std::unordered_map<std::string, int> targetnameCounts;
 	std::unordered_set<std::string> allTargetnames;
 	int missingClassnameCount = 0;
 
@@ -173,19 +157,12 @@ std::vector<IssueEntry> build_issues(){
 			++missingClassnameCount;
 		}
 		if( !entity.targetname.empty() ){
-			++targetnameCounts[entity.targetname];
 			allTargetnames.insert( entity.targetname );
 		}
 	}
 
 	if( missingClassnameCount > 0 ){
 		issues.push_back( { IssueKind::MissingClassname, "", missingClassnameCount } );
-	}
-
-	for( const auto& [targetname, count] : targetnameCounts ){
-		if( count > 1 ){
-			issues.push_back( { IssueKind::DuplicateTargetname, targetname, count } );
-		}
 	}
 
 	std::unordered_map<std::string, int> missingTargetCounts;
@@ -236,37 +213,6 @@ class IssueBrowserPanel final : public QWidget
 		}
 		SceneChangeNotify();
 		return static_cast<int>( toFix.size() );
-	}
-
-	int fix_duplicate_targetname( const std::string& duplicatedName ) const{
-		if( duplicatedName.empty() ){
-			return 0;
-		}
-
-		const std::vector<EntityRecord> entities = collect_entities();
-		std::vector<Entity*> duplicates;
-		std::unordered_set<std::string> usedNames;
-		for( const EntityRecord& entity : entities ){
-			if( !entity.targetname.empty() ){
-				usedNames.insert( entity.targetname );
-			}
-			if( entity.targetname == duplicatedName ){
-				duplicates.push_back( entity.entity );
-			}
-		}
-		if( duplicates.size() <= 1 ){
-			return 0;
-		}
-
-		UndoableCommand undo( "Issue Browser: uniquify targetname" );
-		int changed = 0;
-		for( std::size_t i = 1; i < duplicates.size(); ++i ){
-			const std::string uniqueName = make_unique_targetname( duplicatedName, usedNames );
-			duplicates[i]->setKeyValue( "targetname", uniqueName.c_str() );
-			++changed;
-		}
-		SceneChangeNotify();
-		return changed;
 	}
 
 	int fix_missing_target_reference( const std::string& targetValue ) const{
@@ -334,8 +280,6 @@ class IssueBrowserPanel final : public QWidget
 		{
 		case IssueKind::MissingClassname:
 			return fix_missing_classname();
-		case IssueKind::DuplicateTargetname:
-			return fix_duplicate_targetname( issue.value );
 		case IssueKind::MissingTargetReference:
 			return fix_missing_target_reference( issue.value );
 		}
@@ -347,9 +291,6 @@ class IssueBrowserPanel final : public QWidget
 		{
 		case IssueKind::MissingClassname:
 			select_missing_classname_entities();
-			break;
-		case IssueKind::DuplicateTargetname:
-			Select_EntitiesByKeyValue( "targetname", issue.value.c_str() );
 			break;
 		case IssueKind::MissingTargetReference:
 			Select_EntitiesByKeyValue( "target", issue.value.c_str() );
