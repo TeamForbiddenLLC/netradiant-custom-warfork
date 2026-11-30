@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+<!--
+ Unvanquished build commands.
+
+ makebsp and makelight are expected in the NetRadiant directory ([RadiantPath]).
+ q3map2 is kept only for minimap generation.
+-->
+<project version="2.0">
+<var name="makebsp">"[RadiantPath]makebsp.[ExecutableType]"[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game unvanquished -fs_basepath "[EnginePath]" -fs_homepath "[UserEnginePath]"<cond value="[GameName]"> -fs_game [GameName]</cond></var>
+<var name="makelight">"[RadiantPath]makelight.[ExecutableType]"[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game unvanquished -fs_basepath "[EnginePath]" -fs_homepath "[UserEnginePath]"<cond value="[GameName]"> -fs_game [GameName]</cond></var>
+<var name="q3map2">"[RadiantPath]q3map2.[ExecutableType]"[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game unvanquished -fs_basepath "[EnginePath]" -fs_homepath "[UserEnginePath]"<cond value="[GameName]"> -fs_game [GameName]</cond></var>
+
+<build name="Leak test">
+<command>[makebsp] -samplesize 16 -fast -leaktest "[MapFile]"</command>
+</build>
+
+<separator />
+
+<build name="Build everything for release">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -upscale "[MapFile]"</command>
+<command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 "[MapFile]"</command>
+</build>
+
+<separator />
+
+<build name="Map: novis">
+<command>[makebsp] -novis "[MapFile]"</command>
+<command>[makelight] "[MapFile]"</command>
+</build>
+<build name="Map: no ambient">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -noambient "[MapFile]"</command>
+</build>
+<build name="Map: no radiosity">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -radiosity 0 "[MapFile]"</command>
+</build>
+<build name="Map: Fast">
+<command>[makebsp] -fast -samplesize 8 "[MapFile]"</command>
+<command>[makelight] -fast "[MapFile]"</command>
+</build>
+<build name="Map: Fast light">
+<command>[makebsp] -samplesize 8 "[MapFile]"</command>
+<command>[makelight] -fast "[MapFile]"</command>
+</build>
+
+<separator />
+
+<build name="Map: Release -smooth">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -upscale "[MapFile]"</command>
+</build>
+<build name="Map: Release -supersample">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -smooth 0 -supersample 0.5 -upscale "[MapFile]"</command>
+</build>
+
+<separator />
+
+<build name="Minimap">
+<command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 "[MapFile]"</command>
+</build>
+
+<separator />
+
+<build name="Export map as OBJ">
+<command>[makebsp] -map2obj "[MapFile]"</command>
+</build>
+<build name="Export map as ASE">
+<command>[makebsp] -map2ase "[MapFile]"</command>
+</build>
+</project>
