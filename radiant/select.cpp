@@ -294,16 +294,9 @@ public:
 				m_selectable = path.top().get().visible() ? selectable : 0;
 				break;
 			case SelectionSystem::eComponent:
-				BrushInstance* brushinstance = Instance_getBrush( instance );
-				if( brushinstance != 0 ){
-					if( brushinstance->isSelected() )
-						brushinstance->invertComponentSelection( m_compmode );
-				}
-				else{
-					PatchInstance* patchinstance = Instance_getPatch( instance );
-					if( patchinstance != 0 && m_compmode == SelectionSystem::eVertex ){
-						if( patchinstance->isSelected() )
-							patchinstance->invertComponentSelection();
+				if( Instance_isSelected( instance ) ){
+					if( ComponentSelectionTestable* components = Instance_getComponentSelectionTestable( instance ) ){
+						components->invertComponentSelection( m_compmode );
 					}
 				}
 				break;

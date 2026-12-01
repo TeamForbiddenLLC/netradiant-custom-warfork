@@ -1622,10 +1622,12 @@ public:
 		}
 	}
 
-	void invertComponentSelection(){
-		for ( auto& instance : m_ctrl_instances )
-		{
-			instance.m_selectable.setSelected( !instance.m_selectable.isSelected() );
+	void invertComponentSelection( SelectionSystem::EComponentMode mode ) override {
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( auto& instance : m_ctrl_instances )
+			{
+				instance.m_selectable.setSelected( !instance.m_selectable.isSelected() );
+			}
 		}
 	}
 

@@ -1,0 +1,114 @@
+/*
+   Copyright (C) 1999-2006 Id Software, Inc. and contributors.
+   For a list of contributors, see the accompanying CONTRIBUTORS file.
+
+   This file is part of GtkRadiant.
+
+   GtkRadiant is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
+
+   GtkRadiant is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   You should have received a copy of the GNU General Public License
+   along with GtkRadiant; if not, write to the Free Software
+   Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ */
+
+#include "trisoupmanip.h"
+
+#include "commands.h"
+#include "generic/callback.h"
+#include "grid.h"
+#include "gtkmisc.h"
+#include "iundo.h"
+#include "map.h"
+#include "select.h"
+#include "trisoup.h"
+#include "xywindow.h"
+
+namespace
+{
+AABB TriSoupCreator_getBounds(){
+	AABB aabb( aabb_for_minmax( Select_getWorkZone().d_work_min, Select_getWorkZone().d_work_max ) );
+
+	const float gridSize = GetGridSize();
+	if ( aabb.extents[0] == 0 ) {
+		aabb.extents[0] = gridSize;
+	}
+	if ( aabb.extents[1] == 0 ) {
+		aabb.extents[1] = gridSize;
+	}
+	if ( aabb.extents[2] == 0 ) {
+		aabb.extents[2] = gridSize;
+	}
+
+	if ( aabb_valid( aabb ) ) {
+		return aabb;
+	}
+	return AABB( Vector3( 0, 0, 0 ), Vector3( 64, 64, 64 ) );
+}
+
+void Scene_TriSoupConstructPrefab( scene::Graph& graph, const AABB& aabb, ETriSoupPrefab prefab, int axis ){
+	scene::Path path;
+	if ( GlobalSelectionSystem().countSelected() != 0 ) {
+		scene::Instance& instance = GlobalSelectionSystem().ultimateSelected();
+		scene::Node& selectedNode = instance.path().top().get();
+		if ( Node_isPrimitive( selectedNode ) || Node_isTriSoup( selectedNode ) ) {
+			path = instance.parent()->path();
+		}
+	}
+	if ( path.empty() ) {
+		path.push( makeReference( GlobalSceneGraph().root() ) );
+		path.push( makeReference( Map_FindOrInsertWorldspawn( g_map ) ) );
+	}
+
+	// No selected ancestor of the insertion path may be deleted below, since
+	// that would also delete the newly inserted node and invalidate the path.
+	if ( scene::Instance* container = graph.find( path ) ) {
+		for ( scene::Instance* ancestor = container; ancestor != 0; ancestor = ancestor->parent() )
+		{
+			if ( Selectable* selectable = Instance_getSelectable( *ancestor ) ) {
+				selectable->setSelected( false );
+			}
+		}
+	}
+
+	NodeSmartReference node( ( new TriSoupNode )->node() );
+	Node_getTraversable( path.top() )->insert( node );
+
+	TriSoup* triSoup = Node_getTriSoup( node );
+	triSoup->constructPrefab( aabb, prefab, axis );
+	triSoup->geometryChanged();
+
+	path.push( makeReference( node.get() ) );
+	// Delete last to avoid empty container deletion.
+	Select_Delete();
+	GlobalSelectionSystem().setSelectedAll( false );
+	Instance_getSelectable( *graph.find( path ) )->setSelected( true );
+}
+
+void TriSoup_Plane(){
+	UndoableCommand undo( "trisoupCreatePlane" );
+	Scene_TriSoupConstructPrefab( GlobalSceneGraph(), TriSoupCreator_getBounds(), ETriSoupPrefab::Plane, GlobalXYWnd_getCurrentViewType() );
+}
+
+void TriSoup_Box(){
+	UndoableCommand undo( "trisoupCreateBox" );
+	Scene_TriSoupConstructPrefab( GlobalSceneGraph(), TriSoupCreator_getBounds(), ETriSoupPrefab::Box, GlobalXYWnd_getCurrentViewType() );
+}
+}
+
+void TriSoup_registerCommands(){
+	GlobalCommands_insert( "TriSoupPlane", makeCallbackF( TriSoup_Plane ) );
+	GlobalCommands_insert( "TriSoupBox", makeCallbackF( TriSoup_Box ) );
+}
+
+void TriSoup_constructMenu( QMenu* menu ){
+	create_menu_item_with_mnemonic( menu, "Plane", "TriSoupPlane" );
+	create_menu_item_with_mnemonic( menu, "Box", "TriSoupBox" );
+}

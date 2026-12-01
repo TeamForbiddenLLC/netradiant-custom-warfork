@@ -41,6 +41,10 @@ public:
 	write_all( XMLImporter& importer ) : m_importer( importer ){
 	}
 	bool pre( scene::Node& node ) const override {
+		if ( Node_isTriSoup( node ) ) {
+			return true; // temporary primitive: nothing is serialized yet
+		}
+
 		Entity* entity = Node_getEntity( node );
 		if ( entity != 0 ) {
 			m_importer.write( "\n", 1 );

@@ -26,6 +26,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <vector>
 
 #include "math/aabb.h"
 #include "transformlib.h"
@@ -47,6 +48,25 @@ public:
 	virtual void setSelectedComponents( bool select, SelectionSystem::EComponentMode mode ) = 0;
 	virtual void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) = 0;
 	virtual void gatherComponentsHighlight( std::vector<std::vector<Vector3>>& polygons, SelectionIntersection& intersection, SelectionTest& test, SelectionSystem::EComponentMode mode ) const = 0;
+	virtual void invertComponentSelection( SelectionSystem::EComponentMode mode ) = 0;
+};
+
+struct ComponentSelectionState
+{
+	std::vector<std::size_t> m_vertices;
+	std::vector<std::size_t> m_edges;
+	std::vector<std::size_t> m_faces;
+
+	bool operator==( const ComponentSelectionState& other ) const = default;
+};
+
+class ComponentSelectionRestorable
+{
+public:
+	STRING_CONSTANT( Name, "ComponentSelectionRestorable" );
+
+	virtual ComponentSelectionState exportComponentSelection() const = 0;
+	virtual void importComponentSelection( const ComponentSelectionState& state ) = 0;
 };
 
 typedef Callback<void( const DoubleVector3& )> Vector3Callback;
@@ -58,6 +78,14 @@ public:
 
 	virtual const AABB& getSelectedComponentsBounds() const = 0;
 	virtual void gatherSelectedComponents( const Vector3Callback& callback ) const = 0;
+};
+
+class ComponentPivotable
+{
+public:
+	STRING_CONSTANT( Name, "ComponentPivotable" );
+
+	virtual Vector3 getSelectedComponentsPivot() const = 0;
 };
 
 class ComponentSnappable
@@ -368,6 +396,16 @@ public:
 
 inline bool Node_isPatch( scene::Node& node ){
 	return NodeTypeCast<PatchUndefined>::cast( node ) != 0;
+}
+
+class TriSoupUndefined
+{
+public:
+	STRING_CONSTANT( Name, "TriSoup" );
+};
+
+inline bool Node_isTriSoup( scene::Node& node ){
+	return NodeTypeCast<TriSoupUndefined>::cast( node ) != 0;
 }
 
 inline bool Node_isPrimitive( scene::Node& node ){

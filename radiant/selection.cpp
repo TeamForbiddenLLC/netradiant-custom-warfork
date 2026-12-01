@@ -22,6 +22,7 @@
 #include "selection.h"
 
 #include <cmath>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -1096,6 +1097,7 @@ private:
 		EComponentMode componentMode;
 		std::set<scene::Node*> selectedNodes;
 		std::set<scene::Node*> componentNodes;
+		std::map<scene::Node*, ComponentSelectionState> componentStates;
 
 		bool operator==( const SelectionSnapshot& other ) const = default;
 	};
@@ -1381,7 +1383,13 @@ public:
 		}
 		for ( scene::Instance* instance : m_component_selection )
 		{
-			snapshot.componentNodes.insert( instance->path().top().get_pointer() );
+			scene::Node* node = instance->path().top().get_pointer();
+			snapshot.componentNodes.insert( node );
+			if ( snapshot.componentStates.find( node ) == snapshot.componentStates.end() ) {
+				if ( ComponentSelectionRestorable* restorable = InstanceTypeCast<ComponentSelectionRestorable>::cast( *instance ) ) {
+					snapshot.componentStates.emplace( node, restorable->exportComponentSelection() );
+				}
+			}
 		}
 
 		return snapshot;
@@ -1407,8 +1415,18 @@ public:
 					}
 				}
 				if ( ComponentSelectionTestable* component = Instance_getComponentSelectionTestable( instance ) ) {
-					if ( m_snapshot.componentNodes.find( path.top().get_pointer() ) != m_snapshot.componentNodes.end() ) {
-						component->setSelectedComponents( true, m_snapshot.componentMode );
+					scene::Node* node = path.top().get_pointer();
+					if ( m_snapshot.componentNodes.find( node ) != m_snapshot.componentNodes.end() ) {
+						const auto state = m_snapshot.componentStates.find( node );
+						if ( state != m_snapshot.componentStates.end() ) {
+							if ( ComponentSelectionRestorable* restorable = InstanceTypeCast<ComponentSelectionRestorable>::cast( instance ) ) {
+								restorable->importComponentSelection( state->second );
+							}
+						}
+						else
+						{
+							component->setSelectedComponents( true, m_snapshot.componentMode );
+						}
 					}
 				}
 				return true;
@@ -2330,7 +2348,13 @@ public:
 		if ( Instance_isSelected( instance ) ) {
 			ComponentEditable* componentEditable = Instance_getComponentEditable( instance );
 			if ( componentEditable ) {
-				aabb_extend_by_aabb_safe( m_bounds, aabb_for_oriented_aabb_safe( componentEditable->getSelectedComponentsBounds(), instance.localToWorld() ) );
+				AABB bounds = componentEditable->getSelectedComponentsBounds();
+				if ( ComponentPivotable* pivotable = InstanceTypeCast<ComponentPivotable>::cast( instance ) ) {
+					if ( aabb_valid( bounds ) ) {
+						bounds.origin = pivotable->getSelectedComponentsPivot();
+					}
+				}
+				aabb_extend_by_aabb_safe( m_bounds, aabb_for_oriented_aabb_safe( bounds, instance.localToWorld() ) );
 			}
 		}
 		return true;

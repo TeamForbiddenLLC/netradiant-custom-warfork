@@ -1024,7 +1024,7 @@ public:
 		: m_mergeVertices( mergeVertices ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
-		if ( path.top().get().visible() ) {
+		if ( path.top().get().visible() && !Node_isTriSoup( path.top() ) ) {
 			ComponentEditable* componentEditable = Instance_getComponentEditable( instance );
 			if ( componentEditable ) {
 				componentEditable->gatherSelectedComponents( makeCallback( [this]( const DoubleVector3& value ){ m_mergeVertices.insert( value ); } ) );

@@ -105,6 +105,8 @@
 #include "surfacedialog.h"
 #include "textures.h"
 #include "texwindow.h"
+#include "trisoup.h"
+#include "trisoupmanip.h"
 #include "modelwindow.h"
 #include "layerswindow.h"
 #include "url.h"
@@ -1213,6 +1215,14 @@ void create_patch_menu( QMenuBar *menubar ){
 	Patch_constructMenu( menu );
 }
 
+void create_trisoup_menu( QMenuBar *menubar ){
+	QMenu *menu = menubar->addMenu( "Trisoup" );
+
+	menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
+
+	TriSoup_constructMenu( menu );
+}
+
 void create_help_menu( QMenuBar *menubar ){
 	// Help menu
 	QMenu *menu = menubar->addMenu( "&Help" );
@@ -1242,6 +1252,7 @@ void create_main_menu( QMenuBar *menubar, MainFrame::EViewStyle style ){
 	create_brush_menu( menubar );
 	if ( !string_equal( g_pGameDescription->getKeyValue( "no_patch" ), "1" ) )
 		create_patch_menu( menubar );
+	create_trisoup_menu( menubar );
 	create_plugins_menu( menubar );
 	create_help_menu( menubar );
 }
@@ -2112,6 +2123,8 @@ void MainFrame_Construct(){
 	Grid_registerCommands();
 
 	Patch_registerCommands();
+	TriSoup_registerCommands();
+	TriSoup_Construct();
 	XYShow_registerCommands();
 
 	GlobalPreferenceSystem().registerPreference( "DetachableMenus", makeBoolStringImportCallback( LatchedAssignCaller( g_Layout_enableDetachableMenus ) ), BoolExportStringCaller( g_Layout_enableDetachableMenus.m_latched ) );
@@ -2167,5 +2180,7 @@ void MainFrame_Destroy(){
 	g_entityCount.setCountChangedCallback( Callback<void()>() );
 	g_patchCount.setCountChangedCallback( Callback<void()>() );
 	g_brushCount.setCountChangedCallback( Callback<void()>() );
+
+	TriSoup_Destroy();
 }
 

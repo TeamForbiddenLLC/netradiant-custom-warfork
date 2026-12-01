@@ -3804,7 +3804,7 @@ public:
 		}
 	}
 
-	void invertComponentSelection( SelectionSystem::EComponentMode mode ){
+	void invertComponentSelection( SelectionSystem::EComponentMode mode ) override {
 		switch ( mode )
 		{
 		case SelectionSystem::eVertex:
