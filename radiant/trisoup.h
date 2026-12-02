@@ -211,6 +211,9 @@ public:
 	std::size_t vertexCount() const {
 		return m_vertices.size();
 	}
+	Vector3& vertexTransformed( std::size_t index ){
+		return m_verticesTransformed[index];
+	}
 	const Vector3& vertexTransformed( std::size_t index ) const {
 		return m_verticesTransformed[index];
 	}
@@ -599,6 +602,7 @@ public:
 	}
 	void geometryChanged() override {
 		m_componentGeometryDirty = true;
+		m_componentSelectionDirty = true; // selected overlays also contain positions
 	}
 
 	void selectedChangedComponent( const Selectable& selectable ){
@@ -959,10 +963,9 @@ public:
 		} ) );
 		return m_aabb_component;
 	}
-	void gatherSelectedComponents( const Vector3Callback& callback ) const override {
-		const_cast<TriSoup&>( m_triSoup ).evaluateTransform();
-
-		std::set<RenderIndex> selectedVertices;
+	typedef std::set<RenderIndex> SelectedVertexIndices;
+	SelectedVertexIndices gatherSelectedVertexIndices() const {
+		SelectedVertexIndices selectedVertices;
 		for ( const auto& instance : m_vertexInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
@@ -987,18 +990,32 @@ public:
 				}
 			}
 		}
+		return selectedVertices;
+	}
+	void gatherSelectedComponents( const Vector3Callback& callback ) const override {
+		const_cast<TriSoup&>( m_triSoup ).evaluateTransform();
 
-		for ( const RenderIndex index : selectedVertices )
+		for ( const RenderIndex index : gatherSelectedVertexIndices() )
 		{
 			const Vector3& vertex = m_triSoup.vertexTransformed( index );
 			callback( DoubleVector3( vertex.x(), vertex.y(), vertex.z() ) );
 		}
-
+	}
+	void transformComponents( const Matrix4& matrix ){
+		for ( const RenderIndex index : gatherSelectedVertexIndices() )
+		{
+			matrix4_transform_point( matrix, m_triSoup.vertexTransformed( index ) );
+		}
+		m_triSoup.UpdateCachedData();
 	}
 
 	void evaluateTransform(){
 		if ( m_transform.getType() == TRANSFORM_PRIMITIVE ) {
 			m_triSoup.transform( m_transform.calculateTransform() );
+		}
+		else
+		{
+			transformComponents( m_transform.calculateTransform() );
 		}
 	}
 	void applyTransform(){
