@@ -36,6 +36,7 @@
 #include "xml/ixml.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <vector>
 
@@ -227,6 +228,9 @@ public:
 		return m_indices.size() / 3;
 	}
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
+		return m_indicesTransformed[face * 3 + corner];
+	}
+	RenderIndex& faceIndexReference( std::size_t face, std::size_t corner ){
 		return m_indicesTransformed[face * 3 + corner];
 	}
 
@@ -1001,11 +1005,69 @@ public:
 			callback( DoubleVector3( vertex.x(), vertex.y(), vertex.z() ) );
 		}
 	}
+	Vector3 faceNormal( std::size_t face ) const {
+		const Vector3& p0 = m_triSoup.vertexTransformed( m_triSoup.faceIndex( face, 0 ) );
+		const Vector3& p1 = m_triSoup.vertexTransformed( m_triSoup.faceIndex( face, 1 ) );
+		const Vector3& p2 = m_triSoup.vertexTransformed( m_triSoup.faceIndex( face, 2 ) );
+		return vector3_cross( vector3_subtracted( p2, p0 ), vector3_subtracted( p1, p0 ) );
+	}
 	void transformComponents( const Matrix4& matrix ){
-		for ( const RenderIndex index : gatherSelectedVertexIndices() )
+		const SelectedVertexIndices selectedVertices = gatherSelectedVertexIndices();
+		const bool rotationOrScale = m_transform.getRotation() != c_rotation_identity
+		                          || m_transform.getScale() != c_scale_identity;
+		if ( rotationOrScale && selectedVertices.size() < 2 ) {
+			m_triSoup.UpdateCachedData();
+			return;
+		}
+
+		struct WindingCheck
+		{
+			std::size_t m_face;
+			Vector3 m_referenceNormal;
+		};
+		std::vector<WindingCheck> windingChecks;
+
+		const double determinant = matrix4_determinant( matrix );
+		if ( determinant < 0 && std::fabs( determinant ) > 1e-12 ) {
+			const Matrix4 normalTransform = matrix4_for_normal_transform( matrix );
+			for ( std::size_t face = 0; face != m_triSoup.faceCount(); ++face )
+			{
+				bool affected = false;
+				for ( std::size_t corner = 0; corner != 3; ++corner )
+				{
+					if ( selectedVertices.find( m_triSoup.faceIndex( face, corner ) ) != selectedVertices.end() ) {
+						affected = true;
+						break;
+					}
+				}
+				if ( !affected ) {
+					continue;
+				}
+
+				const Vector3 before = faceNormal( face );
+				if ( vector3_length_squared( before ) > 1e-12 ) {
+					const Vector3 reference = matrix4_transformed_direction( normalTransform, before );
+					if ( vector3_length_squared( reference ) > 1e-12 ) {
+						windingChecks.push_back( { face, reference } );
+					}
+				}
+			}
+		}
+
+		for ( const RenderIndex index : selectedVertices )
 		{
 			matrix4_transform_point( matrix, m_triSoup.vertexTransformed( index ) );
 		}
+
+		for ( const auto& check : windingChecks )
+		{
+			const Vector3 after = faceNormal( check.m_face );
+			if ( vector3_length_squared( after ) > 1e-12
+			  && vector3_dot( check.m_referenceNormal, after ) < 0 ) {
+				std::swap( m_triSoup.faceIndexReference( check.m_face, 1 ), m_triSoup.faceIndexReference( check.m_face, 2 ) );
+			}
+		}
+
 		m_triSoup.UpdateCachedData();
 	}
 
