@@ -559,6 +559,7 @@ public:
 		rebuildVertexLookup();
 		rebuildTriangleLookup();
 		rebuildEdges();
+		topologyChanged();
 		geometryChanged();
 	}
 

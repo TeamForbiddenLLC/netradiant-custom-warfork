@@ -39,6 +39,7 @@
 #include "gtkutil/widget.h"
 #include "gtkutil/clipboard.h"
 #include "brushmanip.h"
+#include "trisoupmanip.h"
 #include "brush.h"
 #include "patch.h"
 #include "patchmanip.h"
@@ -1171,6 +1172,9 @@ void Redo(){
 void deleteSelection(){
 	if( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent && GlobalSelectionSystem().countSelectedComponents() != 0 ){
 		UndoableCommand undo( "deleteSelectedComponents" );
+		if ( TriSoup_DeleteSelectedFaces() ) {
+			return;
+		}
 		CSG_DeleteComponents();
 	}
 	else{

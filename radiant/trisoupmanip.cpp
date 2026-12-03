@@ -152,9 +152,10 @@ void TriSoup_FlipDiagonal(){
 
 class TriSoupDeleteFacesWalker final : public scene::Graph::Walker
 {
+	bool& m_deleted;
 	mutable bool m_removePrimitive;
 public:
-	TriSoupDeleteFacesWalker() : m_removePrimitive( false ){
+	TriSoupDeleteFacesWalker( bool& deleted ) : m_deleted( deleted ), m_removePrimitive( false ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
 		m_removePrimitive = false;
@@ -177,6 +178,7 @@ public:
 		if ( triSoup->deleteFaces( faces ) == 0 ) {
 			return true;
 		}
+		m_deleted = true;
 
 		if ( triSoup->polygonCount() == 0
 		  && path.size() > 1
@@ -193,6 +195,7 @@ public:
 	void post( const scene::Path& path, scene::Instance& instance ) const override {
 		if ( m_removePrimitive ) {
 			m_removePrimitive = false;
+			m_deleted = true;
 			Path_deleteTop( path );
 		}
 	}
@@ -200,7 +203,7 @@ public:
 
 void TriSoup_DeleteFaces(){
 	UndoableCommand undo( "trisoupDeleteFaces" );
-	GlobalSceneGraph().traverse( TriSoupDeleteFacesWalker() );
+	TriSoup_DeleteSelectedFaces();
 }
 
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
@@ -212,6 +215,12 @@ void TriSoup_ToggleShowTrianglesOverlay(){
 	g_trisoupShowTrianglesOverlay_item.update();
 	SceneChangeNotify();
 }
+}
+
+bool TriSoup_DeleteSelectedFaces(){
+	bool deleted = false;
+	GlobalSceneGraph().traverse( TriSoupDeleteFacesWalker( deleted ) );
+	return deleted;
 }
 
 void TriSoup_registerCommands(){
