@@ -6,6 +6,11 @@
  documentation; media paths verified against the current basewf packages.
 -->
 <classes>
+<list name="defaultEnabledChoice">
+  <item name="Default (enabled)" value=""/>
+  <item name="Disabled" value="0"/>
+  <item name="Enabled" value="1"/>
+</list>
 
 <list name="miscModelCollisionType">
   <item name="Object (default)" value="object"/>
@@ -154,14 +159,14 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="rad_gridscale" name="Bounce Grid Scale">Bounce-light multiplier into the ambient grid (profile default 1.5).</real>
 -------- GEOMETRY / BSP KEYS --------
 <real key="blocksize" name="BSP Block Size">BSP splitting block size (default 1024). Legacy _blocksize is also accepted.</real>
-<boolean key="enforcesamplesize" name="Enforce Sample Size">Force brush subdivision to honour samplesize (on by default).</boolean>
+<defaultEnabledChoice key="enforcesamplesize" name="Enforce Sample Size">Force brush subdivision to honour samplesize (on by default). Missing key means enabled (compiler default).</defaultEnabledChoice>
 <boolean key="patchtris" name="Patch To Trisoup">Cook all world Bezier patches to triangle soup (CLI -patchtris wins).</boolean>
 <real key="chamfer_convexwidth" name="Convex Chamfer Width">Global convex-edge chamfer width (profile default 1.25).</real>
 <real key="chamfer_concavewidth" name="Concave Chamfer Width">Global concave-edge chamfer width (default 0).</real>
 <real key="trisoup_subdivide" name="Trisoup Subdivide">Fallback patch-flattening tolerance (profile default 6.0).</real>
 <real key="areascale" name="Area Light Scale">Map-wide area-light intensity scale (default 1).</real>
 <real key="directscale" name="Direct Light Scale">Map-wide direct-light intensity scale (default 1).</real>
-<boolean key="castshadows" name="World Shadow Casting">Whether the world casts shadows (default 1). Alias: cs.</boolean>
+<castShadowsMode key="castshadows" name="World Shadow Casting">Whether the world casts shadows. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 -------- COMPILER KEYS (informational) --------
 <boolean key="_keeplights" name="Keep Light Entities">Keep light entities in the BSP; Warfork needs this set to 1 for realtime lights.</boolean>
 -------- NOTES --------
@@ -786,8 +791,8 @@ Editor utility for grouping world brushes and patches. The entity never reaches 
 <boolean key="upscale" name="Upscale Raytracing">Raytrace these surfaces at 2x lightmap resolution.</boolean>
 <real key="supersample" name="Supersample Radius">Supersampling trace radius (0 = off).</real>
 <real key="samplesize" name="Lightmap Sample Size">Lightmap sample size override. Alias: lightmapsamplesize.</real>
-<boolean key="enforcesamplesize" name="Enforce Sample Size">Subdivide to honour the sample size.</boolean>
-<boolean key="castshadows" name="Cast Shadows">Cast shadows into the lightmap (default 1). Alias: cs.</boolean>
+<defaultEnabledChoice key="enforcesamplesize" name="Enforce Sample Size">Subdivide to honour the sample size. Missing key means enabled (compiler default).</defaultEnabledChoice>
+<castShadowsMode key="castshadows" name="Cast Shadows">Cast shadows into the lightmap. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 <string key="modelgroup" name="Model Group">Bind misc_model entities with the same modelgroup.</string>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project here.</string>
 <real key="chamfer_convexwidth" name="Convex Chamfer Width">Per-entity convex-edge chamfer width.</real>
@@ -1562,8 +1567,8 @@ Compiler-only model instance: makebsp bakes the model into the BSP at compile ti
 <real key="supersample" name="Supersample Radius">Supersampling trace radius (0 = off).</real>
 <real key="samplesize" name="Lightmap Sample Size">Lightmap sample size override. Alias: lightmapsamplesize.</real>
 <real key="lightmapscale" name="Lightmap Scale">Lightmap resolution factor (0.01..16, default 1).</real>
-<boolean key="forceuvgen" name="Force Lightmap UVs">Generate fresh lightmap UVs instead of using the model's UVs.</boolean>
-<boolean key="castshadows" name="Cast Shadows">Cast shadows into the lightmap (default 1). Alias: cs.</boolean>
+<defaultEnabledChoice key="forceuvgen" name="Force Lightmap UVs">Generate fresh lightmap UVs instead of using the model's UVs. Missing key means enabled (compiler default).</defaultEnabledChoice>
+<castShadowsMode key="castshadows" name="Cast Shadows">Cast shadows into the lightmap. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 <miscModelCollisionType key="collisiontype" name="Collision Type" value="object">Overrides how makebsp generates the model collision mesh.
  object: standard HACD decomposition (default)
  wrap: loose outer HACD envelope
@@ -1817,7 +1822,7 @@ Compiler-only entity that turns its brushes and patches into a single smooth tri
 <boolean key="upscale" name="Upscale Raytracing">Raytrace at 2x lightmap resolution.</boolean>
 <real key="supersample" name="Supersample Radius">Supersampling trace radius (0 = off).</real>
 <real key="samplesize" name="Lightmap Sample Size">Lightmap sample size override. Alias: lightmapsamplesize.</real>
-<boolean key="enforcesamplesize" name="Enforce Sample Size">Subdivide to honour the sample size.</boolean>
+<defaultEnabledChoice key="enforcesamplesize" name="Enforce Sample Size">Subdivide to honour the sample size. Missing key means enabled (compiler default).</defaultEnabledChoice>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project here.</string>
 <boolean key="nosolid" name="Render Only">Render without collision. Also nonsolid / collisiontype none.</boolean>
 -------- NOTES --------
@@ -1858,8 +1863,8 @@ Compiler-only entity whose brush faces emit point, spot or surface lights. The e
 <boolean key="upscale" name="Upscale Raytracing">Raytrace this entity's surfaces at 2x lightmap resolution.</boolean>
 <real key="supersample" name="Supersample Radius">Supersampling trace radius (0 = off).</real>
 <real key="samplesize" name="Lightmap Sample Size">Lightmap sample size override. Alias: lightmapsamplesize.</real>
-<boolean key="enforcesamplesize" name="Enforce Sample Size">Subdivide brushes/patches to honour the sample size.</boolean>
-<boolean key="castshadows" name="Cast Shadows">Cast shadows into the lightmap (default 1). Alias: cs.</boolean>
+<defaultEnabledChoice key="enforcesamplesize" name="Enforce Sample Size">Subdivide brushes/patches to honour the sample size. Missing key means enabled (compiler default).</defaultEnabledChoice>
+<castShadowsMode key="castshadows" name="Cast Shadows">Cast shadows into the lightmap. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 <string key="modelgroup" name="Model Group">Bind misc_model entities with the same modelgroup to this entity.</string>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project onto these surfaces.</string>
 <real key="chamfer_convexwidth" name="Convex Chamfer Width">Per-entity convex-edge chamfer width.</real>
