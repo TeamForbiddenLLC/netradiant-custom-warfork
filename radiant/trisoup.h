@@ -368,6 +368,7 @@ public:
 		return m_indices.size() / 3;
 	}
 	bool flipFaceDiagonal( TriSoupId faceId );
+	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -426,7 +427,7 @@ public:
 	void exportXML( XMLImporter& importer ) override {
 	}
 
-	void render_solid( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld ) const {
+	void render_solid( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld, bool selected ) const {
 		renderer.SetState( m_state_fill, Renderer::eFullMaterials );
 		if ( g_trisoupPolygonFaceMode ) {
 			// The generic selected-primitive overlay would draw the derived-triangle
@@ -434,10 +435,14 @@ public:
 			renderer.Highlight( Renderer::ePrimitive, false );
 			renderer.Highlight( Renderer::eFace, false );
 			renderer.addRenderable( m_renderable, localToWorld );
-			renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
-			renderer.SetState( m_state_wire, Renderer::eFullMaterials );
-			if ( !m_render_polygonWireframe.empty() ) {
-				renderer.addRenderable( m_render_polygonWireframe, localToWorld );
+			if ( selected ) {
+				renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
+				renderer.SetState( m_state_wire, Renderer::eFullMaterials );
+				if ( !m_render_polygonWireframe.empty() ) {
+					renderer.Highlight( Renderer::ePrimitiveWire );
+					renderer.addRenderable( m_render_polygonWireframe, localToWorld );
+					renderer.Highlight( Renderer::ePrimitiveWire, false );
+				}
 			}
 		}
 		else
@@ -1106,7 +1111,7 @@ public:
 	}
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override {
 		m_triSoup.evaluateTransform();
-		m_triSoup.render_solid( renderer, volume, localToWorld() );
+		m_triSoup.render_solid( renderer, volume, localToWorld(), isSelected() );
 		if ( isSelected() ) {
 			renderComponentsSelected( renderer, volume );
 		}

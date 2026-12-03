@@ -150,6 +150,59 @@ void TriSoup_FlipDiagonal(){
 	GlobalSceneGraph().traverse( TriSoupFlipDiagonalWalker() );
 }
 
+class TriSoupDeleteFacesWalker final : public scene::Graph::Walker
+{
+	mutable bool m_removePrimitive;
+public:
+	TriSoupDeleteFacesWalker() : m_removePrimitive( false ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		m_removePrimitive = false;
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<TriSoupId> faces = triSoupInstance->selectedFaceIds();
+		if ( faces.empty() ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		triSoup->undoSave();
+		if ( triSoup->deleteFaces( faces ) == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->polygonCount() == 0
+		  && path.size() > 1
+		  && !path.top().get().isRoot() ) {
+			m_removePrimitive = true;
+			return true;
+		}
+
+		ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( selection );
+		return true;
+	}
+	void post( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( m_removePrimitive ) {
+			m_removePrimitive = false;
+			Path_deleteTop( path );
+		}
+	}
+};
+
+void TriSoup_DeleteFaces(){
+	UndoableCommand undo( "trisoupDeleteFaces" );
+	GlobalSceneGraph().traverse( TriSoupDeleteFacesWalker() );
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -165,6 +218,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupPlane", makeCallbackF( TriSoup_Plane ) );
 	GlobalCommands_insert( "TriSoupBox", makeCallbackF( TriSoup_Box ) );
 	GlobalCommands_insert( "TriSoupFlipDiagonal", makeCallbackF( TriSoup_FlipDiagonal ) );
+	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -172,6 +226,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Plane", "TriSoupPlane" );
 	create_menu_item_with_mnemonic( menu, "Box", "TriSoupBox" );
 	create_menu_item_with_mnemonic( menu, "Flip Diagonal", "TriSoupFlipDiagonal" );
+	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
 }

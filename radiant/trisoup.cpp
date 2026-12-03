@@ -23,6 +23,7 @@
 
 #include <array>
 #include <map>
+#include <set>
 
 namespace
 {
@@ -314,6 +315,86 @@ bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
 	UpdateCachedData();
 	SceneChangeNotify();
 	return true;
+}
+
+std::size_t TriSoup::deleteFaces( const std::set<TriSoupId>& faceIds ){
+	if ( faceIds.empty() ) {
+		return 0;
+	}
+
+	std::vector<TriSoupFace> faces;
+	faces.reserve( m_faces.size() );
+	for ( auto& face : m_faces )
+	{
+		if ( faceIds.find( face.m_id ) == faceIds.end() ) {
+			faces.push_back( std::move( face ) );
+		}
+	}
+	m_faces = std::move( faces );
+
+	// Preserve the winding overrides of the remaining derived triangles.
+	std::map<TriSoupId, std::vector<bool>> reversedByFace;
+	for ( const auto& triangle : m_triangles )
+	{
+		reversedByFace[triangle.m_sourceFace].push_back( triangle.m_reversed );
+	}
+
+	m_triangles.clear();
+	for ( const auto& face : m_faces )
+	{
+		const auto& loop = face.m_vertices;
+		if ( loop.size() < 3 ) {
+			continue;
+		}
+
+		const auto reversedFound = reversedByFace.find( face.m_id );
+		const std::vector<bool>* reversed = reversedFound != reversedByFace.end() ? &reversedFound->second : 0;
+		std::size_t triangleIndex = 0;
+		auto appendTriangle = [&]( TriSoupId i0, TriSoupId i1, TriSoupId i2 ){
+			const bool triangleReversed = reversed != 0 && triangleIndex < reversed->size() && ( *reversed )[triangleIndex];
+			m_triangles.emplace_back( face.m_id, std::array<TriSoupId, 3>{ i0, i1, i2 }, triangleReversed );
+			++triangleIndex;
+		};
+
+		if ( loop.size() == 3 ) {
+			appendTriangle( loop[0], loop[1], loop[2] );
+		}
+		else if ( loop.size() == 4 && face.m_diagonal == 1 ) {
+			appendTriangle( loop[1], loop[2], loop[3] );
+			appendTriangle( loop[1], loop[3], loop[0] );
+		}
+		else if ( loop.size() == 4 ) {
+			appendTriangle( loop[0], loop[1], loop[2] );
+			appendTriangle( loop[0], loop[2], loop[3] );
+		}
+		else
+		{
+			for ( std::size_t i = 1; i + 1 < loop.size(); ++i )
+			{
+				appendTriangle( loop[0], loop[i], loop[i + 1] );
+			}
+		}
+	}
+
+	rebuildTriangleLookup();
+
+	m_indices.clear();
+	m_indices.reserve( m_triangles.size() * 3 );
+	for ( const auto& triangle : m_triangles )
+	{
+		m_indices.push_back( triangle.m_vertices[0] );
+		m_indices.push_back( triangle.m_vertices[triangle.m_reversed ? 2 : 1] );
+		m_indices.push_back( triangle.m_vertices[triangle.m_reversed ? 1 : 2] );
+	}
+
+	m_trianglesTransformed = m_triangles;
+	m_indicesTransformed = m_indices;
+
+	rebuildVertexLookup();
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+	return faceIds.size();
 }
 
 void TriSoup::UpdateCachedData(){
