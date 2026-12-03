@@ -25,6 +25,7 @@
 #include "iselection.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -53,9 +54,9 @@ public:
 
 struct ComponentSelectionState
 {
-	std::vector<std::size_t> m_vertices;
-	std::vector<std::size_t> m_edges;
-	std::vector<std::size_t> m_faces;
+	std::vector<std::uint64_t> m_vertices;
+	std::vector<std::uint64_t> m_edges;
+	std::vector<std::uint64_t> m_faces;
 
 	bool operator==( const ComponentSelectionState& other ) const = default;
 };

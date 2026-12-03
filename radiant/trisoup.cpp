@@ -38,13 +38,8 @@ const unsigned int g_triSoupBoxQuads[6][4] = {
 	{ 7, 6, 5, 4 }, // -Z
 };
 
-void TriSoup_appendQuadIndices( std::vector<RenderIndex>& indices, RenderIndex i0, RenderIndex i1, RenderIndex i2, RenderIndex i3 ){
-	indices.push_back( i0 );
-	indices.push_back( i1 );
-	indices.push_back( i2 );
-	indices.push_back( i0 );
-	indices.push_back( i2 );
-	indices.push_back( i3 );
+void TriSoup_appendTriangle( std::vector<TriSoupTriangle>& triangles, TriSoupId sourceFace, TriSoupId i0, TriSoupId i1, TriSoupId i2 ){
+	triangles.emplace_back( sourceFace, std::array<TriSoupId, 3>{ i0, i1, i2 } );
 }
 }
 
@@ -79,36 +74,133 @@ void TriSoup_Destroy(){
 	TriSoup::m_state_fill = 0;
 }
 
+void TriSoup::rebuildTriangleLookup(){
+	m_faceIndices.clear();
+	for ( std::size_t i = 0; i != m_faces.size(); ++i )
+	{
+		m_faceIndices.emplace( m_faces[i].m_id, i );
+	}
+	m_faceTriangles.clear();
+	for ( std::size_t i = 0; i != m_triangles.size(); ++i )
+	{
+		m_faceTriangles[m_triangles[i].m_sourceFace].push_back( i );
+	}
+}
+
+void TriSoup::tessellate(){
+	m_triangles.clear();
+	m_indices.clear();
+
+	for ( const auto& face : m_faces )
+	{
+		const auto& loop = face.m_vertices;
+		if ( loop.size() < 3 ) {
+			continue;
+		}
+
+		if ( loop.size() == 3 ) {
+			TriSoup_appendTriangle( m_triangles, face.m_id, loop[0], loop[1], loop[2] );
+		}
+		else if ( loop.size() == 4 && face.m_diagonal == 1 ) {
+			TriSoup_appendTriangle( m_triangles, face.m_id, loop[1], loop[2], loop[3] );
+			TriSoup_appendTriangle( m_triangles, face.m_id, loop[1], loop[3], loop[0] );
+		}
+		else if ( loop.size() == 4 ) {
+			TriSoup_appendTriangle( m_triangles, face.m_id, loop[0], loop[1], loop[2] );
+			TriSoup_appendTriangle( m_triangles, face.m_id, loop[0], loop[2], loop[3] );
+		}
+		else
+		{
+			// Only convex n-gons may use this simple fan. Concave n-gons need a
+			// dedicated triangulator before topology operations create them.
+			for ( std::size_t i = 1; i + 1 < loop.size(); ++i )
+			{
+				TriSoup_appendTriangle( m_triangles, face.m_id, loop[0], loop[i], loop[i + 1] );
+			}
+		}
+	}
+
+	rebuildTriangleLookup();
+
+	m_indices.reserve( m_triangles.size() * 3 );
+	for ( const auto& triangle : m_triangles )
+	{
+		if ( triangle.m_reversed ) {
+			m_indices.push_back( triangle.m_vertices[0] );
+			m_indices.push_back( triangle.m_vertices[2] );
+			m_indices.push_back( triangle.m_vertices[1] );
+		}
+		else
+		{
+			m_indices.push_back( triangle.m_vertices[0] );
+			m_indices.push_back( triangle.m_vertices[1] );
+			m_indices.push_back( triangle.m_vertices[2] );
+		}
+	}
+}
+
 void TriSoup::rebuildEdges(){
 	m_edges.clear();
+	m_edgeAdjacency.clear();
 
-	std::map<std::pair<RenderIndex, RenderIndex>, std::size_t> uniqueEdges;
+	std::map<std::pair<TriSoupId, TriSoupId>, std::size_t> uniqueEdges;
+	auto appendEdge = [this, &uniqueEdges]( TriSoupId first, TriSoupId second, bool tessellationOnly ){
+		if ( first == second
+		  || m_vertexIndices.find( first ) == m_vertexIndices.end()
+		  || m_vertexIndices.find( second ) == m_vertexIndices.end() ) {
+			return;
+		}
+		if ( second < first ) {
+			std::swap( first, second );
+		}
+
+		const auto key = std::make_pair( first, second );
+		const auto inserted = uniqueEdges.emplace( key, m_edges.size() );
+		if ( inserted.second ) {
+			m_edges.emplace_back( first, second, tessellationOnly );
+		}
+		else if ( !tessellationOnly ) {
+			m_edges[inserted.first->second].m_tessellationOnly = false;
+		}
+	};
+
+	for ( const auto& face : m_faces )
+	{
+		const auto& loop = face.m_vertices;
+		if ( loop.empty() ) {
+			continue;
+		}
+		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+		{
+			const TriSoupId first = loop[corner];
+			const TriSoupId second = loop[( corner + 1 ) % loop.size()];
+			appendEdge( first, second, false );
+			if ( first != second
+			  && m_vertexIndices.find( first ) != m_vertexIndices.end()
+			  && m_vertexIndices.find( second ) != m_vertexIndices.end() ) {
+				m_edgeAdjacency[TriSoup_edgeKey( first, second )].emplace_back( face.m_id, corner );
+			}
+		}
+	}
+
 	for ( std::size_t i = 0; i + 2 < m_indices.size(); i += 3 )
 	{
 		for ( std::size_t corner = 0; corner != 3; ++corner )
 		{
-			RenderIndex first = m_indices[i + corner];
-			RenderIndex second = m_indices[i + ( corner + 1 ) % 3];
-			if ( first == second || first >= m_vertices.size() || second >= m_vertices.size() ) {
-				continue;
-			}
-			if ( second < first ) {
-				std::swap( first, second );
-			}
-
-			const auto edge = std::make_pair( first, second );
-			if ( uniqueEdges.emplace( edge, m_edges.size() ).second ) {
-				m_edges.emplace_back( first, second );
-			}
+			appendEdge( m_indices[i + corner], m_indices[i + ( corner + 1 ) % 3], true );
 		}
 	}
 }
 
 void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis ){
 	m_vertices.clear();
+	m_faces.clear();
+	m_triangles.clear();
 	m_indices.clear();
+	m_nextId = 0;
 
 	if ( !aabb_valid( aabb ) ) {
+		tessellate();
 		topologyChanged();
 		return;
 	}
@@ -116,12 +208,16 @@ void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis
 	const std::array<Vector3, 8> corners = aabb_corners( aabb );
 
 	if ( prefab == ETriSoupPrefab::Box ) {
-		m_vertices.assign( corners.begin(), corners.end() );
-		m_indices.reserve( 36 );
+		for ( std::size_t i = 0; i != corners.size(); ++i )
+		{
+			m_vertices.emplace_back( static_cast<TriSoupId>( i ), corners[i] );
+		}
+		m_nextId = static_cast<TriSoupId>( m_vertices.size() );
 		for ( const auto& quad : g_triSoupBoxQuads )
 		{
-			TriSoup_appendQuadIndices( m_indices, quad[0], quad[1], quad[2], quad[3] );
+			m_faces.emplace_back( m_nextId++, std::vector<TriSoupId>{ quad[0], quad[1], quad[2], quad[3] } );
 		}
+		tessellate();
 		topologyChanged();
 		return;
 	}
@@ -140,19 +236,84 @@ void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis
 		break;
 	default:
 		ERROR_MESSAGE( "invalid view-type" );
+		tessellate();
 		topologyChanged();
 		return;
 	}
 
 	const unsigned int* quad = g_triSoupBoxQuads[face];
 	m_vertices.reserve( 4 );
-	m_indices.reserve( 6 );
 	for ( std::size_t i = 0; i != 4; ++i )
 	{
-		m_vertices.push_back( corners[quad[i]] );
+		m_vertices.emplace_back( static_cast<TriSoupId>( i ), corners[quad[i]] );
 	}
-	TriSoup_appendQuadIndices( m_indices, 0, 1, 2, 3 );
+	m_nextId = static_cast<TriSoupId>( m_vertices.size() );
+	m_faces.emplace_back( m_nextId++, std::vector<TriSoupId>{ 0, 1, 2, 3 } );
+	tessellate();
 	topologyChanged();
+}
+
+bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
+	const auto faceFound = m_faceIndices.find( faceId );
+	if ( faceFound == m_faceIndices.end() ) {
+		return false;
+	}
+
+	TriSoupFace& face = m_faces[faceFound->second];
+	if ( face.m_vertices.size() != 4 ) {
+		return false;
+	}
+
+	const auto triangleFound = m_faceTriangles.find( faceId );
+	if ( triangleFound == m_faceTriangles.end() || triangleFound->second.size() != 2 ) {
+		return false;
+	}
+
+	const std::size_t oldFirst = triangleFound->second[0];
+	const std::size_t oldSecond = triangleFound->second[1];
+	const bool firstReversed = m_triangles[oldFirst].m_reversed;
+	const bool secondReversed = m_triangles[oldSecond].m_reversed;
+
+	face.m_diagonal = face.m_diagonal == 1 ? 0 : 1;
+	const auto& loop = face.m_vertices;
+	std::array<TriSoupId, 3> corners0;
+	std::array<TriSoupId, 3> corners1;
+	if ( face.m_diagonal == 1 ) {
+		corners0 = { loop[1], loop[2], loop[3] };
+		corners1 = { loop[1], loop[3], loop[0] };
+	}
+	else
+	{
+		corners0 = { loop[0], loop[1], loop[2] };
+		corners1 = { loop[0], loop[2], loop[3] };
+	}
+
+	m_triangles[oldFirst] = TriSoupTriangle( faceId, corners0, firstReversed );
+	m_triangles[oldSecond] = TriSoupTriangle( faceId, corners1, secondReversed );
+	if ( m_trianglesTransformed.size() == m_triangles.size() ) {
+		m_trianglesTransformed[oldFirst] = m_triangles[oldFirst];
+		m_trianglesTransformed[oldSecond] = m_triangles[oldSecond];
+	}
+
+	const auto writeIndices = [this]( std::size_t triangle ){
+		const TriSoupTriangle& source = m_triangles[triangle];
+		m_indices[triangle * 3] = source.m_vertices[0];
+		m_indices[triangle * 3 + 1] = source.m_vertices[source.m_reversed ? 2 : 1];
+		m_indices[triangle * 3 + 2] = source.m_vertices[source.m_reversed ? 1 : 2];
+	};
+	writeIndices( oldFirst );
+	writeIndices( oldSecond );
+
+	if ( m_trianglesTransformed.size() == m_triangles.size() && m_indicesTransformed.size() == m_indices.size() ) {
+		updateTriangleIndices( oldFirst );
+		updateTriangleIndices( oldSecond );
+	}
+
+	rebuildTriangleLookup();
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+	return true;
 }
 
 void TriSoup::UpdateCachedData(){
@@ -162,6 +323,8 @@ void TriSoup::UpdateCachedData(){
 	}
 
 	m_renderVertices.clear();
+	m_selectionIndices.clear();
+	m_render_polygonWireframe.clear();
 	m_aabb_local = AABB();
 
 	if ( m_verticesTransformed.empty()
@@ -172,26 +335,28 @@ void TriSoup::UpdateCachedData(){
 
 	for ( const auto& vertex : m_verticesTransformed )
 	{
-		aabb_extend_by_point_safe( m_aabb_local, vertex );
+		aabb_extend_by_point_safe( m_aabb_local, vertex.m_position );
 	}
 
 	m_renderVertices.reserve( m_indicesTransformed.size() );
 	for ( std::size_t i = 0; i < m_indicesTransformed.size(); i += 3 )
 	{
-		const RenderIndex i0 = m_indicesTransformed[i];
-		const RenderIndex i1 = m_indicesTransformed[i + 1];
-		const RenderIndex i2 = m_indicesTransformed[i + 2];
-		if ( i0 >= m_verticesTransformed.size()
-		  || i1 >= m_verticesTransformed.size()
-		  || i2 >= m_verticesTransformed.size() ) {
+		const TriSoupId i0 = m_indicesTransformed[i];
+		const TriSoupId i1 = m_indicesTransformed[i + 1];
+		const TriSoupId i2 = m_indicesTransformed[i + 2];
+		if ( m_vertexIndices.find( i0 ) == m_vertexIndices.end()
+		  || m_vertexIndices.find( i1 ) == m_vertexIndices.end()
+		  || m_vertexIndices.find( i2 ) == m_vertexIndices.end() ) {
 			m_renderVertices.clear();
+			m_selectionIndices.clear();
+			m_render_polygonWireframe.clear();
 			m_aabb_local = AABB();
 			return;
 		}
 
-		const Vector3& p0 = m_verticesTransformed[i0];
-		const Vector3& p1 = m_verticesTransformed[i1];
-		const Vector3& p2 = m_verticesTransformed[i2];
+		const Vector3& p0 = vertexTransformed( i0 );
+		const Vector3& p1 = vertexTransformed( i1 );
+		const Vector3& p2 = vertexTransformed( i2 );
 
 		// Radiant uses clockwise OpenGL front faces, hence the reversed cross.
 		Vector3 normal = vector3_cross( vector3_subtracted( p2, p0 ), vector3_subtracted( p1, p0 ) );
@@ -206,6 +371,28 @@ void TriSoup::UpdateCachedData(){
 		m_renderVertices.emplace_back( p0, normal );
 		m_renderVertices.emplace_back( p1, normal );
 		m_renderVertices.emplace_back( p2, normal );
+	}
+
+	m_selectionIndices.reserve( m_renderVertices.size() );
+	for ( RenderIndex i = 0; i != m_renderVertices.size(); ++i )
+	{
+		m_selectionIndices.push_back( i );
+	}
+
+	m_render_polygonWireframe.reserve( m_faces.size() * 8 );
+	for ( const auto& face : m_faces )
+	{
+		const auto& loop = face.m_vertices;
+		if ( loop.empty() ) {
+			continue;
+		}
+		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+		{
+			const Vector3& first = vertexTransformed( loop[corner] );
+			const Vector3& second = vertexTransformed( loop[( corner + 1 ) % loop.size()] );
+			m_render_polygonWireframe.push_back( PointVertex( vertex3f_for_vector3( first ) ) );
+			m_render_polygonWireframe.push_back( PointVertex( vertex3f_for_vector3( second ) ) );
+		}
 	}
 
 	if ( !m_transformChanged ) {

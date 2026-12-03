@@ -36,7 +36,10 @@
 #include "xml/ixml.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -72,14 +75,82 @@ struct TriSoupRenderVertex
 
 typedef std::vector<TriSoupRenderVertex> TriSoupRenderVertices;
 
-struct TriSoupEdge
-{
-	RenderIndex m_first;
-	RenderIndex m_second;
+using TriSoupId = std::uint32_t;
 
-	TriSoupEdge( RenderIndex first, RenderIndex second ) : m_first( first ), m_second( second ){
+constexpr std::uint32_t c_trisoupPolygonFace = 0xffffffffu;
+extern bool g_trisoupPolygonFaceMode;
+
+struct TriSoupFace
+{
+	TriSoupId m_id;
+	std::vector<TriSoupId> m_vertices;
+	std::uint8_t m_diagonal;
+
+	TriSoupFace( TriSoupId id, const std::vector<TriSoupId>& vertices, std::uint8_t diagonal = 0 ) :
+		m_id( id ), m_vertices( vertices ), m_diagonal( diagonal ){
 	}
 };
+
+struct TriSoupTriangle
+{
+	TriSoupId m_sourceFace;
+	std::array<TriSoupId, 3> m_vertices;
+	bool m_reversed;
+
+	TriSoupTriangle( TriSoupId sourceFace, const std::array<TriSoupId, 3>& vertices, bool reversed = false ) :
+		m_sourceFace( sourceFace ), m_vertices( vertices ), m_reversed( reversed ){
+	}
+};
+
+struct TriSoupVertex
+{
+	TriSoupId m_id;
+	Vector3 m_position;
+
+	TriSoupVertex( TriSoupId id, const Vector3& position ) : m_id( id ), m_position( position ){
+	}
+};
+
+struct TriSoupEdge
+{
+	TriSoupId m_first;
+	TriSoupId m_second;
+	bool m_tessellationOnly;
+
+	TriSoupEdge( TriSoupId first, TriSoupId second, bool tessellationOnly = false ) :
+		m_first( first ), m_second( second ), m_tessellationOnly( tessellationOnly ){
+	}
+};
+
+struct TriSoupFaceCorner
+{
+	TriSoupId m_face;
+	std::size_t m_corner;
+
+	TriSoupFaceCorner( TriSoupId face, std::size_t corner ) : m_face( face ), m_corner( corner ){
+	}
+};
+
+using TriSoupEdgeAdjacency = std::map<std::uint64_t, std::vector<TriSoupFaceCorner>>;
+
+inline std::uint64_t TriSoup_vertexKey( TriSoupId id ){
+	return id;
+}
+inline std::uint64_t TriSoup_edgeKey( TriSoupId first, TriSoupId second ){
+	if ( second < first ) {
+		std::swap( first, second );
+	}
+	return ( std::uint64_t( first ) << 32 ) | second;
+}
+inline std::uint64_t TriSoup_faceKey( TriSoupId sourceFace, std::uint32_t triangle ){
+	return ( std::uint64_t( sourceFace ) << 32 ) | triangle;
+}
+inline std::uint32_t TriSoup_keyHigh( std::uint64_t key ){
+	return std::uint32_t( key >> 32 );
+}
+inline std::uint32_t TriSoup_keyLow( std::uint64_t key ){
+	return std::uint32_t( key );
+}
 
 class RenderableTriSoup : public OpenGLRenderable
 {
@@ -124,15 +195,22 @@ private:
 	class SavedState final : public UndoMemento
 	{
 	public:
-		SavedState( const std::vector<Vector3>& vertices, const std::vector<RenderIndex>& indices ) :
-			m_vertices( vertices ), m_indices( indices ){
+		SavedState( const std::vector<TriSoupVertex>& vertices,
+			const std::vector<TriSoupFace>& faces,
+			const std::vector<TriSoupTriangle>& triangles,
+			TriSoupId nextId,
+			const std::vector<RenderIndex>& indices ) :
+			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ){
 		}
 
 		void release() override {
 			delete this;
 		}
 
-		std::vector<Vector3> m_vertices;
+		std::vector<TriSoupVertex> m_vertices;
+		std::vector<TriSoupFace> m_faces;
+		std::vector<TriSoupTriangle> m_triangles;
+		TriSoupId m_nextId;
 		std::vector<RenderIndex> m_indices;
 	};
 
@@ -146,12 +224,22 @@ private:
 
 	bool m_transformChanged;
 
-	std::vector<Vector3> m_vertices;
-	std::vector<Vector3> m_verticesTransformed;
+	std::vector<TriSoupVertex> m_vertices;
+	std::vector<TriSoupVertex> m_verticesTransformed;
+	std::map<TriSoupId, std::size_t> m_vertexIndices;
+	std::vector<TriSoupFace> m_faces;
+	std::map<TriSoupId, std::size_t> m_faceIndices;
+	std::vector<TriSoupTriangle> m_triangles;
+	std::vector<TriSoupTriangle> m_trianglesTransformed;
+	std::map<TriSoupId, std::vector<std::size_t>> m_faceTriangles;
+	TriSoupId m_nextId = 0;
 	std::vector<RenderIndex> m_indices;
 	std::vector<RenderIndex> m_indicesTransformed;
 	std::vector<TriSoupEdge> m_edges;
+	TriSoupEdgeAdjacency m_edgeAdjacency;
 	TriSoupRenderVertices m_renderVertices;
+	std::vector<RenderIndex> m_selectionIndices;
+	RenderablePointVector m_render_polygonWireframe;
 	AABB m_aabb_local;
 	RenderableTriSoup m_renderable;
 
@@ -172,6 +260,7 @@ public:
 		m_undoable_observer( 0 ),
 		m_map( 0 ),
 		m_transformChanged( false ),
+		m_render_polygonWireframe( GL_LINES ),
 		m_renderable( m_renderVertices ){
 	}
 	TriSoup( const TriSoup& other, scene::Node& node, const Callback<void()>& evaluateTransform, const Callback<void()>& boundsChanged ) :
@@ -182,7 +271,14 @@ public:
 		m_map( 0 ),
 		m_transformChanged( false ),
 		m_vertices( other.m_vertices ),
+		m_vertexIndices( other.m_vertexIndices ),
+		m_faces( other.m_faces ),
+		m_faceIndices( other.m_faceIndices ),
+		m_triangles( other.m_triangles ),
+		m_faceTriangles( other.m_faceTriangles ),
+		m_nextId( other.m_nextId ),
 		m_indices( other.m_indices ),
+		m_render_polygonWireframe( GL_LINES ),
 		m_renderable( m_renderVertices ){
 		rebuildEdges();
 		revertTransform();
@@ -200,8 +296,17 @@ public:
 	void detach( Observer* observer ){
 		m_observers.erase( observer );
 	}
+	void rebuildVertexLookup(){
+		m_vertexIndices.clear();
+		for ( std::size_t i = 0; i != m_vertices.size(); ++i )
+		{
+			m_vertexIndices.emplace( m_vertices[i].m_id, i );
+		}
+	}
+	void rebuildTriangleLookup();
 	void rebuildEdges();
 	void topologyChanged(){
+		rebuildVertexLookup();
 		rebuildEdges();
 		for ( auto *observer : m_observers )
 		{
@@ -212,11 +317,14 @@ public:
 	std::size_t vertexCount() const {
 		return m_vertices.size();
 	}
-	Vector3& vertexTransformed( std::size_t index ){
-		return m_verticesTransformed[index];
+	TriSoupId vertexId( std::size_t index ) const {
+		return m_vertices[index].m_id;
 	}
-	const Vector3& vertexTransformed( std::size_t index ) const {
-		return m_verticesTransformed[index];
+	Vector3& vertexTransformed( TriSoupId id ){
+		return m_verticesTransformed[m_vertexIndices.at( id )].m_position;
+	}
+	const Vector3& vertexTransformed( TriSoupId id ) const {
+		return m_verticesTransformed[m_vertexIndices.at( id )].m_position;
 	}
 	std::size_t edgeCount() const {
 		return m_edges.size();
@@ -224,14 +332,54 @@ public:
 	const TriSoupEdge& edge( std::size_t index ) const {
 		return m_edges[index];
 	}
+	const std::vector<TriSoupFaceCorner>* edgeAdjacency( std::uint64_t key ) const {
+		const auto found = m_edgeAdjacency.find( key );
+		return found != m_edgeAdjacency.end() ? &found->second : nullptr;
+	}
+	bool edgeIsTessellationOnly( std::uint64_t key ) const {
+		for ( const auto& edge : m_edges )
+		{
+			if ( TriSoup_edgeKey( edge.m_first, edge.m_second ) == key ) {
+				return edge.m_tessellationOnly;
+			}
+		}
+		return false;
+	}
+	std::size_t polygonCount() const {
+		return m_faces.size();
+	}
+	const TriSoupFace& polygon( std::size_t index ) const {
+		return m_faces[index];
+	}
+	const TriSoupFace& polygon( TriSoupId id ) const {
+		return m_faces[m_faceIndices.at( id )];
+	}
+	const std::vector<TriSoupId>& polygonLoop( TriSoupId id ) const {
+		return polygon( id ).m_vertices;
+	}
+	std::size_t triangleCount( TriSoupId sourceFace ) const {
+		const auto found = m_faceTriangles.find( sourceFace );
+		return found != m_faceTriangles.end() ? found->second.size() : 0;
+	}
+	std::size_t triangleIndex( TriSoupId sourceFace, std::size_t localTriangle ) const {
+		return m_faceTriangles.at( sourceFace )[localTriangle];
+	}
 	std::size_t faceCount() const {
 		return m_indices.size() / 3;
 	}
+	bool flipFaceDiagonal( TriSoupId faceId );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
-	RenderIndex& faceIndexReference( std::size_t face, std::size_t corner ){
-		return m_indicesTransformed[face * 3 + corner];
+	void updateTriangleIndices( std::size_t triangle ){
+		const TriSoupTriangle& source = m_trianglesTransformed[triangle];
+		m_indicesTransformed[triangle * 3] = source.m_vertices[0];
+		m_indicesTransformed[triangle * 3 + 1] = source.m_vertices[source.m_reversed ? 2 : 1];
+		m_indicesTransformed[triangle * 3 + 2] = source.m_vertices[source.m_reversed ? 1 : 2];
+	}
+	void toggleTriangleReversed( std::size_t triangle ){
+		m_trianglesTransformed[triangle].m_reversed = !m_trianglesTransformed[triangle].m_reversed;
+		updateTriangleIndices( triangle );
 	}
 
 	void instanceAttach( const scene::Path& path ){
@@ -280,23 +428,46 @@ public:
 
 	void render_solid( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld ) const {
 		renderer.SetState( m_state_fill, Renderer::eFullMaterials );
-		renderer.addRenderable( m_renderable, localToWorld );
+		if ( g_trisoupPolygonFaceMode ) {
+			// The generic selected-primitive overlay would draw the derived-triangle
+			// diagonals; polygon mode explicitly shows face boundaries instead.
+			renderer.Highlight( Renderer::ePrimitive, false );
+			renderer.Highlight( Renderer::eFace, false );
+			renderer.addRenderable( m_renderable, localToWorld );
+			renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
+			renderer.SetState( m_state_wire, Renderer::eFullMaterials );
+			if ( !m_render_polygonWireframe.empty() ) {
+				renderer.addRenderable( m_render_polygonWireframe, localToWorld );
+			}
+		}
+		else
+		{
+			renderer.addRenderable( m_renderable, localToWorld );
+		}
 	}
 	void render_wireframe( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld ) const {
 		renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
 		renderer.SetState( m_state_wire, Renderer::eFullMaterials );
-		renderer.addRenderable( m_renderable, localToWorld );
+		if ( g_trisoupPolygonFaceMode ) {
+			if ( !m_render_polygonWireframe.empty() ) {
+				renderer.addRenderable( m_render_polygonWireframe, localToWorld );
+			}
+		}
+		else
+		{
+			renderer.addRenderable( m_renderable, localToWorld );
+		}
 	}
 
 	void testSelect( Selector& selector, SelectionTest& test ){
-		if ( m_verticesTransformed.empty() || m_indicesTransformed.empty() ) {
+		if ( m_renderVertices.empty() ) {
 			return;
 		}
 
 		SelectionIntersection best;
 		test.TestTriangles(
-			VertexPointer( reinterpret_cast<VertexPointer::pointer>( m_verticesTransformed.data() ), sizeof( Vector3 ) ),
-			IndexPointer( m_indicesTransformed.data(), m_indicesTransformed.size() ),
+			VertexPointer( reinterpret_cast<VertexPointer::pointer>( &m_renderVertices.front().m_position ), sizeof( TriSoupRenderVertex ) ),
+			IndexPointer( m_selectionIndices.data(), m_selectionIndices.size() ),
 			best );
 		if ( best.valid() ) {
 			selector.addIntersection( best );
@@ -306,13 +477,13 @@ public:
 	void transform( const Matrix4& matrix ){
 		for ( auto& vertex : m_verticesTransformed )
 		{
-			matrix4_transform_point( matrix, vertex );
+			matrix4_transform_point( matrix, vertex.m_position );
 		}
 
 		if ( matrix4_handedness( matrix ) == MATRIX4_LEFTHANDED ) {
-			for ( std::size_t i = 0; i + 2 < m_indicesTransformed.size(); i += 3 )
+			for ( std::size_t i = 0; i != m_trianglesTransformed.size(); ++i )
 			{
-				std::swap( m_indicesTransformed[i + 1], m_indicesTransformed[i + 2] );
+				toggleTriangleReversed( i );
 			}
 		}
 
@@ -335,12 +506,14 @@ public:
 	}
 	void revertTransform(){
 		m_verticesTransformed = m_vertices;
+		m_trianglesTransformed = m_triangles;
 		m_indicesTransformed = m_indices;
 	}
 	void freezeTransform(){
 		undoSave();
 		evaluateTransform();
 		m_vertices = m_verticesTransformed;
+		m_triangles = m_trianglesTransformed;
 		m_indices = m_indicesTransformed;
 	}
 	void geometryChanged(){
@@ -353,7 +526,7 @@ public:
 		undoSave();
 		for ( auto& vertex : m_vertices )
 		{
-			vector3_snap( vertex, snap );
+			vector3_snap( vertex.m_position, snap );
 		}
 		geometryChanged();
 	}
@@ -367,34 +540,44 @@ public:
 		}
 	}
 	UndoMemento* exportState() const override {
-		return new SavedState( m_vertices, m_indices );
+		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices );
 	}
 	void importState( const UndoMemento* state ) override {
 		undoSave();
 
 		const SavedState& other = *static_cast<const SavedState*>( state );
 		m_vertices = other.m_vertices;
+		m_faces = other.m_faces;
+		m_triangles = other.m_triangles;
+		m_nextId = other.m_nextId;
 		m_indices = other.m_indices;
+		rebuildVertexLookup();
+		rebuildTriangleLookup();
+		rebuildEdges();
 		geometryChanged();
 	}
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );
+	void tessellate();
 	void UpdateCachedData();
 };
 
 class TriSoupVertexInstance
 {
 	TriSoup& m_triSoup;
-	std::size_t m_index;
+	TriSoupId m_id;
 public:
 	ObservedSelectable m_selectable;
 
-	TriSoupVertexInstance( TriSoup& triSoup, std::size_t index, const SelectionChangeCallback& observer ) :
-		m_triSoup( triSoup ), m_index( index ), m_selectable( observer ){
+	TriSoupVertexInstance( TriSoup& triSoup, TriSoupId id, const SelectionChangeCallback& observer ) :
+		m_triSoup( triSoup ), m_id( id ), m_selectable( observer ){
 	}
 
+	TriSoupId id() const {
+		return m_id;
+	}
 	Vector3 getVertex() const {
-		return m_triSoup.vertexTransformed( m_index );
+		return m_triSoup.vertexTransformed( m_id );
 	}
 	void testSelect( Selector& selector, SelectionTest& test ){
 		SelectionIntersection best;
@@ -417,18 +600,27 @@ public:
 class TriSoupEdgeInstance
 {
 	TriSoup& m_triSoup;
-	std::size_t m_index;
+	TriSoupId m_first;
+	TriSoupId m_second;
 public:
 	ObservedSelectable m_selectable;
 
-	TriSoupEdgeInstance( TriSoup& triSoup, std::size_t index, const SelectionChangeCallback& observer ) :
-		m_triSoup( triSoup ), m_index( index ), m_selectable( observer ){
+	TriSoupEdgeInstance( TriSoup& triSoup, TriSoupId first, TriSoupId second, const SelectionChangeCallback& observer ) :
+		m_triSoup( triSoup ), m_first( first ), m_second( second ), m_selectable( observer ){
 	}
 
+	std::uint64_t key() const {
+		return TriSoup_edgeKey( m_first, m_second );
+	}
+	TriSoupId first() const {
+		return m_first;
+	}
+	TriSoupId second() const {
+		return m_second;
+	}
 	void getEndpoints( Vector3& first, Vector3& second ) const {
-		const TriSoupEdge& edge = m_triSoup.edge( m_index );
-		first = m_triSoup.vertexTransformed( edge.m_first );
-		second = m_triSoup.vertexTransformed( edge.m_second );
+		first = m_triSoup.vertexTransformed( m_first );
+		second = m_triSoup.vertexTransformed( m_second );
 	}
 	void testSelect( Selector& selector, SelectionTest& test ){
 		Vector3 points[2];
@@ -455,18 +647,29 @@ public:
 class TriSoupFaceInstance
 {
 	TriSoup& m_triSoup;
-	std::size_t m_index;
+	TriSoupId m_sourceFace;
+	std::uint32_t m_triangle;
 public:
 	ObservedSelectable m_selectable;
 
-	TriSoupFaceInstance( TriSoup& triSoup, std::size_t index, const SelectionChangeCallback& observer ) :
-		m_triSoup( triSoup ), m_index( index ), m_selectable( observer ){
+	TriSoupFaceInstance( TriSoup& triSoup, TriSoupId sourceFace, std::uint32_t triangle, const SelectionChangeCallback& observer ) :
+		m_triSoup( triSoup ), m_sourceFace( sourceFace ), m_triangle( triangle ), m_selectable( observer ){
 	}
 
+	TriSoupId sourceFace() const {
+		return m_sourceFace;
+	}
+	std::uint32_t triangle() const {
+		return m_triangle;
+	}
+	std::uint64_t key() const {
+		return TriSoup_faceKey( m_sourceFace, m_triangle );
+	}
 	void getPoints( Vector3 points[3] ) const {
+		const std::size_t triangle = m_triSoup.triangleIndex( m_sourceFace, m_triangle );
 		for ( std::size_t corner = 0; corner != 3; ++corner )
 		{
-			points[corner] = m_triSoup.vertexTransformed( m_triSoup.faceIndex( m_index, corner ) );
+			points[corner] = m_triSoup.vertexTransformed( m_triSoup.faceIndex( triangle, corner ) );
 		}
 	}
 	Vector3 getCentroid() const {
@@ -498,6 +701,84 @@ public:
 			intersection = best;
 			polygons.clear();
 			polygons.emplace_back( std::initializer_list<Vector3>( { points[0], points[1], points[2] } ) );
+		}
+	}
+};
+
+class TriSoupPolygonFaceInstance
+{
+	TriSoup& m_triSoup;
+	TriSoupId m_face;
+public:
+	ObservedSelectable m_selectable;
+
+	TriSoupPolygonFaceInstance( TriSoup& triSoup, TriSoupId face, const SelectionChangeCallback& observer ) :
+		m_triSoup( triSoup ), m_face( face ), m_selectable( observer ){
+	}
+
+	TriSoupId face() const {
+		return m_face;
+	}
+	std::uint64_t key() const {
+		return TriSoup_faceKey( m_face, c_trisoupPolygonFace );
+	}
+	std::vector<Vector3> getLoopPoints() const {
+		std::vector<Vector3> points;
+		const auto& loop = m_triSoup.polygonLoop( m_face );
+		points.reserve( loop.size() );
+		for ( const TriSoupId id : loop )
+		{
+			points.push_back( m_triSoup.vertexTransformed( id ) );
+		}
+		return points;
+	}
+	Vector3 getCentroid() const {
+		const auto points = getLoopPoints();
+		Vector3 centroid( 0, 0, 0 );
+		for ( const auto& point : points )
+		{
+			vector3_add( centroid, point );
+		}
+		return points.empty() ? centroid : vector3_scaled( centroid, 1.0 / points.size() );
+	}
+	void testSelect( Selector& selector, SelectionTest& test ){
+		SelectionIntersection best;
+		for ( std::size_t triangle = 0; triangle != m_triSoup.triangleCount( m_face ); ++triangle )
+		{
+			const std::size_t index = m_triSoup.triangleIndex( m_face, triangle );
+			Vector3 points[3];
+			for ( std::size_t corner = 0; corner != 3; ++corner )
+			{
+				points[corner] = m_triSoup.vertexTransformed( m_triSoup.faceIndex( index, corner ) );
+			}
+			const IndexPointer::index_type indices[3] = { 0, 1, 2 };
+			test.TestTriangles(
+				VertexPointer( reinterpret_cast<VertexPointer::pointer>( points ), sizeof( Vector3 ) ),
+				IndexPointer( indices, 3 ), best );
+		}
+		if ( best.valid() ) {
+			Selector_add( selector, m_selectable, best );
+		}
+	}
+	void gatherComponentsHighlight( std::vector<std::vector<Vector3>>& polygons, SelectionIntersection& intersection, SelectionTest& test ) const {
+		for ( std::size_t triangle = 0; triangle != m_triSoup.triangleCount( m_face ); ++triangle )
+		{
+			const std::size_t index = m_triSoup.triangleIndex( m_face, triangle );
+			Vector3 points[3];
+			for ( std::size_t corner = 0; corner != 3; ++corner )
+			{
+				points[corner] = m_triSoup.vertexTransformed( m_triSoup.faceIndex( index, corner ) );
+			}
+			const IndexPointer::index_type indices[3] = { 0, 1, 2 };
+			SelectionIntersection best;
+			test.TestTriangles(
+				VertexPointer( reinterpret_cast<VertexPointer::pointer>( points ), sizeof( Vector3 ) ),
+				IndexPointer( indices, 3 ), best );
+			if ( SelectionIntersection_closer( best, intersection ) ) {
+				intersection = best;
+				polygons.clear();
+				polygons.push_back( getLoopPoints() );
+			}
 		}
 	}
 };
@@ -542,16 +823,26 @@ class TriSoupInstance final :
 	EdgeInstances m_edgeInstances;
 	typedef std::vector<TriSoupFaceInstance> FaceInstances;
 	FaceInstances m_faceInstances;
+	typedef std::vector<TriSoupPolygonFaceInstance> PolygonFaceInstances;
+	PolygonFaceInstances m_polygonFaceInstances;
+	std::map<std::uint64_t, std::size_t> m_vertexInstanceIndices;
+	std::map<std::uint64_t, std::size_t> m_edgeInstanceIndices;
+	std::map<std::uint64_t, std::size_t> m_faceInstanceIndices;
+	std::map<std::uint64_t, std::size_t> m_polygonFaceInstanceIndices;
 	ObservedSelectable m_selectable;
 	mutable RenderablePointVector m_render_vertices;
 	mutable RenderablePointVector m_render_edges;
 	mutable RenderablePointVector m_render_faces;
+	mutable RenderablePointVector m_render_polygon_faces;
 	mutable RenderablePointVector m_render_selected;
 	mutable RenderablePointVector m_render_selected_edges;
 	mutable RenderablePointVector m_render_selected_faces;
 	mutable RenderablePointVector m_render_selected_face_lines;
+	mutable RenderablePointVector m_render_selected_polygon_faces;
+	mutable RenderablePointVector m_render_selected_polygon_face_lines;
 	mutable bool m_componentGeometryDirty;
 	mutable bool m_componentSelectionDirty;
+	mutable bool m_lastPolygonFaceMode = true;
 	mutable AABB m_aabb_component;
 	TransformModifier m_transform;
 
@@ -567,10 +858,13 @@ public:
 		m_render_vertices( GL_POINTS ),
 		m_render_edges( GL_LINES ),
 		m_render_faces( GL_POINTS ),
+		m_render_polygon_faces( GL_POINTS ),
 		m_render_selected( GL_POINTS ),
 		m_render_selected_edges( GL_LINES ),
 		m_render_selected_faces( GL_TRIANGLES ),
 		m_render_selected_face_lines( GL_LINES ),
+		m_render_selected_polygon_faces( GL_TRIANGLES ),
+		m_render_selected_polygon_face_lines( GL_LINES ),
 		m_componentGeometryDirty( true ),
 		m_componentSelectionDirty( true ),
 		m_transform( TriSoup::TransformChangedCaller( m_triSoup ), ApplyTransformCaller( *this ) ){
@@ -583,23 +877,43 @@ public:
 	}
 
 	void topologyChanged() override {
+		m_vertexInstanceIndices.clear();
 		m_vertexInstances.clear();
 		m_vertexInstances.reserve( m_triSoup.vertexCount() );
 		for ( std::size_t i = 0; i != m_triSoup.vertexCount(); ++i )
 		{
-			m_vertexInstances.emplace_back( m_triSoup, i, SelectedChangedComponentCaller( *this ) );
+			m_vertexInstances.emplace_back( m_triSoup, m_triSoup.vertexId( i ), SelectedChangedComponentCaller( *this ) );
+			m_vertexInstanceIndices.emplace( m_vertexInstances.back().id(), i );
 		}
+		m_edgeInstanceIndices.clear();
 		m_edgeInstances.clear();
 		m_edgeInstances.reserve( m_triSoup.edgeCount() );
 		for ( std::size_t i = 0; i != m_triSoup.edgeCount(); ++i )
 		{
-			m_edgeInstances.emplace_back( m_triSoup, i, SelectedChangedComponentCaller( *this ) );
+			const TriSoupEdge& edge = m_triSoup.edge( i );
+			m_edgeInstances.emplace_back( m_triSoup, edge.m_first, edge.m_second, SelectedChangedComponentCaller( *this ) );
+			m_edgeInstanceIndices.emplace( m_edgeInstances.back().key(), i );
 		}
+		m_faceInstanceIndices.clear();
 		m_faceInstances.clear();
 		m_faceInstances.reserve( m_triSoup.faceCount() );
-		for ( std::size_t i = 0; i != m_triSoup.faceCount(); ++i )
+		for ( std::size_t face = 0; face != m_triSoup.polygonCount(); ++face )
 		{
-			m_faceInstances.emplace_back( m_triSoup, i, SelectedChangedComponentCaller( *this ) );
+			const TriSoupId sourceFace = m_triSoup.polygon( face ).m_id;
+			for ( std::uint32_t triangle = 0; triangle != m_triSoup.triangleCount( sourceFace ); ++triangle )
+			{
+				m_faceInstances.emplace_back( m_triSoup, sourceFace, triangle, SelectedChangedComponentCaller( *this ) );
+				m_faceInstanceIndices.emplace( m_faceInstances.back().key(), m_faceInstances.size() - 1 );
+			}
+		}
+		m_polygonFaceInstanceIndices.clear();
+		m_polygonFaceInstances.clear();
+		m_polygonFaceInstances.reserve( m_triSoup.polygonCount() );
+		for ( std::size_t face = 0; face != m_triSoup.polygonCount(); ++face )
+		{
+			const TriSoupId sourceFace = m_triSoup.polygon( face ).m_id;
+			m_polygonFaceInstances.emplace_back( m_triSoup, sourceFace, SelectedChangedComponentCaller( *this ) );
+			m_polygonFaceInstanceIndices.emplace( m_polygonFaceInstances.back().key(), face );
 		}
 		m_componentGeometryDirty = true;
 		m_componentSelectionDirty = true;
@@ -617,12 +931,18 @@ public:
 	typedef MemberCaller<TriSoupInstance, void(const Selectable&), &TriSoupInstance::selectedChangedComponent> SelectedChangedComponentCaller;
 
 	void updateComponentRenderables() const {
+		if ( m_lastPolygonFaceMode != g_trisoupPolygonFaceMode ) {
+			m_lastPolygonFaceMode = g_trisoupPolygonFaceMode;
+			m_componentGeometryDirty = true;
+			m_componentSelectionDirty = true;
+		}
 		if ( m_componentGeometryDirty || m_componentSelectionDirty ) {
 			m_render_edges.clear();
 			m_render_edges.reserve( m_edgeInstances.size() * 2 );
 			for ( const auto& instance : m_edgeInstances )
 			{
-				if ( !instance.m_selectable.isSelected() ) {
+				if ( !instance.m_selectable.isSelected()
+				  && ( !g_trisoupPolygonFaceMode || !m_triSoup.edgeIsTessellationOnly( instance.key() ) ) ) {
 					Vector3 points[2];
 					instance.getEndpoints( points[0], points[1] );
 					m_render_edges.push_back( PointVertex( vertex3f_for_vector3( points[0] ) ) );
@@ -642,6 +962,12 @@ public:
 			for ( const auto& instance : m_faceInstances )
 			{
 				m_render_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), Colour4b( 255, 128, 0, 255 ) ) );
+			}
+			m_render_polygon_faces.clear();
+			m_render_polygon_faces.reserve( m_polygonFaceInstances.size() );
+			for ( const auto& instance : m_polygonFaceInstances )
+			{
+				m_render_polygon_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), Colour4b( 255, 128, 0, 255 ) ) );
 			}
 			m_componentGeometryDirty = false;
 		}
@@ -678,6 +1004,27 @@ public:
 					{
 						m_render_selected_face_lines.push_back( PointVertex( vertex3f_for_vector3( points[corner] ) ) );
 						m_render_selected_face_lines.push_back( PointVertex( vertex3f_for_vector3( points[( corner + 1 ) % 3] ) ) );
+					}
+				}
+			}
+			m_render_selected_polygon_faces.clear();
+			m_render_selected_polygon_face_lines.clear();
+			for ( const auto& instance : m_polygonFaceInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					for ( std::size_t triangle = 0; triangle != m_triSoup.triangleCount( instance.face() ); ++triangle )
+					{
+						const std::size_t index = m_triSoup.triangleIndex( instance.face(), triangle );
+						for ( std::size_t corner = 0; corner != 3; ++corner )
+						{
+							m_render_selected_polygon_faces.push_back( PointVertex( vertex3f_for_vector3( m_triSoup.vertexTransformed( m_triSoup.faceIndex( index, corner ) ) ) ) );
+						}
+					}
+					const auto loop = instance.getLoopPoints();
+					for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+					{
+						m_render_selected_polygon_face_lines.push_back( PointVertex( vertex3f_for_vector3( loop[corner] ) ) );
+						m_render_selected_polygon_face_lines.push_back( PointVertex( vertex3f_for_vector3( loop[( corner + 1 ) % loop.size()] ) ) );
 					}
 				}
 			}
@@ -744,6 +1091,18 @@ public:
 			renderer.SetState( TriSoup::m_state_facewire, Renderer::eFullMaterials );
 			renderer.addRenderable( m_render_selected_face_lines, localToWorld() );
 		}
+		if ( volume.fill() && !m_render_selected_polygon_faces.empty() ) {
+			renderer.Highlight( Renderer::ePrimitive, false );
+			renderer.SetState( TriSoup::m_state_highlight, Renderer::eWireframeOnly );
+			renderer.SetState( TriSoup::m_state_highlight, Renderer::eFullMaterials );
+			renderer.addRenderable( m_render_selected_polygon_faces, localToWorld() );
+		}
+		if ( !m_render_selected_polygon_face_lines.empty() ) {
+			renderer.Highlight( Renderer::ePrimitive, false );
+			renderer.SetState( TriSoup::m_state_facewire, Renderer::eWireframeOnly );
+			renderer.SetState( TriSoup::m_state_facewire, Renderer::eFullMaterials );
+			renderer.addRenderable( m_render_selected_polygon_face_lines, localToWorld() );
+		}
 	}
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override {
 		m_triSoup.evaluateTransform();
@@ -779,10 +1138,13 @@ public:
 			renderer.SetState( TriSoup::m_state_wire, Renderer::eFullMaterials );
 			renderer.addRenderable( m_render_edges, localToWorld() );
 		}
-		else if ( GlobalSelectionSystem().ComponentMode() == SelectionSystem::eFace && !m_render_faces.empty() ) {
-			renderer.SetState( TriSoup::m_state_point, Renderer::eWireframeOnly );
-			renderer.SetState( TriSoup::m_state_point, Renderer::eFullMaterials );
-			renderer.addRenderable( m_render_faces, localToWorld() );
+		else if ( GlobalSelectionSystem().ComponentMode() == SelectionSystem::eFace ) {
+			const auto& faces = g_trisoupPolygonFaceMode ? m_render_polygon_faces : m_render_faces;
+			if ( !faces.empty() ) {
+				renderer.SetState( TriSoup::m_state_point, Renderer::eWireframeOnly );
+				renderer.SetState( TriSoup::m_state_point, Renderer::eFullMaterials );
+				renderer.addRenderable( faces, localToWorld() );
+			}
 		}
 	}
 	void testSelect( Selector& selector, SelectionTest& test ) override {
@@ -793,7 +1155,8 @@ public:
 	bool isSelectedComponents() const override {
 		return std::ranges::any_of( m_vertexInstances, []( const TriSoupVertexInstance& instance ){ return instance.m_selectable.isSelected(); } )
 		    || std::ranges::any_of( m_edgeInstances, []( const TriSoupEdgeInstance& instance ){ return instance.m_selectable.isSelected(); } )
-		    || std::ranges::any_of( m_faceInstances, []( const TriSoupFaceInstance& instance ){ return instance.m_selectable.isSelected(); } );
+		    || std::ranges::any_of( m_faceInstances, []( const TriSoupFaceInstance& instance ){ return instance.m_selectable.isSelected(); } )
+		    || std::ranges::any_of( m_polygonFaceInstances, []( const TriSoupPolygonFaceInstance& instance ){ return instance.m_selectable.isSelected(); } );
 	}
 	void setSelectedComponents( bool select, SelectionSystem::EComponentMode mode ) override {
 		if ( mode == SelectionSystem::eVertex ) {
@@ -809,9 +1172,17 @@ public:
 			}
 		}
 		else if ( mode == SelectionSystem::eFace ) {
-			for ( auto& instance : m_faceInstances )
-			{
-				instance.m_selectable.setSelected( select );
+			if ( !select || !g_trisoupPolygonFaceMode ) {
+				for ( auto& instance : m_faceInstances )
+				{
+					instance.m_selectable.setSelected( select );
+				}
+			}
+			if ( !select || g_trisoupPolygonFaceMode ) {
+				for ( auto& instance : m_polygonFaceInstances )
+				{
+					instance.m_selectable.setSelected( select );
+				}
 			}
 		}
 	}
@@ -831,9 +1202,18 @@ public:
 			}
 		}
 		else if ( mode == SelectionSystem::eFace ) {
-			for ( auto& instance : m_faceInstances )
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( auto& instance : m_polygonFaceInstances )
+				{
+					instance.testSelect( selector, test );
+				}
+			}
+			else
 			{
-				instance.testSelect( selector, test );
+				for ( auto& instance : m_faceInstances )
+				{
+					instance.testSelect( selector, test );
+				}
 			}
 		}
 	}
@@ -853,9 +1233,18 @@ public:
 			}
 		}
 		else if ( mode == SelectionSystem::eFace ) {
-			for ( const auto& instance : m_faceInstances )
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( const auto& instance : m_polygonFaceInstances )
+				{
+					instance.gatherComponentsHighlight( polygons, intersection, test );
+				}
+			}
+			else
 			{
-				instance.gatherComponentsHighlight( polygons, intersection, test );
+				for ( const auto& instance : m_faceInstances )
+				{
+					instance.gatherComponentsHighlight( polygons, intersection, test );
+				}
 			}
 		}
 	}
@@ -873,11 +1262,42 @@ public:
 			}
 		}
 		else if ( mode == SelectionSystem::eFace ) {
-			for ( auto& instance : m_faceInstances )
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( auto& instance : m_polygonFaceInstances )
+				{
+					instance.m_selectable.setSelected( !instance.m_selectable.isSelected() );
+				}
+			}
+			else
 			{
-				instance.m_selectable.setSelected( !instance.m_selectable.isSelected() );
+				for ( auto& instance : m_faceInstances )
+				{
+					instance.m_selectable.setSelected( !instance.m_selectable.isSelected() );
+				}
 			}
 		}
+	}
+
+	std::set<TriSoupId> selectedFaceIds() const {
+		std::set<TriSoupId> faces;
+		if ( g_trisoupPolygonFaceMode ) {
+			for ( const auto& instance : m_polygonFaceInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					faces.insert( instance.face() );
+				}
+			}
+		}
+		else
+		{
+			for ( const auto& instance : m_faceInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					faces.insert( instance.sourceFace() );
+				}
+			}
+		}
+		return faces;
 	}
 
 	ComponentSelectionState exportComponentSelection() const override {
@@ -885,19 +1305,25 @@ public:
 		for ( const auto& instance : m_vertexInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				state.m_vertices.push_back( &instance - m_vertexInstances.data() );
+				state.m_vertices.push_back( instance.id() );
 			}
 		}
 		for ( const auto& instance : m_edgeInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				state.m_edges.push_back( &instance - m_edgeInstances.data() );
+				state.m_edges.push_back( instance.key() );
 			}
 		}
 		for ( const auto& instance : m_faceInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				state.m_faces.push_back( &instance - m_faceInstances.data() );
+				state.m_faces.push_back( instance.key() );
+			}
+		}
+		for ( const auto& instance : m_polygonFaceInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				state.m_faces.push_back( instance.key() );
 			}
 		}
 		return state;
@@ -907,22 +1333,29 @@ public:
 		setSelectedComponents( false, SelectionSystem::eEdge );
 		setSelectedComponents( false, SelectionSystem::eFace );
 
-		for ( const std::size_t index : state.m_vertices )
+		for ( const std::uint64_t key : state.m_vertices )
 		{
-			if ( index < m_vertexInstances.size() ) {
-				m_vertexInstances[index].m_selectable.setSelected( true );
+			const auto found = m_vertexInstanceIndices.find( key );
+			if ( found != m_vertexInstanceIndices.end() ) {
+				m_vertexInstances[found->second].m_selectable.setSelected( true );
 			}
 		}
-		for ( const std::size_t index : state.m_edges )
+		for ( const std::uint64_t key : state.m_edges )
 		{
-			if ( index < m_edgeInstances.size() ) {
-				m_edgeInstances[index].m_selectable.setSelected( true );
+			const auto found = m_edgeInstanceIndices.find( key );
+			if ( found != m_edgeInstanceIndices.end() ) {
+				m_edgeInstances[found->second].m_selectable.setSelected( true );
 			}
 		}
-		for ( const std::size_t index : state.m_faces )
+		for ( const std::uint64_t key : state.m_faces )
 		{
-			if ( index < m_faceInstances.size() ) {
-				m_faceInstances[index].m_selectable.setSelected( true );
+			const auto found = m_faceInstanceIndices.find( key );
+			if ( found != m_faceInstanceIndices.end() ) {
+				m_faceInstances[found->second].m_selectable.setSelected( true );
+			}
+			const auto polygon = m_polygonFaceInstanceIndices.find( key );
+			if ( polygon != m_polygonFaceInstanceIndices.end() ) {
+				m_polygonFaceInstances[polygon->second].m_selectable.setSelected( true );
 			}
 		}
 	}
@@ -954,6 +1387,13 @@ public:
 				++count;
 			}
 		}
+		for ( const auto& instance : m_polygonFaceInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				vector3_add( pivot, instance.getCentroid() );
+				++count;
+			}
+		}
 
 		if ( count != 0 ) {
 			return vector3_scaled( pivot, 1.0 / count );
@@ -967,30 +1407,38 @@ public:
 		} ) );
 		return m_aabb_component;
 	}
-	typedef std::set<RenderIndex> SelectedVertexIndices;
+	typedef std::set<TriSoupId> SelectedVertexIndices;
 	SelectedVertexIndices gatherSelectedVertexIndices() const {
 		SelectedVertexIndices selectedVertices;
 		for ( const auto& instance : m_vertexInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				selectedVertices.insert( RenderIndex( &instance - m_vertexInstances.data() ) );
+				selectedVertices.insert( instance.id() );
 			}
 		}
 		for ( const auto& instance : m_edgeInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				const TriSoupEdge& edge = m_triSoup.edge( &instance - m_edgeInstances.data() );
-				selectedVertices.insert( edge.m_first );
-				selectedVertices.insert( edge.m_second );
+				selectedVertices.insert( instance.first() );
+				selectedVertices.insert( instance.second() );
 			}
 		}
 		for ( const auto& instance : m_faceInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				const std::size_t face = &instance - m_faceInstances.data();
+				const std::size_t triangle = m_triSoup.triangleIndex( instance.sourceFace(), instance.triangle() );
 				for ( std::size_t corner = 0; corner != 3; ++corner )
 				{
-					selectedVertices.insert( m_triSoup.faceIndex( face, corner ) );
+					selectedVertices.insert( m_triSoup.faceIndex( triangle, corner ) );
+				}
+			}
+		}
+		for ( const auto& instance : m_polygonFaceInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				for ( const TriSoupId id : m_triSoup.polygonLoop( instance.face() ) )
+				{
+					selectedVertices.insert( id );
 				}
 			}
 		}
@@ -999,7 +1447,7 @@ public:
 	void gatherSelectedComponents( const Vector3Callback& callback ) const override {
 		const_cast<TriSoup&>( m_triSoup ).evaluateTransform();
 
-		for ( const RenderIndex index : gatherSelectedVertexIndices() )
+		for ( const TriSoupId index : gatherSelectedVertexIndices() )
 		{
 			const Vector3& vertex = m_triSoup.vertexTransformed( index );
 			callback( DoubleVector3( vertex.x(), vertex.y(), vertex.z() ) );
@@ -1054,7 +1502,7 @@ public:
 			}
 		}
 
-		for ( const RenderIndex index : selectedVertices )
+		for ( const TriSoupId index : selectedVertices )
 		{
 			matrix4_transform_point( matrix, m_triSoup.vertexTransformed( index ) );
 		}
@@ -1064,7 +1512,7 @@ public:
 			const Vector3 after = faceNormal( check.m_face );
 			if ( vector3_length_squared( after ) > 1e-12
 			  && vector3_dot( check.m_referenceNormal, after ) < 0 ) {
-				std::swap( m_triSoup.faceIndexReference( check.m_face, 1 ), m_triSoup.faceIndexReference( check.m_face, 2 ) );
+				m_triSoup.toggleTriangleReversed( check.m_face );
 			}
 		}
 

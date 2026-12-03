@@ -21,10 +21,15 @@
 
 #include "trisoupmanip.h"
 
+bool g_trisoupPolygonFaceMode = true;
+bool g_trisoupShowTrianglesOverlay = false;
+
 #include "commands.h"
+#include "dialog.h"
 #include "generic/callback.h"
 #include "grid.h"
 #include "gtkmisc.h"
+#include "gtkutil/widget.h"
 #include "iundo.h"
 #include "map.h"
 #include "select.h"
@@ -101,14 +106,72 @@ void TriSoup_Box(){
 	UndoableCommand undo( "trisoupCreateBox" );
 	Scene_TriSoupConstructPrefab( GlobalSceneGraph(), TriSoupCreator_getBounds(), ETriSoupPrefab::Box, GlobalXYWnd_getCurrentViewType() );
 }
+
+class TriSoupFlipDiagonalWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<TriSoupId> faces = triSoupInstance->selectedFaceIds();
+		if ( faces.empty() ) {
+			return true;
+		}
+
+		ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		triSoup->undoSave();
+		bool changed = false;
+		for ( const TriSoupId face : faces )
+		{
+			if ( triSoup->flipFaceDiagonal( face ) ) {
+				changed = true;
+			}
+		}
+		if ( !changed ) {
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( selection );
+		return true;
+	}
+};
+
+void TriSoup_FlipDiagonal(){
+	UndoableCommand undo( "trisoupFlipDiagonal" );
+	GlobalSceneGraph().traverse( TriSoupFlipDiagonalWalker() );
+}
+
+ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
+
+void TriSoup_ToggleShowTrianglesOverlay(){
+	g_trisoupShowTrianglesOverlay = !g_trisoupShowTrianglesOverlay;
+	g_trisoupPolygonFaceMode = !g_trisoupShowTrianglesOverlay;
+	GlobalSelectionSystem().setSelectedAllComponents( false );
+	g_trisoupShowTrianglesOverlay_item.update();
+	SceneChangeNotify();
+}
 }
 
 void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupPlane", makeCallbackF( TriSoup_Plane ) );
 	GlobalCommands_insert( "TriSoupBox", makeCallbackF( TriSoup_Box ) );
+	GlobalCommands_insert( "TriSoupFlipDiagonal", makeCallbackF( TriSoup_FlipDiagonal ) );
+	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
 void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Plane", "TriSoupPlane" );
 	create_menu_item_with_mnemonic( menu, "Box", "TriSoupBox" );
+	create_menu_item_with_mnemonic( menu, "Flip Diagonal", "TriSoupFlipDiagonal" );
+	menu->addSeparator();
+	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
 }
