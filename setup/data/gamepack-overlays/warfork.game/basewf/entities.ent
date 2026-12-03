@@ -6,6 +6,11 @@
  documentation; media paths verified against the current basewf packages.
 -->
 <classes>
+<list name="castShadowsMode">
+  <item name="Default (cast shadows)" value=""/>
+  <item name="Disabled" value="0"/>
+  <item name="Enabled" value="1"/>
+</list>
 <list name="defaultEnabledChoice">
   <item name="Default (enabled)" value=""/>
   <item name="Disabled" value="0"/>
