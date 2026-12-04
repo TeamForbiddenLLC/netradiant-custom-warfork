@@ -21,6 +21,7 @@
 
 #include "trisoup.h"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <set>
@@ -134,6 +135,53 @@ void TriSoup::tessellate(){
 
 	rebuildTriangleLookup();
 	TriSoup_buildIndices( m_triangles, m_indices );
+}
+
+TriSoup::TriSoupWindingOverrides TriSoup::captureWindingOverrides() const {
+	TriSoupWindingOverrides overrides;
+	for ( const auto& triangle : m_triangles )
+	{
+		overrides[triangle.m_sourceFace].push_back( triangle.m_reversed );
+	}
+	return overrides;
+}
+
+void TriSoup::tessellatePreservingWinding( const TriSoupWindingOverrides& oldReversedByFace,
+                                           const std::map<TriSoupId, bool>& newFaceReversed ){
+	tessellate();
+
+	for ( const TriSoupFace& face : m_faces )
+	{
+		const auto trianglesFound = m_faceTriangles.find( face.m_id );
+		if ( trianglesFound == m_faceTriangles.end() ) {
+			continue;
+		}
+
+		const auto newFound = newFaceReversed.find( face.m_id );
+		if ( newFound != newFaceReversed.end() ) {
+			for ( const std::size_t triangle : trianglesFound->second )
+			{
+				m_triangles[triangle].m_reversed = newFound->second;
+			}
+			continue;
+		}
+
+		const auto oldFound = oldReversedByFace.find( face.m_id );
+		if ( oldFound == oldReversedByFace.end() ) {
+			continue;
+		}
+
+		const std::vector<bool>& oldFlags = oldFound->second;
+		for ( std::size_t local = 0; local != trianglesFound->second.size(); ++local )
+		{
+			m_triangles[trianglesFound->second[local]].m_reversed = local < oldFlags.size() ? oldFlags[local] : false;
+		}
+	}
+
+	TriSoup_buildIndices( m_triangles, m_indices );
+	m_verticesTransformed = m_vertices;
+	m_trianglesTransformed = m_triangles;
+	m_indicesTransformed = m_indices;
 }
 
 void TriSoup::rebuildEdges(){
@@ -318,6 +366,8 @@ std::size_t TriSoup::deleteFaces( const std::set<TriSoupId>& faceIds ){
 		return 0;
 	}
 
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+
 	std::vector<TriSoupFace> faces;
 	faces.reserve( m_faces.size() );
 	for ( auto& face : m_faces )
@@ -328,65 +378,8 @@ std::size_t TriSoup::deleteFaces( const std::set<TriSoupId>& faceIds ){
 	}
 	m_faces = std::move( faces );
 
-	// Preserve the winding overrides of the remaining derived triangles.
-	std::map<TriSoupId, std::vector<bool>> reversedByFace;
-	for ( const auto& triangle : m_triangles )
-	{
-		reversedByFace[triangle.m_sourceFace].push_back( triangle.m_reversed );
-	}
+	tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
 
-	m_triangles.clear();
-	for ( const auto& face : m_faces )
-	{
-		const auto& loop = face.m_vertices;
-		if ( loop.size() < 3 ) {
-			continue;
-		}
-
-		const auto reversedFound = reversedByFace.find( face.m_id );
-		const std::vector<bool>* reversed = reversedFound != reversedByFace.end() ? &reversedFound->second : 0;
-		std::size_t triangleIndex = 0;
-		auto appendTriangle = [&]( TriSoupId i0, TriSoupId i1, TriSoupId i2 ){
-			const bool triangleReversed = reversed != 0 && triangleIndex < reversed->size() && ( *reversed )[triangleIndex];
-			m_triangles.emplace_back( face.m_id, std::array<TriSoupId, 3>{ i0, i1, i2 }, triangleReversed );
-			++triangleIndex;
-		};
-
-		if ( loop.size() == 3 ) {
-			appendTriangle( loop[0], loop[1], loop[2] );
-		}
-		else if ( loop.size() == 4 && face.m_diagonal == 1 ) {
-			appendTriangle( loop[1], loop[2], loop[3] );
-			appendTriangle( loop[1], loop[3], loop[0] );
-		}
-		else if ( loop.size() == 4 ) {
-			appendTriangle( loop[0], loop[1], loop[2] );
-			appendTriangle( loop[0], loop[2], loop[3] );
-		}
-		else
-		{
-			for ( std::size_t i = 1; i + 1 < loop.size(); ++i )
-			{
-				appendTriangle( loop[0], loop[i], loop[i + 1] );
-			}
-		}
-	}
-
-	rebuildTriangleLookup();
-
-	m_indices.clear();
-	m_indices.reserve( m_triangles.size() * 3 );
-	for ( const auto& triangle : m_triangles )
-	{
-		m_indices.push_back( triangle.m_vertices[0] );
-		m_indices.push_back( triangle.m_vertices[triangle.m_reversed ? 2 : 1] );
-		m_indices.push_back( triangle.m_vertices[triangle.m_reversed ? 1 : 2] );
-	}
-
-	m_trianglesTransformed = m_triangles;
-	m_indicesTransformed = m_indices;
-
-	rebuildVertexLookup();
 	rebuildEdges();
 	UpdateCachedData();
 	SceneChangeNotify();
@@ -410,11 +403,7 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 		std::array<TriSoupId, 4> m_children;
 	};
 
-	std::map<TriSoupId, std::vector<bool>> oldReversedByFace;
-	for ( const auto& triangle : m_triangles )
-	{
-		oldReversedByFace[triangle.m_sourceFace].push_back( triangle.m_reversed );
-	}
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
 
 	std::map<std::uint64_t, TriSoupId> midpointIds;
 	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
@@ -533,7 +522,6 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 	m_faces = std::move( faces );
 
 	rebuildVertexLookup();
-	tessellate();
 
 	std::map<TriSoupId, bool> childReversed;
 	for ( const Plan& plan : plans )
@@ -544,40 +532,9 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 		}
 	}
 
-	for ( const TriSoupFace& face : m_faces )
-	{
-		const auto trianglesFound = m_faceTriangles.find( face.m_id );
-		if ( trianglesFound == m_faceTriangles.end() ) {
-			continue;
-		}
-
-		const auto childFound = childReversed.find( face.m_id );
-		if ( childFound != childReversed.end() ) {
-			for ( const std::size_t triangle : trianglesFound->second )
-			{
-				m_triangles[triangle].m_reversed = childFound->second;
-			}
-			continue;
-		}
-
-		const auto oldFound = oldReversedByFace.find( face.m_id );
-		if ( oldFound == oldReversedByFace.end() ) {
-			continue;
-		}
-
-		const std::vector<bool>& oldFlags = oldFound->second;
-		for ( std::size_t local = 0; local != trianglesFound->second.size(); ++local )
-		{
-			m_triangles[trianglesFound->second[local]].m_reversed = local < oldFlags.size() ? oldFlags[local] : false;
-		}
-	}
-
-	TriSoup_buildIndices( m_triangles, m_indices );
+	tessellatePreservingWinding( oldReversedByFace, childReversed );
 
 	rebuildEdges();
-	m_verticesTransformed = m_vertices;
-	m_trianglesTransformed = m_triangles;
-	m_indicesTransformed = m_indices;
 	UpdateCachedData();
 	SceneChangeNotify();
 
@@ -585,6 +542,187 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 	{
 		createdFaces.emplace( plan.m_id, std::vector<TriSoupId>( plan.m_children.begin(), plan.m_children.end() ) );
 	}
+
+	return plans.size();
+}
+
+std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKeys, TriSoupCreatedEdges& createdEdges, float offset ){
+	createdEdges.clear();
+	if ( edgeKeys.empty() ) {
+		return 0;
+	}
+
+	struct Plan
+	{
+		TriSoupId m_first;
+		TriSoupId m_second;
+		bool m_reversed;
+		Vector3 m_outward;
+	};
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	std::vector<Plan> plans;
+	plans.reserve( edgeKeys.size() );
+	for ( const std::uint64_t key : edgeKeys )
+	{
+		const auto adjacencyFound = m_edgeAdjacency.find( key );
+		if ( adjacencyFound == m_edgeAdjacency.end() || adjacencyFound->second.size() != 1 ) {
+			continue;
+		}
+
+		const TriSoupFaceCorner& corner = adjacencyFound->second.front();
+		const auto faceFound = m_faceIndices.find( corner.m_face );
+		if ( faceFound == m_faceIndices.end() ) {
+			continue;
+		}
+
+		const auto& loop = m_faces[faceFound->second].m_vertices;
+		if ( loop.size() < 3 || corner.m_corner >= loop.size() ) {
+			continue;
+		}
+
+		const TriSoupId first = loop[corner.m_corner];
+		const TriSoupId second = loop[( corner.m_corner + 1 ) % loop.size()];
+		if ( first == second
+		  || TriSoup_edgeKey( first, second ) != key
+		  || m_vertexIndices.find( first ) == m_vertexIndices.end()
+		  || m_vertexIndices.find( second ) == m_vertexIndices.end() ) {
+			continue;
+		}
+
+		bool reversed = false;
+		const auto trianglesFound = m_faceTriangles.find( corner.m_face );
+		if ( trianglesFound != m_faceTriangles.end() ) {
+			for ( const std::size_t triangle : trianglesFound->second )
+			{
+				const auto& vertices = m_triangles[triangle].m_vertices;
+				if ( std::find( vertices.begin(), vertices.end(), first ) == vertices.end()
+				  || std::find( vertices.begin(), vertices.end(), second ) == vertices.end() ) {
+					continue;
+				}
+				reversed = m_triangles[triangle].m_reversed;
+				break;
+			}
+		}
+
+		// Newell normal of the source loop, then an in-plane direction that
+		// points away from the face centroid. This keeps the initial offset
+		// valid even if the user never drags the new edge.
+		Vector3 normal( 0, 0, 0 );
+		Vector3 centroid( 0, 0, 0 );
+		for ( std::size_t i = 0; i != loop.size(); ++i )
+		{
+			const Vector3& point = vertexPosition( loop[i] );
+			const Vector3& next = vertexPosition( loop[( i + 1 ) % loop.size()] );
+			normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+			normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+			normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+			vector3_add( centroid, point );
+		}
+		centroid = vector3_scaled( centroid, 1.0 / loop.size() );
+
+		const Vector3 edgeDirection = vector3_subtracted( vertexPosition( second ), vertexPosition( first ) );
+		const Vector3 edgeMidpoint = vector3_mid( vertexPosition( first ), vertexPosition( second ) );
+		const Vector3 toEdge = vector3_subtracted( edgeMidpoint, centroid );
+
+		Vector3 outward = vector3_cross( edgeDirection, normal );
+		if ( vector3_length_squared( outward ) < 1e-12 ) {
+			outward = vector3_scaled( toEdge, -1.0 );
+		}
+		else if ( vector3_dot( outward, toEdge ) < 0 ) {
+			outward = vector3_scaled( outward, -1.0 );
+		}
+		if ( vector3_length_squared( outward ) < 1e-12 ) {
+			outward = Vector3( 1, 0, 0 );
+		}
+		vector3_normalise( outward );
+
+		plans.push_back( Plan{ first, second, reversed, outward } );
+	}
+
+	if ( plans.empty() ) {
+		return 0;
+	}
+
+	struct Occurrence
+	{
+		std::size_t m_plan;
+		bool m_incoming;
+	};
+	std::map<TriSoupId, std::vector<Occurrence>> occurrences;
+	for ( std::size_t plan = 0; plan != plans.size(); ++plan )
+	{
+		occurrences[plans[plan].m_first].push_back( Occurrence{ plan, false } );
+		occurrences[plans[plan].m_second].push_back( Occurrence{ plan, true } );
+	}
+
+	const float distance = std::max( offset, 0.0f );
+	auto allocateDuplicate = [this, distance]( TriSoupId source, const Vector3& direction ){
+		const TriSoupId duplicate = m_nextId++;
+		Vector3 position = m_vertices[m_vertexIndices.at( source )].m_position;
+		vector3_add( position, vector3_scaled( direction, distance ) );
+		m_vertices.emplace_back( duplicate, position );
+		return duplicate;
+	};
+
+	// A duplicate may only be shared by one incoming and one outgoing selected
+	// edge. Any other combination would create a twisted or non-manifold
+	// connector, so those occurrences keep separate duplicates.
+	std::map<TriSoupId, TriSoupId> sharedDuplicates;
+	std::map<std::pair<std::size_t, TriSoupId>, TriSoupId> occurrenceDuplicates;
+	for ( const auto& entry : occurrences )
+	{
+		const TriSoupId vertex = entry.first;
+		const std::vector<Occurrence>& list = entry.second;
+		if ( list.size() == 2 && list[0].m_incoming != list[1].m_incoming ) {
+			Vector3 direction = vector3_added( plans[list[0].m_plan].m_outward, plans[list[1].m_plan].m_outward );
+			if ( vector3_length_squared( direction ) < 1e-12 ) {
+				direction = plans[list[0].m_plan].m_outward;
+			}
+			vector3_normalise( direction );
+			sharedDuplicates.emplace( vertex, allocateDuplicate( vertex, direction ) );
+			continue;
+		}
+
+		for ( const Occurrence& occurrence : list )
+		{
+			occurrenceDuplicates.emplace( std::make_pair( occurrence.m_plan, vertex ),
+			                              allocateDuplicate( vertex, plans[occurrence.m_plan].m_outward ) );
+		}
+	}
+
+	auto duplicateFor = [&]( std::size_t plan, TriSoupId vertex ){
+		const auto shared = sharedDuplicates.find( vertex );
+		if ( shared != sharedDuplicates.end() ) {
+			return shared->second;
+		}
+		return occurrenceDuplicates.at( std::make_pair( plan, vertex ) );
+	};
+
+	std::map<TriSoupId, bool> newFaceReversed;
+	for ( std::size_t planIndex = 0; planIndex != plans.size(); ++planIndex )
+	{
+		const Plan& plan = plans[planIndex];
+		const TriSoupId firstDuplicate = duplicateFor( planIndex, plan.m_first );
+		const TriSoupId secondDuplicate = duplicateFor( planIndex, plan.m_second );
+		const TriSoupId face = m_nextId++;
+		// b, a, a', b' traverses the shared edge opposite to the source face.
+		m_faces.emplace_back( face, std::vector<TriSoupId>{ plan.m_second, plan.m_first, firstDuplicate, secondDuplicate } );
+		newFaceReversed.emplace( face, plan.m_reversed );
+		createdEdges.insert( TriSoup_edgeKey( firstDuplicate, secondDuplicate ) );
+	}
+
+	rebuildVertexLookup();
+	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
+
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
 
 	return plans.size();
 }

@@ -24,3 +24,4 @@
 void TriSoup_registerCommands();
 void TriSoup_constructMenu( class QMenu* menu );
 bool TriSoup_DeleteSelectedFaces();
+void TriSoup_ComponentModeChanged();

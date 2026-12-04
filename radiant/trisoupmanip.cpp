@@ -30,9 +30,11 @@ bool g_trisoupShowTrianglesOverlay = false;
 #include "grid.h"
 #include "gtkmisc.h"
 #include "gtkutil/widget.h"
+#include "iselection.h"
 #include "iundo.h"
 #include "map.h"
 #include "select.h"
+#include "tools.h"
 #include "trisoup.h"
 #include "xywindow.h"
 
@@ -281,6 +283,60 @@ void TriSoup_Subdivide(){
 	GlobalSceneGraph().traverse( TriSoupSubdivideWalker() );
 }
 
+class TriSoupExtrudeEdgesWalker final : public scene::Graph::Walker
+{
+	bool& m_created;
+public:
+	TriSoupExtrudeEdgesWalker( bool& created ) : m_created( created ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<std::uint64_t> edges = triSoupInstance->selectedEdgeKeys();
+		if ( edges.empty() ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		triSoup->undoSave();
+		TriSoupCreatedEdges createdEdges;
+		float offset = GetGridSize();
+		if ( !( offset > 0.0f ) ) {
+			offset = 1.0f;
+		}
+		if ( triSoup->extrudeBoundaryEdges( edges, createdEdges, offset ) == 0 ) {
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		ComponentSelectionState selection;
+		selection.m_edges.assign( createdEdges.begin(), createdEdges.end() );
+		triSoupInstance->importComponentSelection( selection );
+		m_created = true;
+		return true;
+	}
+};
+
+void TriSoup_ExtrudeEdges(){
+	UndoableCommand undo( "trisoupExtrudeEdges" );
+	bool created = false;
+	GlobalSceneGraph().traverse( TriSoupExtrudeEdgesWalker( created ) );
+	if ( created && GlobalSelectionSystem().ManipulatorMode() != SelectionSystem::eTranslate ) {
+		TranslateMode();
+	}
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -298,11 +354,30 @@ bool TriSoup_DeleteSelectedFaces(){
 	return deleted;
 }
 
+class TriSoupComponentModeChangedWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		// Clear hidden instances too: a stale hidden selection must not survive
+		// until the node is made visible again.
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance != 0 ) {
+			triSoupInstance->componentModeChanged();
+		}
+		return true;
+	}
+};
+
+void TriSoup_ComponentModeChanged(){
+	GlobalSceneGraph().traverse( TriSoupComponentModeChangedWalker() );
+}
+
 void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupPlane", makeCallbackF( TriSoup_Plane ) );
 	GlobalCommands_insert( "TriSoupBox", makeCallbackF( TriSoup_Box ) );
 	GlobalCommands_insert( "TriSoupFlipDiagonal", makeCallbackF( TriSoup_FlipDiagonal ) );
 	GlobalCommands_insert( "TriSoupSubdivide", makeCallbackF( TriSoup_Subdivide ) );
+	GlobalCommands_insert( "TriSoupExtrudeEdges", makeCallbackF( TriSoup_ExtrudeEdges ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -312,6 +387,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Box", "TriSoupBox" );
 	create_menu_item_with_mnemonic( menu, "Flip Diagonal", "TriSoupFlipDiagonal" );
 	create_menu_item_with_mnemonic( menu, "Subdivide", "TriSoupSubdivide" );
+	create_menu_item_with_mnemonic( menu, "Extrude Edges", "TriSoupExtrudeEdges" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

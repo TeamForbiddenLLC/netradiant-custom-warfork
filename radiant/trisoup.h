@@ -78,6 +78,7 @@ typedef std::vector<TriSoupRenderVertex> TriSoupRenderVertices;
 using TriSoupId = std::uint32_t;
 
 using TriSoupCreatedFaces = std::map<TriSoupId, std::vector<TriSoupId>>;
+using TriSoupCreatedEdges = std::set<std::uint64_t>;
 
 constexpr std::uint32_t c_trisoupPolygonFace = 0xffffffffu;
 extern bool g_trisoupPolygonFaceMode;
@@ -372,6 +373,7 @@ public:
 	bool flipFaceDiagonal( TriSoupId faceId );
 	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
 	std::size_t subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );
+	std::size_t extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKeys, TriSoupCreatedEdges& createdEdges, float offset );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -587,6 +589,10 @@ public:
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );
 	void tessellate();
+	typedef std::map<TriSoupId, std::vector<bool>> TriSoupWindingOverrides;
+	TriSoupWindingOverrides captureWindingOverrides() const;
+	void tessellatePreservingWinding( const TriSoupWindingOverrides& oldReversedByFace,
+	                                 const std::map<TriSoupId, bool>& newFaceReversed );
 	void UpdateCachedData();
 };
 
@@ -1183,6 +1189,27 @@ public:
 	}
 
 	bool isSelectedComponents() const override {
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
+		if ( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent ) {
+			// Only the active component mode may report a component selection.
+			// Component modes keep separate sets, so the others must not leak
+			// into transforms, pivots or selection counts.
+			switch ( mode )
+			{
+			case SelectionSystem::eVertex:
+				return std::ranges::any_of( m_vertexInstances, []( const TriSoupVertexInstance& instance ){ return instance.m_selectable.isSelected(); } );
+			case SelectionSystem::eEdge:
+				return std::ranges::any_of( m_edgeInstances, []( const TriSoupEdgeInstance& instance ){ return instance.m_selectable.isSelected(); } );
+			case SelectionSystem::eFace:
+				if ( g_trisoupPolygonFaceMode ) {
+					return std::ranges::any_of( m_polygonFaceInstances, []( const TriSoupPolygonFaceInstance& instance ){ return instance.m_selectable.isSelected(); } );
+				}
+				return std::ranges::any_of( m_faceInstances, []( const TriSoupFaceInstance& instance ){ return instance.m_selectable.isSelected(); } );
+			default:
+				return false;
+			}
+		}
+
 		return std::ranges::any_of( m_vertexInstances, []( const TriSoupVertexInstance& instance ){ return instance.m_selectable.isSelected(); } )
 		    || std::ranges::any_of( m_edgeInstances, []( const TriSoupEdgeInstance& instance ){ return instance.m_selectable.isSelected(); } )
 		    || std::ranges::any_of( m_faceInstances, []( const TriSoupFaceInstance& instance ){ return instance.m_selectable.isSelected(); } )
@@ -1329,31 +1356,53 @@ public:
 		}
 		return faces;
 	}
-
-	ComponentSelectionState exportComponentSelection() const override {
-		ComponentSelectionState state;
-		for ( const auto& instance : m_vertexInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				state.m_vertices.push_back( instance.id() );
-			}
-		}
+	std::set<std::uint64_t> selectedEdgeKeys() const {
+		std::set<std::uint64_t> edges;
 		for ( const auto& instance : m_edgeInstances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				state.m_edges.push_back( instance.key() );
+				edges.insert( instance.key() );
 			}
 		}
-		for ( const auto& instance : m_faceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				state.m_faces.push_back( instance.key() );
+		return edges;
+	}
+
+	ComponentSelectionState exportComponentSelection() const override {
+		ComponentSelectionState state;
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( const auto& instance : m_vertexInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					state.m_vertices.push_back( instance.id() );
+				}
 			}
 		}
-		for ( const auto& instance : m_polygonFaceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				state.m_faces.push_back( instance.key() );
+		else if ( mode == SelectionSystem::eEdge ) {
+			for ( const auto& instance : m_edgeInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					state.m_edges.push_back( instance.key() );
+				}
+			}
+		}
+		else if ( mode == SelectionSystem::eFace ) {
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( const auto& instance : m_polygonFaceInstances )
+				{
+					if ( instance.m_selectable.isSelected() ) {
+						state.m_faces.push_back( instance.key() );
+					}
+				}
+			}
+			else
+			{
+				for ( const auto& instance : m_faceInstances )
+				{
+					if ( instance.m_selectable.isSelected() ) {
+						state.m_faces.push_back( instance.key() );
+					}
+				}
 			}
 		}
 		return state;
@@ -1363,29 +1412,36 @@ public:
 		setSelectedComponents( false, SelectionSystem::eEdge );
 		setSelectedComponents( false, SelectionSystem::eFace );
 
-		for ( const std::uint64_t key : state.m_vertices )
-		{
-			const auto found = m_vertexInstanceIndices.find( key );
-			if ( found != m_vertexInstanceIndices.end() ) {
-				m_vertexInstances[found->second].m_selectable.setSelected( true );
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( const std::uint64_t key : state.m_vertices )
+			{
+				const auto found = m_vertexInstanceIndices.find( key );
+				if ( found != m_vertexInstanceIndices.end() ) {
+					m_vertexInstances[found->second].m_selectable.setSelected( true );
+				}
 			}
 		}
-		for ( const std::uint64_t key : state.m_edges )
-		{
-			const auto found = m_edgeInstanceIndices.find( key );
-			if ( found != m_edgeInstanceIndices.end() ) {
-				m_edgeInstances[found->second].m_selectable.setSelected( true );
+		else if ( mode == SelectionSystem::eEdge ) {
+			for ( const std::uint64_t key : state.m_edges )
+			{
+				const auto found = m_edgeInstanceIndices.find( key );
+				if ( found != m_edgeInstanceIndices.end() ) {
+					m_edgeInstances[found->second].m_selectable.setSelected( true );
+				}
 			}
 		}
-		for ( const std::uint64_t key : state.m_faces )
-		{
-			const auto found = m_faceInstanceIndices.find( key );
-			if ( found != m_faceInstanceIndices.end() ) {
-				m_faceInstances[found->second].m_selectable.setSelected( true );
-			}
-			const auto polygon = m_polygonFaceInstanceIndices.find( key );
-			if ( polygon != m_polygonFaceInstanceIndices.end() ) {
-				m_polygonFaceInstances[polygon->second].m_selectable.setSelected( true );
+		else if ( mode == SelectionSystem::eFace ) {
+			for ( const std::uint64_t key : state.m_faces )
+			{
+				const auto found = m_faceInstanceIndices.find( key );
+				if ( found != m_faceInstanceIndices.end() && !g_trisoupPolygonFaceMode ) {
+					m_faceInstances[found->second].m_selectable.setSelected( true );
+				}
+				const auto polygon = m_polygonFaceInstanceIndices.find( key );
+				if ( polygon != m_polygonFaceInstanceIndices.end() && g_trisoupPolygonFaceMode ) {
+					m_polygonFaceInstances[polygon->second].m_selectable.setSelected( true );
+				}
 			}
 		}
 	}
@@ -1393,35 +1449,47 @@ public:
 	Vector3 getSelectedComponentsPivot() const override {
 		Vector3 pivot( 0, 0, 0 );
 		std::size_t count = 0;
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
 
-		for ( const auto& instance : m_vertexInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				vector3_add( pivot, instance.getVertex() );
-				++count;
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( const auto& instance : m_vertexInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					vector3_add( pivot, instance.getVertex() );
+					++count;
+				}
 			}
 		}
-		for ( const auto& instance : m_edgeInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				Vector3 points[2];
-				instance.getEndpoints( points[0], points[1] );
-				vector3_add( pivot, vector3_mid( points[0], points[1] ) );
-				++count;
+		else if ( mode == SelectionSystem::eEdge ) {
+			for ( const auto& instance : m_edgeInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					Vector3 points[2];
+					instance.getEndpoints( points[0], points[1] );
+					vector3_add( pivot, vector3_mid( points[0], points[1] ) );
+					++count;
+				}
 			}
 		}
-		for ( const auto& instance : m_faceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				vector3_add( pivot, instance.getCentroid() );
-				++count;
+		else if ( mode == SelectionSystem::eFace ) {
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( const auto& instance : m_polygonFaceInstances )
+				{
+					if ( instance.m_selectable.isSelected() ) {
+						vector3_add( pivot, instance.getCentroid() );
+						++count;
+					}
+				}
 			}
-		}
-		for ( const auto& instance : m_polygonFaceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				vector3_add( pivot, instance.getCentroid() );
-				++count;
+			else
+			{
+				for ( const auto& instance : m_faceInstances )
+				{
+					if ( instance.m_selectable.isSelected() ) {
+						vector3_add( pivot, instance.getCentroid() );
+						++count;
+					}
+				}
 			}
 		}
 
@@ -1440,35 +1508,47 @@ public:
 	typedef std::set<TriSoupId> SelectedVertexIndices;
 	SelectedVertexIndices gatherSelectedVertexIndices() const {
 		SelectedVertexIndices selectedVertices;
-		for ( const auto& instance : m_vertexInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				selectedVertices.insert( instance.id() );
-			}
-		}
-		for ( const auto& instance : m_edgeInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				selectedVertices.insert( instance.first() );
-				selectedVertices.insert( instance.second() );
-			}
-		}
-		for ( const auto& instance : m_faceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				const std::size_t triangle = m_triSoup.triangleIndex( instance.sourceFace(), instance.triangle() );
-				for ( std::size_t corner = 0; corner != 3; ++corner )
-				{
-					selectedVertices.insert( m_triSoup.faceIndex( triangle, corner ) );
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( const auto& instance : m_vertexInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					selectedVertices.insert( instance.id() );
 				}
 			}
 		}
-		for ( const auto& instance : m_polygonFaceInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				for ( const TriSoupId id : m_triSoup.polygonLoop( instance.face() ) )
+		else if ( mode == SelectionSystem::eEdge ) {
+			for ( const auto& instance : m_edgeInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					selectedVertices.insert( instance.first() );
+					selectedVertices.insert( instance.second() );
+				}
+			}
+		}
+		else if ( mode == SelectionSystem::eFace ) {
+			if ( g_trisoupPolygonFaceMode ) {
+				for ( const auto& instance : m_polygonFaceInstances )
 				{
-					selectedVertices.insert( id );
+					if ( instance.m_selectable.isSelected() ) {
+						for ( const TriSoupId id : m_triSoup.polygonLoop( instance.face() ) )
+						{
+							selectedVertices.insert( id );
+						}
+					}
+				}
+			}
+			else
+			{
+				for ( const auto& instance : m_faceInstances )
+				{
+					if ( instance.m_selectable.isSelected() ) {
+						const std::size_t triangle = m_triSoup.triangleIndex( instance.sourceFace(), instance.triangle() );
+						for ( std::size_t corner = 0; corner != 3; ++corner )
+						{
+							selectedVertices.insert( m_triSoup.faceIndex( triangle, corner ) );
+						}
+					}
 				}
 			}
 		}
@@ -1486,20 +1566,32 @@ public:
 
 	std::set<TriSoupId> gatherSelectedSnapVertexIds() const {
 		std::set<TriSoupId> vertices;
-		for ( const auto& instance : m_vertexInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				vertices.insert( instance.id() );
+		const SelectionSystem::EComponentMode mode = GlobalSelectionSystem().ComponentMode();
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( const auto& instance : m_vertexInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					vertices.insert( instance.id() );
+				}
 			}
 		}
-		for ( const auto& instance : m_edgeInstances )
-		{
-			if ( instance.m_selectable.isSelected() ) {
-				vertices.insert( instance.first() );
-				vertices.insert( instance.second() );
+		else if ( mode == SelectionSystem::eEdge ) {
+			for ( const auto& instance : m_edgeInstances )
+			{
+				if ( instance.m_selectable.isSelected() ) {
+					vertices.insert( instance.first() );
+					vertices.insert( instance.second() );
+				}
 			}
 		}
 		return vertices;
+	}
+	void componentModeChanged(){
+		// Component modes keep separate selection sets; drop the old mode's
+		// selection so hidden components cannot affect pivots or transforms.
+		setSelectedComponents( false, SelectionSystem::eVertex );
+		setSelectedComponents( false, SelectionSystem::eEdge );
+		setSelectedComponents( false, SelectionSystem::eFace );
 	}
 	void snapComponents( float snap ) override {
 		const std::set<TriSoupId> vertices = gatherSelectedSnapVertexIds();

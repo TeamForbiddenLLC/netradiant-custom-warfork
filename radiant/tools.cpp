@@ -28,6 +28,7 @@
 #include "generic/callback.h"
 #include "signal/isignal.h"
 #include "gtkutil/widget.h"
+#include "trisoupmanip.h"
 
 
 void ModeChangeNotify(){
@@ -91,6 +92,7 @@ void ComponentModeChanged(){
 	g_edgeMode_button.update();
 	g_vertexMode_button.update();
 	g_faceMode_button.update();
+	TriSoup_ComponentModeChanged();
 }
 
 void ComponentMode_SelectionChanged( const Selectable& selectable ){
