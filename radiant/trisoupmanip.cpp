@@ -206,6 +206,81 @@ void TriSoup_DeleteFaces(){
 	TriSoup_DeleteSelectedFaces();
 }
 
+ComponentSelectionState TriSoup_remapSubdivisionSelection( TriSoup& triSoup, const ComponentSelectionState& selection, const TriSoupCreatedFaces& createdFaces ){
+	ComponentSelectionState remapped;
+	remapped.m_vertices = selection.m_vertices;
+	remapped.m_edges = selection.m_edges;
+
+	for ( const std::uint64_t key : selection.m_faces )
+	{
+		const TriSoupId sourceFace = TriSoup_keyHigh( key );
+		const std::uint32_t local = TriSoup_keyLow( key );
+		const auto found = createdFaces.find( sourceFace );
+		if ( found == createdFaces.end() ) {
+			remapped.m_faces.push_back( key );
+			continue;
+		}
+
+		if ( local == c_trisoupPolygonFace ) {
+			for ( const TriSoupId child : found->second )
+			{
+				remapped.m_faces.push_back( TriSoup_faceKey( child, c_trisoupPolygonFace ) );
+			}
+		}
+		else
+		{
+			for ( const TriSoupId child : found->second )
+			{
+				const std::size_t triangleCount = triSoup.triangleCount( child );
+				for ( std::size_t triangle = 0; triangle != triangleCount; ++triangle )
+				{
+					remapped.m_faces.push_back( TriSoup_faceKey( child, static_cast<std::uint32_t>( triangle ) ) );
+				}
+			}
+		}
+	}
+
+	return remapped;
+}
+
+class TriSoupSubdivideWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<TriSoupId> faces = triSoupInstance->selectedFaceIds();
+		if ( faces.empty() ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->undoSave();
+
+		TriSoupCreatedFaces createdFaces;
+		if ( triSoup->subdivideQuads( faces, createdFaces ) == 0 ) {
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( TriSoup_remapSubdivisionSelection( *triSoup, selection, createdFaces ) );
+		return true;
+	}
+};
+
+void TriSoup_Subdivide(){
+	UndoableCommand undo( "trisoupSubdivide" );
+	GlobalSceneGraph().traverse( TriSoupSubdivideWalker() );
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -227,6 +302,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupPlane", makeCallbackF( TriSoup_Plane ) );
 	GlobalCommands_insert( "TriSoupBox", makeCallbackF( TriSoup_Box ) );
 	GlobalCommands_insert( "TriSoupFlipDiagonal", makeCallbackF( TriSoup_FlipDiagonal ) );
+	GlobalCommands_insert( "TriSoupSubdivide", makeCallbackF( TriSoup_Subdivide ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -235,6 +311,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Plane", "TriSoupPlane" );
 	create_menu_item_with_mnemonic( menu, "Box", "TriSoupBox" );
 	create_menu_item_with_mnemonic( menu, "Flip Diagonal", "TriSoupFlipDiagonal" );
+	create_menu_item_with_mnemonic( menu, "Subdivide", "TriSoupSubdivide" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

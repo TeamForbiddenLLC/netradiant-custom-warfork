@@ -525,6 +525,12 @@ public:
 			m_curveCatmullRom.setSelected( selected );
 		}
 	}
+	void invertComponentSelection( SelectionSystem::EComponentMode mode ) override {
+		if ( mode == SelectionSystem::eVertex ) {
+			m_curveNURBS.invertSelection();
+			m_curveCatmullRom.invertSelection();
+		}
+	}
 	void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) override {
 		if ( mode == SelectionSystem::eVertex ) {
 			test.BeginMesh( localToWorld() );

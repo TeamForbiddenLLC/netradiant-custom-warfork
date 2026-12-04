@@ -194,6 +194,12 @@ public:
 			selectable.setSelected( selected );
 		}
 	}
+	void invertSelection(){
+		for ( auto& selectable : m_selectables )
+		{
+			selectable.setSelected( !selectable.isSelected() );
+		}
+	}
 
 	void write( const char* key, Entity& entity ){
 		ControlPoints_write( m_controlPoints, key, entity );

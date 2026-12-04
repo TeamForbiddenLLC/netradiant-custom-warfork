@@ -42,6 +42,17 @@ const unsigned int g_triSoupBoxQuads[6][4] = {
 void TriSoup_appendTriangle( std::vector<TriSoupTriangle>& triangles, TriSoupId sourceFace, TriSoupId i0, TriSoupId i1, TriSoupId i2 ){
 	triangles.emplace_back( sourceFace, std::array<TriSoupId, 3>{ i0, i1, i2 } );
 }
+
+void TriSoup_buildIndices( const std::vector<TriSoupTriangle>& triangles, std::vector<RenderIndex>& indices ){
+	indices.clear();
+	indices.reserve( triangles.size() * 3 );
+	for ( const auto& triangle : triangles )
+	{
+		indices.push_back( triangle.m_vertices[0] );
+		indices.push_back( triangle.m_vertices[triangle.m_reversed ? 2 : 1] );
+		indices.push_back( triangle.m_vertices[triangle.m_reversed ? 1 : 2] );
+	}
+}
 }
 
 Shader* TriSoup::m_state_fill = 0;
@@ -122,22 +133,7 @@ void TriSoup::tessellate(){
 	}
 
 	rebuildTriangleLookup();
-
-	m_indices.reserve( m_triangles.size() * 3 );
-	for ( const auto& triangle : m_triangles )
-	{
-		if ( triangle.m_reversed ) {
-			m_indices.push_back( triangle.m_vertices[0] );
-			m_indices.push_back( triangle.m_vertices[2] );
-			m_indices.push_back( triangle.m_vertices[1] );
-		}
-		else
-		{
-			m_indices.push_back( triangle.m_vertices[0] );
-			m_indices.push_back( triangle.m_vertices[1] );
-			m_indices.push_back( triangle.m_vertices[2] );
-		}
-	}
+	TriSoup_buildIndices( m_triangles, m_indices );
 }
 
 void TriSoup::rebuildEdges(){
@@ -395,6 +391,202 @@ std::size_t TriSoup::deleteFaces( const std::set<TriSoupId>& faceIds ){
 	UpdateCachedData();
 	SceneChangeNotify();
 	return faceIds.size();
+}
+
+std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces ){
+	createdFaces.clear();
+	if ( faceIds.empty() ) {
+		return 0;
+	}
+
+	struct Plan
+	{
+		TriSoupId m_id;
+		std::array<TriSoupId, 4> m_loop;
+		std::array<TriSoupId, 4> m_midpoints;
+		TriSoupId m_center;
+		std::uint8_t m_diagonal;
+		bool m_reversed;
+		std::array<TriSoupId, 4> m_children;
+	};
+
+	std::map<TriSoupId, std::vector<bool>> oldReversedByFace;
+	for ( const auto& triangle : m_triangles )
+	{
+		oldReversedByFace[triangle.m_sourceFace].push_back( triangle.m_reversed );
+	}
+
+	std::map<std::uint64_t, TriSoupId> midpointIds;
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+	auto midpointFor = [this, &midpointIds, &vertexPosition]( TriSoupId first, TriSoupId second ) -> TriSoupId {
+		const std::uint64_t key = TriSoup_edgeKey( first, second );
+		const auto found = midpointIds.find( key );
+		if ( found != midpointIds.end() ) {
+			return found->second;
+		}
+
+		const Vector3 position = vector3_mid( vertexPosition( first ), vertexPosition( second ) );
+		const TriSoupId id = m_nextId++;
+		m_vertices.emplace_back( id, position );
+		midpointIds.emplace( key, id );
+		return id;
+	};
+
+	std::vector<Plan> plans;
+	plans.reserve( faceIds.size() );
+	for ( const TriSoupId faceId : faceIds )
+	{
+		const auto faceFound = m_faceIndices.find( faceId );
+		if ( faceFound == m_faceIndices.end() ) {
+			continue;
+		}
+
+		const TriSoupFace& face = m_faces[faceFound->second];
+		if ( face.m_vertices.size() != 4 ) {
+			continue;
+		}
+
+		const std::set<TriSoupId> uniqueVertices( face.m_vertices.begin(), face.m_vertices.end() );
+		if ( uniqueVertices.size() != 4 ) {
+			continue;
+		}
+
+		bool verticesExist = true;
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				verticesExist = false;
+				break;
+			}
+		}
+		if ( !verticesExist ) {
+			continue;
+		}
+
+		Plan plan;
+		plan.m_id = faceId;
+		for ( std::size_t corner = 0; corner != 4; ++corner )
+		{
+			plan.m_loop[corner] = face.m_vertices[corner];
+		}
+		plan.m_diagonal = face.m_diagonal;
+
+		const auto reversedFound = oldReversedByFace.find( faceId );
+		plan.m_reversed = reversedFound != oldReversedByFace.end()
+		               && !reversedFound->second.empty()
+		               && reversedFound->second.front();
+
+		plan.m_midpoints = {
+			midpointFor( plan.m_loop[0], plan.m_loop[1] ),
+			midpointFor( plan.m_loop[1], plan.m_loop[2] ),
+			midpointFor( plan.m_loop[2], plan.m_loop[3] ),
+			midpointFor( plan.m_loop[3], plan.m_loop[0] ),
+		};
+
+		Vector3 center( 0, 0, 0 );
+		for ( const TriSoupId id : plan.m_loop )
+		{
+			vector3_add( center, vertexPosition( id ) );
+		}
+		plan.m_center = m_nextId++;
+		m_vertices.emplace_back( plan.m_center, vector3_scaled( center, 0.25 ) );
+
+		for ( std::size_t child = 0; child != 4; ++child )
+		{
+			plan.m_children[child] = m_nextId++;
+		}
+
+		plans.push_back( plan );
+	}
+
+	if ( plans.empty() ) {
+		return 0;
+	}
+
+	std::map<TriSoupId, const Plan*> plansById;
+	for ( const Plan& plan : plans )
+	{
+		plansById.emplace( plan.m_id, &plan );
+	}
+
+	std::vector<TriSoupFace> faces;
+	faces.reserve( m_faces.size() + plans.size() * 3 );
+	for ( auto& face : m_faces )
+	{
+		const auto planFound = plansById.find( face.m_id );
+		if ( planFound == plansById.end() ) {
+			faces.push_back( std::move( face ) );
+			continue;
+		}
+
+		const Plan& plan = *planFound->second;
+		const std::array<TriSoupId, 4>& loop = plan.m_loop;
+		const std::array<TriSoupId, 4>& midpoint = plan.m_midpoints;
+		const TriSoupId center = plan.m_center;
+		faces.emplace_back( plan.m_children[0], std::vector<TriSoupId>{ loop[0], midpoint[0], center, midpoint[3] }, plan.m_diagonal );
+		faces.emplace_back( plan.m_children[1], std::vector<TriSoupId>{ loop[1], midpoint[1], center, midpoint[0] }, plan.m_diagonal );
+		faces.emplace_back( plan.m_children[2], std::vector<TriSoupId>{ loop[2], midpoint[2], center, midpoint[1] }, plan.m_diagonal );
+		faces.emplace_back( plan.m_children[3], std::vector<TriSoupId>{ loop[3], midpoint[3], center, midpoint[2] }, plan.m_diagonal );
+	}
+	m_faces = std::move( faces );
+
+	rebuildVertexLookup();
+	tessellate();
+
+	std::map<TriSoupId, bool> childReversed;
+	for ( const Plan& plan : plans )
+	{
+		for ( const TriSoupId child : plan.m_children )
+		{
+			childReversed.emplace( child, plan.m_reversed );
+		}
+	}
+
+	for ( const TriSoupFace& face : m_faces )
+	{
+		const auto trianglesFound = m_faceTriangles.find( face.m_id );
+		if ( trianglesFound == m_faceTriangles.end() ) {
+			continue;
+		}
+
+		const auto childFound = childReversed.find( face.m_id );
+		if ( childFound != childReversed.end() ) {
+			for ( const std::size_t triangle : trianglesFound->second )
+			{
+				m_triangles[triangle].m_reversed = childFound->second;
+			}
+			continue;
+		}
+
+		const auto oldFound = oldReversedByFace.find( face.m_id );
+		if ( oldFound == oldReversedByFace.end() ) {
+			continue;
+		}
+
+		const std::vector<bool>& oldFlags = oldFound->second;
+		for ( std::size_t local = 0; local != trianglesFound->second.size(); ++local )
+		{
+			m_triangles[trianglesFound->second[local]].m_reversed = local < oldFlags.size() ? oldFlags[local] : false;
+		}
+	}
+
+	TriSoup_buildIndices( m_triangles, m_indices );
+
+	rebuildEdges();
+	m_verticesTransformed = m_vertices;
+	m_trianglesTransformed = m_triangles;
+	m_indicesTransformed = m_indices;
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	for ( const Plan& plan : plans )
+	{
+		createdFaces.emplace( plan.m_id, std::vector<TriSoupId>( plan.m_children.begin(), plan.m_children.end() ) );
+	}
+
+	return plans.size();
 }
 
 void TriSoup::UpdateCachedData(){

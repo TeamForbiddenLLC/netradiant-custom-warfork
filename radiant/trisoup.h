@@ -77,6 +77,8 @@ typedef std::vector<TriSoupRenderVertex> TriSoupRenderVertices;
 
 using TriSoupId = std::uint32_t;
 
+using TriSoupCreatedFaces = std::map<TriSoupId, std::vector<TriSoupId>>;
+
 constexpr std::uint32_t c_trisoupPolygonFace = 0xffffffffu;
 extern bool g_trisoupPolygonFaceMode;
 
@@ -369,6 +371,7 @@ public:
 	}
 	bool flipFaceDiagonal( TriSoupId faceId );
 	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
+	std::size_t subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -534,6 +537,25 @@ public:
 			vector3_snap( vertex.m_position, snap );
 		}
 		geometryChanged();
+	}
+	void snapVertices( const std::set<TriSoupId>& vertexIds, float snap ){
+		if ( vertexIds.empty() ) {
+			return;
+		}
+
+		undoSave();
+		bool changed = false;
+		for ( const TriSoupId id : vertexIds )
+		{
+			const auto found = m_vertexIndices.find( id );
+			if ( found != m_vertexIndices.end() ) {
+				vector3_snap( m_vertices[found->second].m_position, snap );
+				changed = true;
+			}
+		}
+		if ( changed ) {
+			geometryChanged();
+		}
 	}
 
 	void undoSave(){
@@ -798,7 +820,8 @@ class TriSoupInstance final :
 	public ComponentSelectionTestable,
 	public ComponentSelectionRestorable,
 	public ComponentEditable,
-	public ComponentPivotable
+	public ComponentPivotable,
+	public ComponentSnappable
 {
 	class TypeCasts
 	{
@@ -814,6 +837,7 @@ class TriSoupInstance final :
 			InstanceStaticCast<TriSoupInstance, ComponentSelectionRestorable>::install( m_casts );
 			InstanceStaticCast<TriSoupInstance, ComponentEditable>::install( m_casts );
 			InstanceStaticCast<TriSoupInstance, ComponentPivotable>::install( m_casts );
+			InstanceStaticCast<TriSoupInstance, ComponentSnappable>::install( m_casts );
 			InstanceIdentityCast<TriSoupInstance>::install( m_casts );
 			InstanceContainedCast<TriSoupInstance, Transformable>::install( m_casts );
 		}
@@ -1457,6 +1481,30 @@ public:
 		{
 			const Vector3& vertex = m_triSoup.vertexTransformed( index );
 			callback( DoubleVector3( vertex.x(), vertex.y(), vertex.z() ) );
+		}
+	}
+
+	std::set<TriSoupId> gatherSelectedSnapVertexIds() const {
+		std::set<TriSoupId> vertices;
+		for ( const auto& instance : m_vertexInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				vertices.insert( instance.id() );
+			}
+		}
+		for ( const auto& instance : m_edgeInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				vertices.insert( instance.first() );
+				vertices.insert( instance.second() );
+			}
+		}
+		return vertices;
+	}
+	void snapComponents( float snap ) override {
+		const std::set<TriSoupId> vertices = gatherSelectedSnapVertexIds();
+		if ( !vertices.empty() ) {
+			m_triSoup.snapVertices( vertices, snap );
 		}
 	}
 	Vector3 faceNormal( std::size_t face ) const {

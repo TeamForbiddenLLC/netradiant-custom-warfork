@@ -1897,6 +1897,16 @@ public:
 			}
 		}
 	}
+	void invertComponentSelection( SelectionSystem::EComponentMode mode ) override {
+		if ( mode == SelectionSystem::eFace ) {
+			if ( g_lightType == LIGHTTYPE_DOOM3 ) {
+				m_dragPlanes.setSelected( !m_dragPlanes.isSelected() );
+			}
+			else{
+				m_scaleRadius.setSelected( !m_scaleRadius.isSelected() );
+			}
+		}
+	}
 	void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) override {
 	}
 	void gatherComponentsHighlight( std::vector<std::vector<Vector3>>& polygons, SelectionIntersection& intersection, SelectionTest& test, SelectionSystem::EComponentMode mode ) const override {
