@@ -166,8 +166,8 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="blocksize" name="BSP Block Size">BSP splitting block size (default 1024). Legacy _blocksize is also accepted.</real>
 <defaultEnabledChoice key="enforcesamplesize" name="Enforce Sample Size">Force brush subdivision to honour samplesize (on by default). Missing key means enabled (compiler default).</defaultEnabledChoice>
 <boolean key="patchtris" name="Patch To Trisoup">Cook all world Bezier patches to triangle soup (CLI -patchtris wins).</boolean>
-<real key="chamfer_convexwidth" name="Convex Chamfer Width">Global convex-edge chamfer width (profile default 1.25).</real>
-<real key="chamfer_concavewidth" name="Concave Chamfer Width">Global concave-edge chamfer width (default 0).</real>
+<real key="bevel_convexwidth" name="Convex Bevel Width">Global convex-edge bevel width (profile default 1.25).</real>
+<real key="bevel_concavewidth" name="Concave Bevel Width">Global concave-edge bevel width (default 0).</real>
 <real key="trisoup_subdivide" name="Trisoup Subdivide">Fallback patch-flattening tolerance (profile default 6.0).</real>
 <real key="areascale" name="Area Light Scale">Map-wide area-light intensity scale (default 1).</real>
 <real key="directscale" name="Direct Light Scale">Map-wide direct-light intensity scale (default 1).</real>
@@ -800,8 +800,8 @@ Editor utility for grouping world brushes and patches. The entity never reaches 
 <castShadowsMode key="castshadows" name="Cast Shadows">Cast shadows into the lightmap. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 <string key="modelgroup" name="Model Group">Bind misc_model entities with the same modelgroup.</string>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project here.</string>
-<real key="chamfer_convexwidth" name="Convex Chamfer Width">Per-entity convex-edge chamfer width.</real>
-<real key="chamfer_concavewidth" name="Concave Chamfer Width">Per-entity concave-edge chamfer width.</real>
+<real key="bevel_convexwidth" name="Convex Bevel Width">Per-entity convex-edge bevel width.</real>
+<real key="bevel_concavewidth" name="Concave Bevel Width">Per-entity concave-edge bevel width.</real>
 <boolean key="nosolid" name="Render Only">Render geometry without collision. Also nonsolid / collisiontype none.</boolean>
 -------- TERRAIN MODE (legacy) --------
 <boolean key="terrain" name="Terrain Mode">Set to 1 to treat this group as terrain.</boolean>
@@ -1872,8 +1872,8 @@ Compiler-only entity whose brush faces emit point, spot or surface lights. The e
 <castShadowsMode key="castshadows" name="Cast Shadows">Cast shadows into the lightmap. Missing key means enabled (compiler default). Choose Disabled to write castshadows=&quot;0&quot;. Alias: cs.</castShadowsMode>
 <string key="modelgroup" name="Model Group">Bind misc_model entities with the same modelgroup to this entity.</string>
 <string key="decalgroup" name="Decal Group">Only decals with a matching decalgroup project onto these surfaces.</string>
-<real key="chamfer_convexwidth" name="Convex Chamfer Width">Per-entity convex-edge chamfer width.</real>
-<real key="chamfer_concavewidth" name="Concave Chamfer Width">Per-entity concave-edge chamfer width.</real>
+<real key="bevel_convexwidth" name="Convex Bevel Width">Per-entity convex-edge bevel width.</real>
+<real key="bevel_concavewidth" name="Concave Bevel Width">Per-entity concave-edge bevel width.</real>
 <boolean key="nosolid" name="Render Only">Render the brushes without collision. Also nonsolid / collisiontype none.</boolean>
 <separator name="------ Advanced keys -----"/>
 <real key="energycutoff" name="Absolute Energy Cutoff">Absolute energy cull threshold.</real>
