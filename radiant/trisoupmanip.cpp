@@ -337,6 +337,88 @@ void TriSoup_ExtrudeEdges(){
 	}
 }
 
+ComponentSelectionState TriSoup_remapFaceExtrudeSelection( TriSoup& triSoup, const ComponentSelectionState& selection, const std::set<TriSoupId>& extrudedFaces ){
+	ComponentSelectionState remapped;
+	remapped.m_vertices = selection.m_vertices;
+	remapped.m_edges = selection.m_edges;
+
+	// Face IDs are preserved by extrusion. In triangle mode the cap may have
+	// been selected through only some of its triangles, so select every
+	// triangle of an extruded face to keep the cap rigid under translation.
+	std::set<std::uint64_t> faces;
+	for ( const std::uint64_t key : selection.m_faces )
+	{
+		const TriSoupId sourceFace = TriSoup_keyHigh( key );
+		if ( extrudedFaces.find( sourceFace ) == extrudedFaces.end()
+		  || TriSoup_keyLow( key ) == c_trisoupPolygonFace ) {
+			faces.insert( key );
+			continue;
+		}
+
+		const std::size_t triangleCount = triSoup.triangleCount( sourceFace );
+		for ( std::size_t triangle = 0; triangle != triangleCount; ++triangle )
+		{
+			faces.insert( TriSoup_faceKey( sourceFace, static_cast<std::uint32_t>( triangle ) ) );
+		}
+	}
+
+	remapped.m_faces.assign( faces.begin(), faces.end() );
+	return remapped;
+}
+
+class TriSoupExtrudeFacesWalker final : public scene::Graph::Walker
+{
+	bool& m_created;
+public:
+	TriSoupExtrudeFacesWalker( bool& created ) : m_created( created ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<TriSoupId> faces = triSoupInstance->selectedFaceIds();
+		if ( faces.empty() ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->undoSave();
+
+		float offset = GetGridSize();
+		if ( !( offset > 0.0f ) ) {
+			offset = 1.0f;
+		}
+		if ( triSoup->extrudeFaces( faces, offset ) == 0 ) {
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( TriSoup_remapFaceExtrudeSelection( *triSoup, selection, faces ) );
+		m_created = true;
+		return true;
+	}
+};
+
+void TriSoup_ExtrudeFaces(){
+	UndoableCommand undo( "trisoupExtrudeFaces" );
+	bool created = false;
+	GlobalSceneGraph().traverse( TriSoupExtrudeFacesWalker( created ) );
+	if ( created && GlobalSelectionSystem().ManipulatorMode() != SelectionSystem::eTranslate ) {
+		TranslateMode();
+	}
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -378,6 +460,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupFlipDiagonal", makeCallbackF( TriSoup_FlipDiagonal ) );
 	GlobalCommands_insert( "TriSoupSubdivide", makeCallbackF( TriSoup_Subdivide ) );
 	GlobalCommands_insert( "TriSoupExtrudeEdges", makeCallbackF( TriSoup_ExtrudeEdges ) );
+	GlobalCommands_insert( "TriSoupExtrudeFaces", makeCallbackF( TriSoup_ExtrudeFaces ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -388,6 +471,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Flip Diagonal", "TriSoupFlipDiagonal" );
 	create_menu_item_with_mnemonic( menu, "Subdivide", "TriSoupSubdivide" );
 	create_menu_item_with_mnemonic( menu, "Extrude Edges", "TriSoupExtrudeEdges" );
+	create_menu_item_with_mnemonic( menu, "Extrude Faces", "TriSoupExtrudeFaces" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

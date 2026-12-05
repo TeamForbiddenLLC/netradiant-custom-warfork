@@ -374,6 +374,7 @@ public:
 	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
 	std::size_t subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );
 	std::size_t extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKeys, TriSoupCreatedEdges& createdEdges, float offset );
+	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}

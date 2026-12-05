@@ -727,6 +727,328 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 	return plans.size();
 }
 
+std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float offset ){
+	if ( faceIds.empty() ) {
+		return 0;
+	}
+
+	struct SelectedFace
+	{
+		TriSoupId m_id;
+		std::vector<TriSoupId> m_loop;
+		std::size_t m_component;
+		Vector3 m_renderedNormal;
+		Vector3 m_loopNormal;
+	};
+
+	struct EdgeRecord
+	{
+		TriSoupId m_first;
+		TriSoupId m_second;
+		bool m_reversed;
+	};
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	// Phase 1: validate the selected faces without modifying anything.
+	std::vector<SelectedFace> selectedFaces;
+	selectedFaces.reserve( faceIds.size() );
+	for ( const TriSoupId faceId : faceIds )
+	{
+		const auto faceFound = m_faceIndices.find( faceId );
+		if ( faceFound == m_faceIndices.end() ) {
+			return 0;
+		}
+
+		const TriSoupFace& face = m_faces[faceFound->second];
+		if ( face.m_vertices.size() < 3 ) {
+			return 0;
+		}
+
+		const std::set<TriSoupId> uniqueVertices( face.m_vertices.begin(), face.m_vertices.end() );
+		if ( uniqueVertices.size() != face.m_vertices.size() ) {
+			return 0;
+		}
+
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				return 0;
+			}
+		}
+
+		SelectedFace selected;
+		selected.m_id = faceId;
+		selected.m_loop = face.m_vertices;
+		selected.m_component = 0;
+		selected.m_renderedNormal = Vector3( 0, 0, 0 );
+		selected.m_loopNormal = Vector3( 0, 0, 0 );
+
+		// Area-weighted Newell normal of the raw loop.
+		for ( std::size_t i = 0; i != selected.m_loop.size(); ++i )
+		{
+			const Vector3& point = vertexPosition( selected.m_loop[i] );
+			const Vector3& next = vertexPosition( selected.m_loop[( i + 1 ) % selected.m_loop.size()] );
+			selected.m_loopNormal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+			selected.m_loopNormal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+			selected.m_loopNormal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+		}
+
+		// Rendered normal: sum the source triangles with their per-triangle
+		// reversal flags, so the extrusion follows the visible side.
+		const auto trianglesFound = m_faceTriangles.find( faceId );
+		if ( trianglesFound != m_faceTriangles.end() ) {
+			for ( const std::size_t triangle : trianglesFound->second )
+			{
+				const TriSoupTriangle& source = m_triangles[triangle];
+				const Vector3& p0 = vertexPosition( source.m_vertices[0] );
+				const Vector3& p1 = vertexPosition( source.m_vertices[1] );
+				const Vector3& p2 = vertexPosition( source.m_vertices[2] );
+				Vector3 normal = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p0 ) );
+				if ( source.m_reversed ) {
+					normal = vector3_scaled( normal, -1.0 );
+				}
+				vector3_add( selected.m_renderedNormal, normal );
+			}
+		}
+
+		selectedFaces.push_back( std::move( selected ) );
+	}
+
+	// Count how many selected faces use each undirected loop edge.
+	std::map<std::uint64_t, std::vector<EdgeRecord>> edgeRecords;
+	for ( const SelectedFace& selected : selectedFaces )
+	{
+		const std::size_t count = selected.m_loop.size();
+		for ( std::size_t corner = 0; corner != count; ++corner )
+		{
+			const TriSoupId first = selected.m_loop[corner];
+			const TriSoupId second = selected.m_loop[( corner + 1 ) % count];
+
+			bool reversed = false;
+			const auto trianglesFound = m_faceTriangles.find( selected.m_id );
+			if ( trianglesFound != m_faceTriangles.end() ) {
+				for ( const std::size_t triangle : trianglesFound->second )
+				{
+					const auto& vertices = m_triangles[triangle].m_vertices;
+					if ( std::find( vertices.begin(), vertices.end(), first ) == vertices.end()
+					  || std::find( vertices.begin(), vertices.end(), second ) == vertices.end() ) {
+						continue;
+					}
+					reversed = m_triangles[triangle].m_reversed;
+					break;
+				}
+			}
+
+			edgeRecords[TriSoup_edgeKey( first, second )].push_back( EdgeRecord{ first, second, reversed } );
+		}
+	}
+
+	// Group selected faces into components connected across interior edges.
+	std::map<TriSoupId, std::vector<TriSoupId>> faceAdjacency;
+	{
+		std::map<std::uint64_t, std::vector<TriSoupId>> edgeFaces;
+		for ( const SelectedFace& selected : selectedFaces )
+		{
+			const std::size_t count = selected.m_loop.size();
+			for ( std::size_t corner = 0; corner != count; ++corner )
+			{
+				const TriSoupId first = selected.m_loop[corner];
+				const TriSoupId second = selected.m_loop[( corner + 1 ) % count];
+				edgeFaces[TriSoup_edgeKey( first, second )].push_back( selected.m_id );
+			}
+		}
+
+		for ( const auto& entry : edgeFaces )
+		{
+			if ( entry.second.size() > 2 ) {
+				return 0;
+			}
+			if ( entry.second.size() == 2 ) {
+				faceAdjacency[entry.second[0]].push_back( entry.second[1] );
+				faceAdjacency[entry.second[1]].push_back( entry.second[0] );
+			}
+		}
+	}
+
+	std::map<TriSoupId, std::size_t> componentOf;
+	std::size_t componentCount = 0;
+	for ( const SelectedFace& selected : selectedFaces )
+	{
+		if ( componentOf.find( selected.m_id ) != componentOf.end() ) {
+			continue;
+		}
+
+		std::vector<TriSoupId> stack{ selected.m_id };
+		componentOf[selected.m_id] = componentCount;
+		while ( !stack.empty() )
+		{
+			const TriSoupId face = stack.back();
+			stack.pop_back();
+			for ( const TriSoupId neighbour : faceAdjacency[face] )
+			{
+				if ( componentOf.find( neighbour ) == componentOf.end() ) {
+					componentOf[neighbour] = componentCount;
+					stack.push_back( neighbour );
+				}
+			}
+		}
+		++componentCount;
+	}
+
+	std::vector<Vector3> componentRendered( componentCount, Vector3( 0, 0, 0 ) );
+	std::vector<Vector3> componentLoop( componentCount, Vector3( 0, 0, 0 ) );
+	for ( SelectedFace& selected : selectedFaces )
+	{
+		const std::size_t component = componentOf[selected.m_id];
+		selected.m_component = component;
+		vector3_add( componentRendered[component], selected.m_renderedNormal );
+		vector3_add( componentLoop[component], selected.m_loopNormal );
+	}
+
+	std::vector<Vector3> componentDirection( componentCount, Vector3( 0, 0, 0 ) );
+	for ( std::size_t component = 0; component != componentCount; ++component )
+	{
+		// Trisoup loops wind so the rendered normal points into the solid, so
+		// outward is the opposite of the summed rendered normal.
+		Vector3 direction = vector3_scaled( componentRendered[component], -1.0 );
+		if ( vector3_length_squared( direction ) < 1e-12 ) {
+			direction = vector3_scaled( componentLoop[component], -1.0 );
+		}
+		if ( vector3_length_squared( direction ) < 1e-12 ) {
+			direction = Vector3( 0, 0, 1 );
+		}
+		vector3_normalise( direction );
+		componentDirection[component] = direction;
+	}
+
+	// Boundary edges are used by exactly one selected face.
+	std::map<TriSoupId, std::size_t> boundaryDegree;
+	std::set<TriSoupId> boundaryVertices;
+	for ( const auto& entry : edgeRecords )
+	{
+		if ( entry.second.size() != 1 ) {
+			continue;
+		}
+		const EdgeRecord& record = entry.second.front();
+		++boundaryDegree[record.m_first];
+		++boundaryDegree[record.m_second];
+		boundaryVertices.insert( record.m_first );
+		boundaryVertices.insert( record.m_second );
+	}
+
+	if ( boundaryVertices.empty() ) {
+		return 0;
+	}
+
+	// Only simple boundary loops are supported: one duplicate per boundary
+	// vertex is unambiguous only when every boundary vertex has degree two.
+	for ( const auto& entry : boundaryDegree )
+	{
+		if ( entry.second != 2 ) {
+			return 0;
+		}
+	}
+
+	std::map<TriSoupId, std::size_t> vertexComponent;
+	std::set<TriSoupId> interiorVertices;
+	for ( const SelectedFace& selected : selectedFaces )
+	{
+		for ( const TriSoupId id : selected.m_loop )
+		{
+			vertexComponent[id] = selected.m_component;
+			if ( boundaryVertices.find( id ) == boundaryVertices.end() ) {
+				interiorVertices.insert( id );
+			}
+		}
+	}
+
+	// Interior vertices may only be moved in place when no unselected face uses
+	// them, otherwise unselected geometry would be dragged along.
+	for ( const auto& face : m_faces )
+	{
+		if ( faceIds.find( face.m_id ) != faceIds.end() ) {
+			continue;
+		}
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( interiorVertices.find( id ) != interiorVertices.end() ) {
+				return 0;
+			}
+		}
+	}
+
+	const float distance = std::max( offset, 0.0f );
+
+	// Phase 2: move interior vertices, then allocate one duplicate per boundary
+	// vertex. Source vertices on the boundary stay in place for the walls and
+	// for the unselected neighbours.
+	for ( const TriSoupId id : interiorVertices )
+	{
+		const auto found = m_vertexIndices.find( id );
+		if ( found != m_vertexIndices.end() ) {
+			const std::size_t component = vertexComponent.at( id );
+			vector3_add( m_vertices[found->second].m_position,
+			             vector3_scaled( componentDirection[component], distance ) );
+		}
+	}
+
+	std::map<TriSoupId, TriSoupId> duplicates;
+	for ( const TriSoupId id : boundaryVertices )
+	{
+		const Vector3 position = vertexPosition( id );
+		const std::size_t component = vertexComponent.at( id );
+		const TriSoupId duplicate = m_nextId++;
+		Vector3 offsetPosition = vector3_added( position, vector3_scaled( componentDirection[component], distance ) );
+		m_vertices.emplace_back( duplicate, offsetPosition );
+		duplicates.emplace( id, duplicate );
+	}
+
+	// Re-point the selected cap faces to the offset loop, keeping IDs and
+	// diagonals.
+	for ( const SelectedFace& selected : selectedFaces )
+	{
+		auto& face = m_faces[m_faceIndices.at( selected.m_id )];
+		for ( TriSoupId& id : face.m_vertices )
+		{
+			const auto found = duplicates.find( id );
+			if ( found != duplicates.end() ) {
+				id = found->second;
+			}
+		}
+	}
+
+	// Add a wall along every boundary edge. The cap moved, so the wall runs the
+	// opposite way from the edge-extrusion case: { a, b, b', a' }.
+	std::map<TriSoupId, bool> newFaceReversed;
+	for ( const auto& entry : edgeRecords )
+	{
+		if ( entry.second.size() != 1 ) {
+			continue;
+		}
+
+		const EdgeRecord& record = entry.second.front();
+		const TriSoupId firstDuplicate = duplicates.at( record.m_first );
+		const TriSoupId secondDuplicate = duplicates.at( record.m_second );
+		const TriSoupId wall = m_nextId++;
+		m_faces.emplace_back( wall, std::vector<TriSoupId>{ record.m_first, record.m_second, secondDuplicate, firstDuplicate } );
+		newFaceReversed.emplace( wall, record.m_reversed );
+	}
+
+	rebuildVertexLookup();
+	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
+
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	return selectedFaces.size();
+}
+
 void TriSoup::UpdateCachedData(){
 	for ( auto *observer : m_observers )
 	{
