@@ -1049,6 +1049,228 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 	return selectedFaces.size();
 }
 
+std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
+	if ( edgeKeys.size() < 2 || edgeKeys.size() > 4 ) {
+		return 0;
+	}
+
+	struct EdgeUse
+	{
+		TriSoupId m_first; // directed as the source face traverses it
+		TriSoupId m_second;
+		bool m_reversed;
+	};
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	// Only true boundary edges may be filled: exactly one incident polygon face.
+	// Interior edges would overlap existing geometry, and tessellation diagonals
+	// are absent from the polygon adjacency altogether.
+	std::vector<EdgeUse> uses;
+	uses.reserve( edgeKeys.size() );
+	for ( const std::uint64_t key : edgeKeys )
+	{
+		const auto* adjacency = edgeAdjacency( key );
+		if ( adjacency == nullptr || adjacency->size() != 1 ) {
+			return 0;
+		}
+
+		const TriSoupFaceCorner corner = adjacency->front();
+		const std::vector<TriSoupId>& loop = polygonLoop( corner.m_face );
+		if ( loop.size() < 3 || corner.m_corner >= loop.size() ) {
+			return 0;
+		}
+
+		EdgeUse use;
+		use.m_first = loop[corner.m_corner];
+		use.m_second = loop[( corner.m_corner + 1 ) % loop.size()];
+		if ( TriSoup_edgeKey( use.m_first, use.m_second ) != key ) {
+			return 0;
+		}
+
+		use.m_reversed = false;
+		const auto trianglesFound = m_faceTriangles.find( corner.m_face );
+		if ( trianglesFound != m_faceTriangles.end() ) {
+			for ( const std::size_t triangle : trianglesFound->second )
+			{
+				const auto& vertices = m_triangles[triangle].m_vertices;
+				if ( std::find( vertices.begin(), vertices.end(), use.m_first ) == vertices.end()
+				  || std::find( vertices.begin(), vertices.end(), use.m_second ) == vertices.end() ) {
+					continue;
+				}
+				use.m_reversed = m_triangles[triangle].m_reversed;
+				break;
+			}
+		}
+		uses.push_back( use );
+	}
+
+	// The selection must be one simple path or one simple cycle.
+	std::map<TriSoupId, std::vector<std::size_t>> vertexUses;
+	for ( std::size_t i = 0; i != uses.size(); ++i )
+	{
+		vertexUses[uses[i].m_first].push_back( i );
+		vertexUses[uses[i].m_second].push_back( i );
+	}
+
+	std::vector<TriSoupId> endpoints;
+	for ( const auto& entry : vertexUses )
+	{
+		if ( entry.second.size() > 2 ) {
+			return 0; // branch
+		}
+		if ( entry.second.size() == 1 ) {
+			endpoints.push_back( entry.first );
+		}
+	}
+	const bool closed = endpoints.empty();
+	if ( !closed && endpoints.size() != 2 ) {
+		return 0;
+	}
+
+	// Walk the chain into an ordered vertex path plus the ordered edge uses.
+	const std::size_t noUse = uses.size();
+	std::vector<TriSoupId> path;
+	std::vector<std::size_t> pathUses;
+	path.reserve( uses.size() + 1 );
+	pathUses.reserve( uses.size() );
+
+	TriSoupId current = closed ? uses.front().m_first : endpoints.front();
+	path.push_back( current );
+	std::size_t previousUse = noUse;
+	for ( std::size_t step = 0; step != uses.size(); ++step )
+	{
+		std::size_t nextUse = noUse;
+		for ( const std::size_t index : vertexUses[current] )
+		{
+			if ( index != previousUse && std::find( pathUses.begin(), pathUses.end(), index ) == pathUses.end() ) {
+				nextUse = index;
+				break;
+			}
+		}
+		if ( nextUse == noUse ) {
+			return 0; // disconnected selection
+		}
+
+		const EdgeUse& use = uses[nextUse];
+		pathUses.push_back( nextUse );
+		current = use.m_first == current ? use.m_second : use.m_first;
+		path.push_back( current );
+		previousUse = nextUse;
+	}
+
+	if ( closed ) {
+		if ( path.back() != path.front() ) {
+			return 0;
+		}
+		path.pop_back();
+	}
+
+	const std::set<TriSoupId> uniqueVertices( path.begin(), path.end() );
+	if ( uniqueVertices.size() != path.size() ) {
+		return 0; // self-touching chain, not a simple loop
+	}
+
+	// Every source face must agree on the traversal direction and on the
+	// per-triangle reversal flag, otherwise the cap cannot match all neighbours.
+	bool forward = false;
+	bool reversed = false;
+	for ( std::size_t i = 0; i != pathUses.size(); ++i )
+	{
+		const EdgeUse& use = uses[pathUses[i]];
+		const TriSoupId first = path[i];
+		const TriSoupId second = path[( i + 1 ) % path.size()];
+		const bool aligned = use.m_first == first && use.m_second == second;
+		if ( !aligned && !( use.m_first == second && use.m_second == first ) ) {
+			return 0;
+		}
+		if ( i == 0 ) {
+			forward = aligned;
+			reversed = use.m_reversed;
+		}
+		else if ( aligned != forward || use.m_reversed != reversed ) {
+			return 0;
+		}
+	}
+
+	if ( !closed ) {
+		// The single closing edge must not become non-manifold. An existing
+		// boundary edge is simply reused and becomes interior.
+		const auto* closingAdjacency = edgeAdjacency( TriSoup_edgeKey( path.front(), path.back() ) );
+		if ( closingAdjacency != nullptr && closingAdjacency->size() > 1 ) {
+			return 0;
+		}
+	}
+
+	// The cap traverses every shared edge opposite to its source face.
+	std::vector<TriSoupId> loop = path;
+	if ( forward ) {
+		std::reverse( loop.begin(), loop.end() );
+	}
+
+	// Only triangles and quads are authored. A four-edge open chain would need a
+	// pentagon and is rejected by design.
+	if ( loop.size() < 3 || loop.size() > 4 ) {
+		return 0;
+	}
+
+	Vector3 normal( 0, 0, 0 );
+	for ( std::size_t i = 0; i != loop.size(); ++i )
+	{
+		const Vector3& point = vertexPosition( loop[i] );
+		const Vector3& next = vertexPosition( loop[( i + 1 ) % loop.size()] );
+		normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+		normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+		normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+	}
+	if ( vector3_length_squared( normal ) < 1e-12 ) {
+		return 0; // degenerate, zero-area fill
+	}
+	vector3_normalise( normal );
+
+	// Convex, non-self-intersecting loops only: the fan tessellator cannot
+	// represent concave or twisted faces.
+	int sign = 0;
+	for ( std::size_t i = 0; i != loop.size(); ++i )
+	{
+		const Vector3& p0 = vertexPosition( loop[i] );
+		const Vector3& p1 = vertexPosition( loop[( i + 1 ) % loop.size()] );
+		const Vector3& p2 = vertexPosition( loop[( i + 2 ) % loop.size()] );
+		const Vector3 cross = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p1 ) );
+		const double dot = vector3_dot( cross, normal );
+		if ( dot > 1e-9 ) {
+			if ( sign < 0 ) {
+				return 0;
+			}
+			sign = 1;
+		}
+		else if ( dot < -1e-9 )
+		{
+			if ( sign > 0 ) {
+				return 0;
+			}
+			sign = -1;
+		}
+	}
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+
+	const TriSoupId face = m_nextId++;
+	m_faces.emplace_back( face, loop );
+
+	std::map<TriSoupId, bool> newFaceReversed;
+	newFaceReversed.emplace( face, reversed );
+
+	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	return 1;
+}
+
 void TriSoup::UpdateCachedData(){
 	for ( auto *observer : m_observers )
 	{

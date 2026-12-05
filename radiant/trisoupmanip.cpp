@@ -419,6 +419,48 @@ void TriSoup_ExtrudeFaces(){
 	}
 }
 
+class TriSoupFillWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<std::uint64_t> edges = triSoupInstance->selectedEdgeKeys();
+		if ( edges.empty() ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->undoSave();
+		if ( triSoup->fillEdges( edges ) == 0 ) {
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		// The selected boundary edges still exist (they are interior now), so the
+		// selection and the active tool can be left exactly as they were.
+		triSoupInstance->importComponentSelection( selection );
+		return true;
+	}
+};
+
+void TriSoup_Fill(){
+	UndoableCommand undo( "trisoupFill" );
+	GlobalSceneGraph().traverse( TriSoupFillWalker() );
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -461,6 +503,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupSubdivide", makeCallbackF( TriSoup_Subdivide ) );
 	GlobalCommands_insert( "TriSoupExtrudeEdges", makeCallbackF( TriSoup_ExtrudeEdges ) );
 	GlobalCommands_insert( "TriSoupExtrudeFaces", makeCallbackF( TriSoup_ExtrudeFaces ) );
+	GlobalCommands_insert( "TriSoupFill", makeCallbackF( TriSoup_Fill ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -472,6 +515,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Subdivide", "TriSoupSubdivide" );
 	create_menu_item_with_mnemonic( menu, "Extrude Edges", "TriSoupExtrudeEdges" );
 	create_menu_item_with_mnemonic( menu, "Extrude Faces", "TriSoupExtrudeFaces" );
+	create_menu_item_with_mnemonic( menu, "Fill", "TriSoupFill" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
