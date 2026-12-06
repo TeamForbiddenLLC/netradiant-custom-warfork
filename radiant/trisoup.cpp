@@ -1271,6 +1271,247 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 	return 1;
 }
 
+std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
+	if ( vertexIds.size() < 2 ) {
+		return 0;
+	}
+	for ( const TriSoupId id : vertexIds )
+	{
+		if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+			return 0;
+		}
+	}
+
+	// The lowest selected ID survives deterministically. No IDs are allocated or
+	// reused, and undo restores the complete original vertex set.
+	const TriSoupId survivor = *vertexIds.begin();
+	std::map<TriSoupId, TriSoupId> replacements;
+	for ( const TriSoupId id : vertexIds )
+	{
+		if ( id != survivor ) {
+			replacements.emplace( id, survivor );
+		}
+	}
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	DoubleVector3 sum( 0, 0, 0 );
+	for ( const TriSoupId id : vertexIds )
+	{
+		const Vector3& position = vertexPosition( id );
+		sum.x() += position.x();
+		sum.y() += position.y();
+		sum.z() += position.z();
+	}
+	const double averageScale = 1.0 / static_cast<double>( vertexIds.size() );
+	const Vector3 mergedPosition( sum.x() * averageScale, sum.y() * averageScale, sum.z() * averageScale );
+
+	auto plannedPosition = [&]( TriSoupId id ) -> const Vector3& {
+		return id == survivor ? mergedPosition : vertexPosition( id );
+	};
+
+	struct PlannedFace
+	{
+		TriSoupId m_id;
+		std::vector<TriSoupId> m_loop;
+		std::uint8_t m_diagonal;
+		bool m_affected;
+		bool m_sizeChanged;
+		bool m_reversed;
+	};
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+	std::vector<PlannedFace> planned;
+	planned.reserve( m_faces.size() );
+	std::map<TriSoupId, bool> changedFaceReversed;
+
+	for ( const TriSoupFace& face : m_faces )
+	{
+		bool affected = false;
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( vertexIds.find( id ) != vertexIds.end() ) {
+				affected = true;
+				break;
+			}
+		}
+
+		if ( !affected ) {
+			planned.push_back( PlannedFace{ face.m_id, face.m_vertices, face.m_diagonal, false, false, false } );
+			continue;
+		}
+
+		// Re-point merged IDs, then collapse consecutive duplicates including the
+		// wraparound pair. Non-consecutive duplicates would make a bow-tie or a
+		// self-touching loop and are rejected below.
+		std::vector<TriSoupId> loop;
+		loop.reserve( face.m_vertices.size() );
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			const auto replacement = replacements.find( id );
+			const TriSoupId mapped = replacement != replacements.end() ? replacement->second : id;
+			if ( loop.empty() || loop.back() != mapped ) {
+				loop.push_back( mapped );
+			}
+		}
+		if ( loop.size() > 1 && loop.front() == loop.back() ) {
+			loop.pop_back();
+		}
+
+		if ( loop.size() >= 3 ) {
+			const std::set<TriSoupId> uniqueVertices( loop.begin(), loop.end() );
+			if ( uniqueVertices.size() != loop.size() ) {
+				return 0;
+			}
+		}
+
+		Vector3 normal( 0, 0, 0 );
+		for ( std::size_t i = 0; i != loop.size(); ++i )
+		{
+			const Vector3& point = plannedPosition( loop[i] );
+			const Vector3& next = plannedPosition( loop[( i + 1 ) % loop.size()] );
+			normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+			normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+			normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+		}
+
+		// Expected collapses are removed: fewer than three corners or a zero-area
+		// loop cannot remain as a face.
+		if ( loop.size() < 3 || vector3_length_squared( normal ) < 1e-12 ) {
+			continue;
+		}
+
+		const bool sizeChanged = loop.size() != face.m_vertices.size();
+		bool reversed = false;
+		if ( sizeChanged ) {
+			// Local triangle indices no longer identify the source winding when a
+			// quad becomes a triangle. Preserve the visible side by comparing the
+			// old rendered normal with the new raw loop normal.
+			Vector3 oldRendered( 0, 0, 0 );
+			const auto trianglesFound = m_faceTriangles.find( face.m_id );
+			if ( trianglesFound != m_faceTriangles.end() ) {
+				for ( const std::size_t triangle : trianglesFound->second )
+				{
+					const TriSoupTriangle& source = m_triangles[triangle];
+					const Vector3& p0 = vertexPosition( source.m_vertices[0] );
+					const Vector3& p1 = vertexPosition( source.m_vertices[1] );
+					const Vector3& p2 = vertexPosition( source.m_vertices[2] );
+					Vector3 sourceNormal = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p0 ) );
+					if ( source.m_reversed ) {
+						sourceNormal = vector3_scaled( sourceNormal, -1.0 );
+					}
+					vector3_add( oldRendered, sourceNormal );
+				}
+			}
+
+			if ( vector3_length_squared( oldRendered ) > 1e-12 ) {
+				reversed = vector3_dot( normal, oldRendered ) < 0;
+			}
+			else if ( trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty() )
+			{
+				reversed = m_triangles[trianglesFound->second.front()].m_reversed;
+			}
+			changedFaceReversed.emplace( face.m_id, reversed );
+		}
+
+		planned.push_back( PlannedFace{ face.m_id, std::move( loop ), face.m_diagonal, true, sizeChanged, reversed } );
+	}
+
+	// Reject coincident result faces instead of silently deleting one of them.
+	auto canonicalLoop = []( const std::vector<TriSoupId>& loop ){
+		std::vector<TriSoupId> best;
+		auto consider = [&best]( const std::vector<TriSoupId>& candidate ){
+			const std::size_t count = candidate.size();
+			for ( std::size_t offset = 0; offset != count; ++offset )
+			{
+				std::vector<TriSoupId> rotated;
+				rotated.reserve( count );
+				for ( std::size_t i = 0; i != count; ++i )
+				{
+					rotated.push_back( candidate[( offset + i ) % count] );
+				}
+				if ( best.empty() || rotated < best ) {
+					best = std::move( rotated );
+				}
+			}
+		};
+		consider( loop );
+		consider( std::vector<TriSoupId>( loop.rbegin(), loop.rend() ) );
+		return best;
+	};
+
+	std::map<std::vector<TriSoupId>, bool> faceKeys;
+	for ( const PlannedFace& face : planned )
+	{
+		const auto key = canonicalLoop( face.m_loop );
+		const auto inserted = faceKeys.emplace( key, face.m_affected );
+		if ( !inserted.second && ( face.m_affected || inserted.first->second ) ) {
+			return 0;
+		}
+	}
+
+	// Re-pointing may stitch existing edges together, but it must not increase an
+	// edge beyond two incident faces.
+	std::map<std::uint64_t, std::size_t> oldEdgeCounts;
+	std::map<std::uint64_t, std::size_t> newEdgeCounts;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner )
+		{
+			++oldEdgeCounts[TriSoup_edgeKey( face.m_vertices[corner], face.m_vertices[( corner + 1 ) % face.m_vertices.size()] )];
+		}
+	}
+	for ( const PlannedFace& face : planned )
+	{
+		for ( std::size_t corner = 0; corner != face.m_loop.size(); ++corner )
+		{
+			++newEdgeCounts[TriSoup_edgeKey( face.m_loop[corner], face.m_loop[( corner + 1 ) % face.m_loop.size()] )];
+		}
+	}
+	for ( const auto& entry : newEdgeCounts )
+	{
+		if ( entry.second > 2 ) {
+			const auto old = oldEdgeCounts.find( entry.first );
+			if ( old == oldEdgeCounts.end() || entry.second > old->second ) {
+				return 0;
+			}
+		}
+	}
+
+	std::vector<TriSoupVertex> vertices;
+	vertices.reserve( m_vertices.size() - ( vertexIds.size() - 1 ) );
+	for ( auto& vertex : m_vertices )
+	{
+		if ( vertex.m_id == survivor ) {
+			vertex.m_position = mergedPosition;
+			vertices.push_back( std::move( vertex ) );
+		}
+		else if ( vertexIds.find( vertex.m_id ) == vertexIds.end() )
+		{
+			vertices.push_back( std::move( vertex ) );
+		}
+	}
+	m_vertices = std::move( vertices );
+
+	std::vector<TriSoupFace> faces;
+	faces.reserve( planned.size() );
+	for ( auto& face : planned )
+	{
+		faces.emplace_back( face.m_id, std::move( face.m_loop ), face.m_diagonal );
+	}
+	m_faces = std::move( faces );
+
+	rebuildVertexLookup();
+	tessellatePreservingWinding( oldReversedByFace, changedFaceReversed );
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	return vertexIds.size() - 1;
+}
+
 void TriSoup::UpdateCachedData(){
 	for ( auto *observer : m_observers )
 	{

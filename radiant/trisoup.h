@@ -376,6 +376,7 @@ public:
 	std::size_t extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKeys, TriSoupCreatedEdges& createdEdges, float offset );
 	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	std::size_t fillEdges( const std::set<std::uint64_t>& edgeKeys );
+	std::size_t mergeVertices( const std::set<TriSoupId>& vertexIds );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -1357,6 +1358,16 @@ public:
 			}
 		}
 		return faces;
+	}
+	std::set<TriSoupId> selectedVertexIds() const {
+		std::set<TriSoupId> vertices;
+		for ( const auto& instance : m_vertexInstances )
+		{
+			if ( instance.m_selectable.isSelected() ) {
+				vertices.insert( instance.id() );
+			}
+		}
+		return vertices;
 	}
 	std::set<std::uint64_t> selectedEdgeKeys() const {
 		std::set<std::uint64_t> edges;

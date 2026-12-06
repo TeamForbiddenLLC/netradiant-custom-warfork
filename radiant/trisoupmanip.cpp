@@ -461,6 +461,72 @@ void TriSoup_Fill(){
 	GlobalSceneGraph().traverse( TriSoupFillWalker() );
 }
 
+class TriSoupMergeVerticesWalker final : public scene::Graph::Walker
+{
+	mutable bool m_removePrimitive;
+public:
+	TriSoupMergeVerticesWalker() : m_removePrimitive( false ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		m_removePrimitive = false;
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		const std::set<TriSoupId> vertices = triSoupInstance->selectedVertexIds();
+		if ( vertices.size() < 2 ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->undoSave();
+		if ( triSoup->mergeVertices( vertices ) == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->polygonCount() == 0
+		  && path.size() > 1
+		  && !path.top().get().isRoot() ) {
+			m_removePrimitive = true;
+			return true;
+		}
+
+		const TriSoupId survivor = *vertices.begin();
+		ComponentSelectionState remapped;
+		for ( const std::uint64_t key : selection.m_vertices )
+		{
+			if ( key == survivor ) {
+				remapped.m_vertices.push_back( key );
+			}
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( remapped );
+		return true;
+	}
+	void post( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( m_removePrimitive ) {
+			m_removePrimitive = false;
+			Path_deleteTop( path );
+		}
+	}
+};
+
+void TriSoup_MergeVertices(){
+	UndoableCommand undo( "trisoupMergeVertices" );
+	GlobalSceneGraph().traverse( TriSoupMergeVerticesWalker() );
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -504,6 +570,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupExtrudeEdges", makeCallbackF( TriSoup_ExtrudeEdges ) );
 	GlobalCommands_insert( "TriSoupExtrudeFaces", makeCallbackF( TriSoup_ExtrudeFaces ) );
 	GlobalCommands_insert( "TriSoupFill", makeCallbackF( TriSoup_Fill ) );
+	GlobalCommands_insert( "TriSoupMergeVertices", makeCallbackF( TriSoup_MergeVertices ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -516,6 +583,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Extrude Edges", "TriSoupExtrudeEdges" );
 	create_menu_item_with_mnemonic( menu, "Extrude Faces", "TriSoupExtrudeFaces" );
 	create_menu_item_with_mnemonic( menu, "Fill", "TriSoupFill" );
+	create_menu_item_with_mnemonic( menu, "Merge Vertices", "TriSoupMergeVertices" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
