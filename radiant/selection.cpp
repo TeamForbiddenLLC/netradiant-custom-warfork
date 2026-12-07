@@ -41,6 +41,7 @@
 #include "selection_mtor_skew.h"
 #include "selection_mtor_translate.h"
 #include "selection_mtor_uv.h"
+#include "trisoupcut.h"
 #include "clippertool.h"
 #include "selection_mtable_translate.h"
 
@@ -1081,6 +1082,7 @@ private:
 	std::unique_ptr<SkewManipulator> m_skew_manipulator;
 	std::unique_ptr<DragManipulator> m_drag_manipulator;
 	std::unique_ptr<ClipManipulator> m_clip_manipulator;
+	std::unique_ptr<TriSoupCutManipulator> m_trisoup_cut_manipulator;
 	BuildManipulator m_build_manipulator;
 	std::unique_ptr<UVManipulator> m_uv_manipulator;
 	mutable TransformOriginManipulator m_transformOrigin_manipulator;
@@ -1224,6 +1226,7 @@ public:
 		m_skew_manipulator( New_SkewManipulator( *this, *this, *this, *this, *this, m_bounds, m_pivot2world, m_pivotIsCustom ) ),
 		m_drag_manipulator( New_DragManipulator( *this, *this ) ),
 		m_clip_manipulator( New_ClipManipulator( m_pivot2world, m_bounds ) ),
+		m_trisoup_cut_manipulator( New_TriSoupCutManipulator() ),
 		m_uv_manipulator( New_UVManipulator() ),
 		m_transformOrigin_manipulator( *this, m_pivotIsCustom ),
 		m_selectionUndoTracker( *this ),
@@ -1277,6 +1280,9 @@ public:
 		return m_componentmode;
 	}
 	void SetManipulatorMode( EManipulatorMode mode ) override {
+		if ( ManipulatorMode() == eTriSoupCut && mode != eTriSoupCut ) {
+			m_trisoup_cut_manipulator->cancel();
+		}
 		if( ( mode == eClip ) || ( ManipulatorMode() == eClip ) ){
 			m_clip_manipulator->reset( ( mode == eClip ) && ( ManipulatorMode() != eClip ) );
 			if( ( mode == eClip ) != ( ManipulatorMode() == eClip ) )
@@ -1299,6 +1305,7 @@ public:
 				m_manipulator = &m_build_manipulator; break;
 			}
 		case eUV: m_manipulator = m_uv_manipulator.get(); break;
+		case eTriSoupCut: m_manipulator = m_trisoup_cut_manipulator.get(); break;
 		}
 		pivotChanged();
 	}
@@ -1472,7 +1479,8 @@ public:
 		|| ManipulatorMode() == eDrag
 		|| ManipulatorMode() == eClip
 		|| ManipulatorMode() == eBuild
-		|| ManipulatorMode() == eUV ) {
+		|| ManipulatorMode() == eUV
+		|| ManipulatorMode() == eTriSoupCut ) {
 #if defined ( DEBUG_SELECTION )
 			g_render_clipped.destroy();
 #endif
@@ -1528,7 +1536,8 @@ public:
 		     || ManipulatorMode() == eDrag
 		     || ManipulatorMode() == eClip
 		     || ManipulatorMode() == eBuild
-		     || ManipulatorMode() == eUV ) {
+		     || ManipulatorMode() == eUV
+		     || ManipulatorMode() == eTriSoupCut ) {
 #if defined ( DEBUG_SELECTION )
 			g_render_clipped.destroy();
 #endif
@@ -2503,6 +2512,7 @@ void RadiantSelectionSystem::renderSolid( Renderer& renderer, const VolumeTest& 
 	     || ManipulatorMode() == eClip
 	     || ManipulatorMode() == eBuild
 	     || ManipulatorMode() == eUV
+	     || ManipulatorMode() == eTriSoupCut
 	     || ManipulatorMode() == eDrag ) {
 		renderer.Highlight( Renderer::ePrimitive, false );
 		renderer.Highlight( Renderer::eFace, false );
@@ -3043,7 +3053,8 @@ public:
 		 && !m_manipulator.m_moving_transformOrigin
 		 && !( getSelectionSystem().Mode() == SelectionSystem::eComponent && getSelectionSystem().ManipulatorMode() == SelectionSystem::eDrag )
 		 && getSelectionSystem().ManipulatorMode() != SelectionSystem::eClip
-		 && getSelectionSystem().ManipulatorMode() != SelectionSystem::eBuild ){
+		 && getSelectionSystem().ManipulatorMode() != SelectionSystem::eBuild
+		 && getSelectionSystem().ManipulatorMode() != SelectionSystem::eTriSoupCut ){
 			m_selector.beginSelectionUndo();
 			m_selector.testSelect_simpleM1( device( position ) );
 		}

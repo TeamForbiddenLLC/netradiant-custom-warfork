@@ -54,6 +54,103 @@ void TriSoup_buildIndices( const std::vector<TriSoupTriangle>& triangles, std::v
 		indices.push_back( triangle.m_vertices[triangle.m_reversed ? 1 : 2] );
 	}
 }
+
+Vector3 TriSoup_edgePointPosition( const Vector3& first, const Vector3& second, double t ){
+	// Preserve subdivision's exact midpoint calculation while supporting arbitrary
+	// cut positions along the same canonical edge direction.
+	return t == 0.5
+	       ? vector3_mid( first, second )
+	       : vector3_added( first, vector3_scaled( vector3_subtracted( second, first ), t ) );
+}
+
+template<typename PositionLookup>
+Vector3 TriSoup_loopNormal( const std::vector<TriSoupId>& loop, PositionLookup&& position ){
+	Vector3 normal( 0, 0, 0 );
+	for ( std::size_t i = 0; i != loop.size(); ++i )
+	{
+		const Vector3& point = position( loop[i] );
+		const Vector3& next = position( loop[( i + 1 ) % loop.size()] );
+		normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+		normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+		normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+	}
+	return normal;
+}
+
+bool TriSoup_hasRepeatedVertices( const std::vector<TriSoupId>& loop ){
+	const std::set<TriSoupId> uniqueVertices( loop.begin(), loop.end() );
+	return uniqueVertices.size() != loop.size();
+}
+
+bool TriSoup_reversedForRenderedNormal( const Vector3& rawNormal, const Vector3& referenceNormal, bool fallback ){
+	if ( vector3_length_squared( referenceNormal ) > 1e-12 ) {
+		return vector3_dot( rawNormal, referenceNormal ) < 0;
+	}
+	return fallback;
+}
+
+template<typename PositionLookup>
+bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionLookup&& position, const Vector3& normal ){
+	int sign = 0;
+	for ( std::size_t i = 0; i != loop.size(); ++i )
+	{
+		const Vector3& p0 = position( loop[i] );
+		const Vector3& p1 = position( loop[( i + 1 ) % loop.size()] );
+		const Vector3& p2 = position( loop[( i + 2 ) % loop.size()] );
+		const Vector3 cross = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p1 ) );
+		const double dot = vector3_dot( cross, normal );
+		if ( dot > 1e-9 ) {
+			if ( sign < 0 ) {
+				return false;
+			}
+			sign = 1;
+		}
+		else if ( dot < -1e-9 )
+		{
+			if ( sign > 0 ) {
+				return false;
+			}
+			sign = -1;
+		}
+	}
+	return true;
+}
+
+std::vector<TriSoupId> TriSoup_canonicalLoop( const std::vector<TriSoupId>& loop ){
+	std::vector<TriSoupId> best;
+	auto consider = [&best]( const std::vector<TriSoupId>& candidate ){
+		const std::size_t count = candidate.size();
+		for ( std::size_t offset = 0; offset != count; ++offset )
+		{
+			std::vector<TriSoupId> rotated;
+			rotated.reserve( count );
+			for ( std::size_t i = 0; i != count; ++i )
+			{
+				rotated.push_back( candidate[( offset + i ) % count] );
+			}
+			if ( best.empty() || rotated < best ) {
+				best = std::move( rotated );
+			}
+		}
+	};
+	consider( loop );
+	consider( std::vector<TriSoupId>( loop.rbegin(), loop.rend() ) );
+	return best;
+}
+
+template<typename FaceRange, typename LoopAccessor>
+std::map<std::uint64_t, std::size_t> TriSoup_polygonEdgeCounts( const FaceRange& faces, LoopAccessor&& loopOf ){
+	std::map<std::uint64_t, std::size_t> counts;
+	for ( const auto& face : faces )
+	{
+		const auto& loop = loopOf( face );
+		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+		{
+			++counts[TriSoup_edgeKey( loop[corner], loop[( corner + 1 ) % loop.size()] )];
+		}
+	}
+	return counts;
+}
 }
 
 Shader* TriSoup::m_state_fill = 0;
@@ -135,6 +232,47 @@ void TriSoup::tessellate(){
 
 	rebuildTriangleLookup();
 	TriSoup_buildIndices( m_triangles, m_indices );
+}
+
+TriSoupId TriSoup::createEdgePoint( TriSoupId first, TriSoupId second, double t, std::map<std::uint64_t, TriSoupId>& pointIds ){
+	if ( second < first ) {
+		std::swap( first, second );
+		t = 1.0 - t;
+	}
+
+	const std::uint64_t key = TriSoup_edgeKey( first, second );
+	const auto found = pointIds.find( key );
+	if ( found != pointIds.end() ) {
+		return found->second;
+	}
+
+	const Vector3& firstPosition = m_vertices[m_vertexIndices.at( first )].m_position;
+	const Vector3& secondPosition = m_vertices[m_vertexIndices.at( second )].m_position;
+	const Vector3 position = TriSoup_edgePointPosition( firstPosition, secondPosition, t );
+	const TriSoupId id = m_nextId++;
+	m_vertices.emplace_back( id, position );
+	pointIds.emplace( key, id );
+	return id;
+}
+
+Vector3 TriSoup::renderedFaceNormal( TriSoupId faceId ) const {
+	Vector3 normal( 0, 0, 0 );
+	const auto trianglesFound = m_faceTriangles.find( faceId );
+	if ( trianglesFound != m_faceTriangles.end() ) {
+		for ( const std::size_t triangle : trianglesFound->second )
+		{
+			const TriSoupTriangle& source = m_triangles[triangle];
+			const Vector3& p0 = m_vertices[m_vertexIndices.at( source.m_vertices[0] )].m_position;
+			const Vector3& p1 = m_vertices[m_vertexIndices.at( source.m_vertices[1] )].m_position;
+			const Vector3& p2 = m_vertices[m_vertexIndices.at( source.m_vertices[2] )].m_position;
+			Vector3 sourceNormal = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p0 ) );
+			if ( source.m_reversed ) {
+				sourceNormal = vector3_scaled( sourceNormal, -1.0 );
+			}
+			vector3_add( normal, sourceNormal );
+		}
+	}
+	return normal;
 }
 
 TriSoup::TriSoupWindingOverrides TriSoup::captureWindingOverrides() const {
@@ -409,18 +547,8 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
 		return m_vertices[m_vertexIndices.at( id )].m_position;
 	};
-	auto midpointFor = [this, &midpointIds, &vertexPosition]( TriSoupId first, TriSoupId second ) -> TriSoupId {
-		const std::uint64_t key = TriSoup_edgeKey( first, second );
-		const auto found = midpointIds.find( key );
-		if ( found != midpointIds.end() ) {
-			return found->second;
-		}
-
-		const Vector3 position = vector3_mid( vertexPosition( first ), vertexPosition( second ) );
-		const TriSoupId id = m_nextId++;
-		m_vertices.emplace_back( id, position );
-		midpointIds.emplace( key, id );
-		return id;
+	auto midpointFor = [this, &midpointIds]( TriSoupId first, TriSoupId second ) -> TriSoupId {
+		return createEdgePoint( first, second, 0.5, midpointIds );
 	};
 
 	std::vector<Plan> plans;
@@ -437,8 +565,7 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 			continue;
 		}
 
-		const std::set<TriSoupId> uniqueVertices( face.m_vertices.begin(), face.m_vertices.end() );
-		if ( uniqueVertices.size() != 4 ) {
+		if ( TriSoup_hasRepeatedVertices( face.m_vertices ) ) {
 			continue;
 		}
 
@@ -613,16 +740,11 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 		// Newell normal of the source loop, then an in-plane direction that
 		// points away from the face centroid. This keeps the initial offset
 		// valid even if the user never drags the new edge.
-		Vector3 normal( 0, 0, 0 );
+		Vector3 normal = TriSoup_loopNormal( loop, vertexPosition );
 		Vector3 centroid( 0, 0, 0 );
-		for ( std::size_t i = 0; i != loop.size(); ++i )
+		for ( const TriSoupId id : loop )
 		{
-			const Vector3& point = vertexPosition( loop[i] );
-			const Vector3& next = vertexPosition( loop[( i + 1 ) % loop.size()] );
-			normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
-			normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
-			normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
-			vector3_add( centroid, point );
+			vector3_add( centroid, vertexPosition( id ) );
 		}
 		centroid = vector3_scaled( centroid, 1.0 / loop.size() );
 
@@ -769,8 +891,7 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 			return 0;
 		}
 
-		const std::set<TriSoupId> uniqueVertices( face.m_vertices.begin(), face.m_vertices.end() );
-		if ( uniqueVertices.size() != face.m_vertices.size() ) {
+		if ( TriSoup_hasRepeatedVertices( face.m_vertices ) ) {
 			return 0;
 		}
 
@@ -789,32 +910,11 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 		selected.m_loopNormal = Vector3( 0, 0, 0 );
 
 		// Area-weighted Newell normal of the raw loop.
-		for ( std::size_t i = 0; i != selected.m_loop.size(); ++i )
-		{
-			const Vector3& point = vertexPosition( selected.m_loop[i] );
-			const Vector3& next = vertexPosition( selected.m_loop[( i + 1 ) % selected.m_loop.size()] );
-			selected.m_loopNormal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
-			selected.m_loopNormal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
-			selected.m_loopNormal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
-		}
+		selected.m_loopNormal = TriSoup_loopNormal( selected.m_loop, vertexPosition );
 
 		// Rendered normal: sum the source triangles with their per-triangle
 		// reversal flags, so the extrusion follows the visible side.
-		const auto trianglesFound = m_faceTriangles.find( faceId );
-		if ( trianglesFound != m_faceTriangles.end() ) {
-			for ( const std::size_t triangle : trianglesFound->second )
-			{
-				const TriSoupTriangle& source = m_triangles[triangle];
-				const Vector3& p0 = vertexPosition( source.m_vertices[0] );
-				const Vector3& p1 = vertexPosition( source.m_vertices[1] );
-				const Vector3& p2 = vertexPosition( source.m_vertices[2] );
-				Vector3 normal = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p0 ) );
-				if ( source.m_reversed ) {
-					normal = vector3_scaled( normal, -1.0 );
-				}
-				vector3_add( selected.m_renderedNormal, normal );
-			}
-		}
+		selected.m_renderedNormal = renderedFaceNormal( faceId );
 
 		selectedFaces.push_back( std::move( selected ) );
 	}
@@ -1216,15 +1316,7 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 		return 0;
 	}
 
-	Vector3 normal( 0, 0, 0 );
-	for ( std::size_t i = 0; i != loop.size(); ++i )
-	{
-		const Vector3& point = vertexPosition( loop[i] );
-		const Vector3& next = vertexPosition( loop[( i + 1 ) % loop.size()] );
-		normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
-		normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
-		normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
-	}
+	Vector3 normal = TriSoup_loopNormal( loop, vertexPosition );
 	if ( vector3_length_squared( normal ) < 1e-12 ) {
 		return 0; // degenerate, zero-area fill
 	}
@@ -1232,27 +1324,8 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 
 	// Convex, non-self-intersecting loops only: the fan tessellator cannot
 	// represent concave or twisted faces.
-	int sign = 0;
-	for ( std::size_t i = 0; i != loop.size(); ++i )
-	{
-		const Vector3& p0 = vertexPosition( loop[i] );
-		const Vector3& p1 = vertexPosition( loop[( i + 1 ) % loop.size()] );
-		const Vector3& p2 = vertexPosition( loop[( i + 2 ) % loop.size()] );
-		const Vector3 cross = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p1 ) );
-		const double dot = vector3_dot( cross, normal );
-		if ( dot > 1e-9 ) {
-			if ( sign < 0 ) {
-				return 0;
-			}
-			sign = 1;
-		}
-		else if ( dot < -1e-9 )
-		{
-			if ( sign > 0 ) {
-				return 0;
-			}
-			sign = -1;
-		}
+	if ( !TriSoup_hasConsistentTurning( loop, vertexPosition, normal ) ) {
+		return 0;
 	}
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
@@ -1360,22 +1433,11 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 			loop.pop_back();
 		}
 
-		if ( loop.size() >= 3 ) {
-			const std::set<TriSoupId> uniqueVertices( loop.begin(), loop.end() );
-			if ( uniqueVertices.size() != loop.size() ) {
-				return 0;
-			}
+		if ( loop.size() >= 3 && TriSoup_hasRepeatedVertices( loop ) ) {
+			return 0;
 		}
 
-		Vector3 normal( 0, 0, 0 );
-		for ( std::size_t i = 0; i != loop.size(); ++i )
-		{
-			const Vector3& point = plannedPosition( loop[i] );
-			const Vector3& next = plannedPosition( loop[( i + 1 ) % loop.size()] );
-			normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
-			normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
-			normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
-		}
+		const Vector3 normal = TriSoup_loopNormal( loop, plannedPosition );
 
 		// Expected collapses are removed: fewer than three corners or a zero-area
 		// loop cannot remain as a face.
@@ -1389,30 +1451,11 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 			// Local triangle indices no longer identify the source winding when a
 			// quad becomes a triangle. Preserve the visible side by comparing the
 			// old rendered normal with the new raw loop normal.
-			Vector3 oldRendered( 0, 0, 0 );
+			const Vector3 oldRendered = renderedFaceNormal( face.m_id );
 			const auto trianglesFound = m_faceTriangles.find( face.m_id );
-			if ( trianglesFound != m_faceTriangles.end() ) {
-				for ( const std::size_t triangle : trianglesFound->second )
-				{
-					const TriSoupTriangle& source = m_triangles[triangle];
-					const Vector3& p0 = vertexPosition( source.m_vertices[0] );
-					const Vector3& p1 = vertexPosition( source.m_vertices[1] );
-					const Vector3& p2 = vertexPosition( source.m_vertices[2] );
-					Vector3 sourceNormal = vector3_cross( vector3_subtracted( p1, p0 ), vector3_subtracted( p2, p0 ) );
-					if ( source.m_reversed ) {
-						sourceNormal = vector3_scaled( sourceNormal, -1.0 );
-					}
-					vector3_add( oldRendered, sourceNormal );
-				}
-			}
-
-			if ( vector3_length_squared( oldRendered ) > 1e-12 ) {
-				reversed = vector3_dot( normal, oldRendered ) < 0;
-			}
-			else if ( trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty() )
-			{
-				reversed = m_triangles[trianglesFound->second.front()].m_reversed;
-			}
+			const bool fallback = trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty()
+			                   && m_triangles[trianglesFound->second.front()].m_reversed;
+			reversed = TriSoup_reversedForRenderedNormal( normal, oldRendered, fallback );
 			changedFaceReversed.emplace( face.m_id, reversed );
 		}
 
@@ -1420,32 +1463,10 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	}
 
 	// Reject coincident result faces instead of silently deleting one of them.
-	auto canonicalLoop = []( const std::vector<TriSoupId>& loop ){
-		std::vector<TriSoupId> best;
-		auto consider = [&best]( const std::vector<TriSoupId>& candidate ){
-			const std::size_t count = candidate.size();
-			for ( std::size_t offset = 0; offset != count; ++offset )
-			{
-				std::vector<TriSoupId> rotated;
-				rotated.reserve( count );
-				for ( std::size_t i = 0; i != count; ++i )
-				{
-					rotated.push_back( candidate[( offset + i ) % count] );
-				}
-				if ( best.empty() || rotated < best ) {
-					best = std::move( rotated );
-				}
-			}
-		};
-		consider( loop );
-		consider( std::vector<TriSoupId>( loop.rbegin(), loop.rend() ) );
-		return best;
-	};
-
 	std::map<std::vector<TriSoupId>, bool> faceKeys;
 	for ( const PlannedFace& face : planned )
 	{
-		const auto key = canonicalLoop( face.m_loop );
+		const auto key = TriSoup_canonicalLoop( face.m_loop );
 		const auto inserted = faceKeys.emplace( key, face.m_affected );
 		if ( !inserted.second && ( face.m_affected || inserted.first->second ) ) {
 			return 0;
@@ -1454,22 +1475,12 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 
 	// Re-pointing may stitch existing edges together, but it must not increase an
 	// edge beyond two incident faces.
-	std::map<std::uint64_t, std::size_t> oldEdgeCounts;
-	std::map<std::uint64_t, std::size_t> newEdgeCounts;
-	for ( const TriSoupFace& face : m_faces )
-	{
-		for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner )
-		{
-			++oldEdgeCounts[TriSoup_edgeKey( face.m_vertices[corner], face.m_vertices[( corner + 1 ) % face.m_vertices.size()] )];
-		}
-	}
-	for ( const PlannedFace& face : planned )
-	{
-		for ( std::size_t corner = 0; corner != face.m_loop.size(); ++corner )
-		{
-			++newEdgeCounts[TriSoup_edgeKey( face.m_loop[corner], face.m_loop[( corner + 1 ) % face.m_loop.size()] )];
-		}
-	}
+	const auto oldEdgeCounts = TriSoup_polygonEdgeCounts( m_faces, []( const TriSoupFace& face ) -> const std::vector<TriSoupId>& {
+		return face.m_vertices;
+	} );
+	const auto newEdgeCounts = TriSoup_polygonEdgeCounts( planned, []( const PlannedFace& face ) -> const std::vector<TriSoupId>& {
+		return face.m_loop;
+	} );
 	for ( const auto& entry : newEdgeCounts )
 	{
 		if ( entry.second > 2 ) {
@@ -1510,6 +1521,431 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	SceneChangeNotify();
 
 	return vertexIds.size() - 1;
+}
+
+std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges ){
+	createdFaces.clear();
+	createdEdges.clear();
+	if ( segments.empty() ) {
+		return 0;
+	}
+
+	struct CutPointPlan
+	{
+		TriSoupId m_first;
+		TriSoupId m_second;
+		double m_t;
+		TriSoupId m_id;
+		Vector3 m_position;
+		std::size_t m_uses;
+	};
+	struct SegmentPlan
+	{
+		TriSoupId m_source;
+		std::size_t m_firstPoint;
+		std::size_t m_secondPoint;
+		std::size_t m_firstCorner;
+		std::size_t m_secondCorner;
+		TriSoupId m_firstVertex;
+		TriSoupId m_secondVertex;
+		bool m_firstExisting;
+		bool m_secondExisting;
+		TriSoupId m_newFace = 0;
+		std::uint64_t m_cutEdge = 0;
+	};
+	struct PlannedFace
+	{
+		TriSoupFace m_face;
+		bool m_affected;
+	};
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+	TriSoupId nextId = m_nextId;
+	std::vector<CutPointPlan> points;
+	std::map<std::uint64_t, std::size_t> pointIndices;
+	std::map<TriSoupId, std::size_t> pointPositionById;
+
+	// Plan cut points against the original topology. A shared edge may join two
+	// adjacent segments, but only at the same canonical position.
+	auto planPoint = [&]( TriSoupId first, TriSoupId second, double t, std::size_t& index ){
+		if ( second < first ) {
+			std::swap( first, second );
+			t = 1.0 - t;
+		}
+		if ( !( t > 1e-6 && t < 1.0 - 1e-6 ) ) {
+			return false;
+		}
+
+		const std::uint64_t key = TriSoup_edgeKey( first, second );
+		const auto found = pointIndices.find( key );
+		if ( found != pointIndices.end() ) {
+			CutPointPlan& point = points[found->second];
+			if ( std::fabs( point.m_t - t ) > 1e-9 || ++point.m_uses > 2 ) {
+				return false;
+			}
+			index = found->second;
+			return true;
+		}
+
+		CutPointPlan point;
+		point.m_first = first;
+		point.m_second = second;
+		point.m_t = t;
+		point.m_id = nextId++;
+		point.m_position = TriSoup_edgePointPosition( vertexPosition( first ), vertexPosition( second ), t );
+		point.m_uses = 1;
+		index = points.size();
+		pointIndices.emplace( key, index );
+		pointPositionById.emplace( point.m_id, index );
+		points.push_back( point );
+		return true;
+	};
+
+	std::vector<SegmentPlan> segmentPlans;
+	segmentPlans.reserve( segments.size() );
+	std::set<TriSoupId> segmentFaces;
+	for ( const TriSoupCutSegment& segment : segments )
+	{
+		if ( !segment.m_first.isExistingVertex()
+		  && !segment.m_second.isExistingVertex()
+		  && segment.m_first.m_edge == segment.m_second.m_edge ) {
+			return 0;
+		}
+		if ( !segmentFaces.insert( segment.m_face ).second ) {
+			return 0;
+		}
+
+		const auto faceFound = m_faceIndices.find( segment.m_face );
+		if ( faceFound == m_faceIndices.end() ) {
+			return 0;
+		}
+		const TriSoupFace& face = m_faces[faceFound->second];
+		const auto& loop = face.m_vertices;
+		// Five-or-more-corner loops are accepted as cut sources because
+		// shared-edge T-junction repair can leave a neighbour with a collinear
+		// corner. Result children are still restricted to triangles and quads.
+		if ( loop.size() < 3 || TriSoup_hasRepeatedVertices( loop ) ) {
+			return 0;
+		}
+		for ( const TriSoupId id : loop )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				return 0;
+			}
+		}
+
+		auto findEdgeCorner = [&]( std::uint64_t key, std::size_t& corner ){
+			bool found = false;
+			for ( std::size_t i = 0; i != loop.size(); ++i )
+			{
+				if ( TriSoup_edgeKey( loop[i], loop[( i + 1 ) % loop.size()] ) == key ) {
+					if ( found ) {
+						return false;
+					}
+					found = true;
+					corner = i;
+				}
+			}
+			return found;
+		};
+		auto findVertexCorner = [&]( TriSoupId vertex, std::size_t& corner ){
+			bool found = false;
+			for ( std::size_t i = 0; i != loop.size(); ++i )
+			{
+				if ( loop[i] == vertex ) {
+					if ( found ) {
+						return false;
+					}
+					found = true;
+					corner = i;
+				}
+			}
+			return found;
+		};
+		auto planEndpoint = [&]( const TriSoupCutEndpoint& endpoint, std::size_t& corner, std::size_t& pointIndex, TriSoupId& vertex, bool& existing ){
+			existing = endpoint.isExistingVertex();
+			if ( existing ) {
+				vertex = endpoint.m_existingVertex;
+				return m_vertexIndices.find( vertex ) != m_vertexIndices.end()
+				    && findVertexCorner( vertex, corner );
+			}
+			if ( !findEdgeCorner( endpoint.m_edge, corner ) ) {
+				return false;
+			}
+			if ( !planPoint( loop[corner], loop[( corner + 1 ) % loop.size()], endpoint.m_t, pointIndex ) ) {
+				return false;
+			}
+			vertex = points[pointIndex].m_id;
+			return true;
+		};
+
+		SegmentPlan plan;
+		plan.m_source = segment.m_face;
+		if ( !planEndpoint( segment.m_first, plan.m_firstCorner, plan.m_firstPoint, plan.m_firstVertex, plan.m_firstExisting )
+		  || !planEndpoint( segment.m_second, plan.m_secondCorner, plan.m_secondPoint, plan.m_secondVertex, plan.m_secondExisting )
+		  || plan.m_firstCorner == plan.m_secondCorner ) {
+			return 0;
+		}
+
+		// A new edge point and an existing endpoint on that same edge would make
+		// a zero-length segment, not a face cut.
+		auto existingOnNewEdge = [&]( bool newEndpointIsExisting, std::size_t newCorner, bool otherExisting, TriSoupId otherVertex ){
+			return !newEndpointIsExisting && otherExisting
+			    && ( loop[newCorner] == otherVertex || loop[( newCorner + 1 ) % loop.size()] == otherVertex );
+		};
+		if ( existingOnNewEdge( plan.m_secondExisting, plan.m_secondCorner, plan.m_firstExisting, plan.m_firstVertex )
+		  || existingOnNewEdge( plan.m_firstExisting, plan.m_firstCorner, plan.m_secondExisting, plan.m_secondVertex ) ) {
+			return 0;
+		}
+		segmentPlans.push_back( plan );
+	}
+
+	// Point IDs are allocated before new face IDs, keeping planning and apply
+	// deterministic without touching m_nextId until validation succeeds.
+	for ( SegmentPlan& plan : segmentPlans )
+	{
+		plan.m_newFace = nextId++;
+		plan.m_cutEdge = TriSoup_edgeKey( plan.m_firstVertex, plan.m_secondVertex );
+	}
+
+	auto plannedPosition = [&]( TriSoupId id ) -> const Vector3& {
+		const auto found = pointPositionById.find( id );
+		return found != pointPositionById.end() ? points[found->second].m_position : vertexPosition( id );
+	};
+
+	std::map<TriSoupId, std::size_t> segmentByFace;
+	for ( std::size_t i = 0; i != segmentPlans.size(); ++i )
+	{
+		segmentByFace.emplace( segmentPlans[i].m_source, i );
+	}
+
+	// Index cut points by their source edge so that every face sharing that
+	// edge receives the new vertex. Leaving the neighbouring face unsplit would
+	// keep the original edge alive as a T-junction and the cut would look as if
+	// the shared edge had not been cut.
+	std::map<std::uint64_t, std::vector<std::size_t>> cutPointsByEdge;
+	for ( std::size_t i = 0; i != points.size(); ++i )
+	{
+		cutPointsByEdge[TriSoup_edgeKey( points[i].m_first, points[i].m_second )].push_back( i );
+	}
+	for ( auto& entry : cutPointsByEdge )
+	{
+		std::sort( entry.second.begin(), entry.second.end(), [&]( std::size_t first, std::size_t second ){
+			return points[first].m_t < points[second].m_t;
+		} );
+	}
+
+	auto augmentLoop = [&]( const std::vector<TriSoupId>& loop, std::vector<TriSoupId>& augmented ){
+		augmented.clear();
+		augmented.reserve( loop.size() + points.size() );
+		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+		{
+			const TriSoupId first = loop[corner];
+			augmented.push_back( first );
+
+			const auto found = cutPointsByEdge.find( TriSoup_edgeKey( first, loop[( corner + 1 ) % loop.size()] ) );
+			if ( found == cutPointsByEdge.end() ) {
+				continue;
+			}
+
+			const std::vector<std::size_t>& edgePoints = found->second;
+			// Point parameters are measured from the canonical lowest ID.
+			if ( points[edgePoints.front()].m_first == first ) {
+				for ( const std::size_t index : edgePoints )
+				{
+					augmented.push_back( points[index].m_id );
+				}
+			}
+			else
+			{
+				for ( auto it = edgePoints.rbegin(); it != edgePoints.rend(); ++it )
+				{
+					augmented.push_back( points[*it].m_id );
+				}
+			}
+		}
+	};
+
+	std::vector<PlannedFace> planned;
+	planned.reserve( m_faces.size() + segmentPlans.size() );
+	std::map<TriSoupId, bool> changedFaceReversed;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		std::vector<TriSoupId> augmented;
+		augmentLoop( face.m_vertices, augmented );
+
+		const auto segmentFound = segmentByFace.find( face.m_id );
+		if ( segmentFound == segmentByFace.end() ) {
+			if ( augmented.size() == face.m_vertices.size() ) {
+				planned.push_back( PlannedFace{ face, false } );
+				continue;
+			}
+
+			// A neighbour sharing a cut edge gets the new collinear vertex
+			// inserted. The face stays convex, so the fan tessellator still
+			// covers it, and the shared edge disappears from the edge list.
+			if ( augmented.size() < 3 || TriSoup_hasRepeatedVertices( augmented ) ) {
+				return 0;
+			}
+
+			// Rotate the loop so the fan apex is not part of a collinear run
+			// containing an inserted point; a degenerate fan triangle would
+			// otherwise re-add the original edge to the derived edge list.
+			std::set<TriSoupId> badApex;
+			for ( std::size_t corner = 0; corner != augmented.size(); ++corner )
+			{
+				if ( pointPositionById.find( augmented[corner] ) == pointPositionById.end() ) {
+					continue;
+				}
+				badApex.insert( augmented[corner] );
+				badApex.insert( augmented[( corner + augmented.size() - 1 ) % augmented.size()] );
+				badApex.insert( augmented[( corner + 1 ) % augmented.size()] );
+			}
+			if ( !badApex.empty() )
+			{
+				std::size_t apex = 0;
+				while ( apex != augmented.size() && badApex.find( augmented[apex] ) != badApex.end() )
+				{
+					++apex;
+				}
+				if ( apex != augmented.size() && apex != 0 ) {
+					std::rotate( augmented.begin(), augmented.begin() + apex, augmented.end() );
+				}
+			}
+
+			// Inserting a collinear point cannot change the face's turning, and a
+			// numerical collinearity test here would be scale-sensitive, so only
+			// the area and winding are validated.
+			const Vector3 normal = TriSoup_loopNormal( augmented, plannedPosition );
+			if ( vector3_length_squared( normal ) < 1e-12 ) {
+				return 0;
+			}
+
+			const Vector3 referenceNormal = renderedFaceNormal( face.m_id );
+			const auto trianglesFound = m_faceTriangles.find( face.m_id );
+			const bool fallback = trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty()
+			                   && m_triangles[trianglesFound->second.front()].m_reversed;
+			changedFaceReversed.emplace( face.m_id, TriSoup_reversedForRenderedNormal( normal, referenceNormal, fallback ) );
+			planned.push_back( PlannedFace{ TriSoupFace( face.m_id, std::move( augmented ), face.m_diagonal ), true } );
+			continue;
+		}
+
+		const SegmentPlan& plan = segmentPlans[segmentFound->second];
+		const TriSoupId firstPoint = plan.m_firstVertex;
+		const TriSoupId secondPoint = plan.m_secondVertex;
+
+		const std::size_t firstIndex = std::find( augmented.begin(), augmented.end(), firstPoint ) - augmented.begin();
+		const std::size_t secondIndex = std::find( augmented.begin(), augmented.end(), secondPoint ) - augmented.begin();
+		auto childLoop = [&]( std::size_t begin, std::size_t end ){
+			std::vector<TriSoupId> child;
+			std::size_t index = begin;
+			while ( true )
+			{
+				child.push_back( augmented[index] );
+				if ( index == end ) {
+					break;
+				}
+				index = ( index + 1 ) % augmented.size();
+			}
+			return child;
+		};
+
+		std::vector<TriSoupId> children[2] = {
+			childLoop( firstIndex, secondIndex ),
+			childLoop( secondIndex, firstIndex ),
+		};
+
+		const Vector3 referenceNormal = renderedFaceNormal( face.m_id );
+		const auto trianglesFound = m_faceTriangles.find( face.m_id );
+		const bool fallback = trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty()
+		                   && m_triangles[trianglesFound->second.front()].m_reversed;
+		bool reversed[2];
+		for ( std::size_t child = 0; child != 2; ++child )
+		{
+			const auto& loop = children[child];
+			if ( loop.size() < 3 || loop.size() > 4 || TriSoup_hasRepeatedVertices( loop ) ) {
+				return 0;
+			}
+
+			const Vector3 normal = TriSoup_loopNormal( loop, plannedPosition );
+			if ( vector3_length_squared( normal ) < 1e-12 ) {
+				return 0;
+			}
+			Vector3 turningNormal = normal;
+			vector3_normalise( turningNormal );
+			if ( !TriSoup_hasConsistentTurning( loop, plannedPosition, turningNormal ) ) {
+				return 0;
+			}
+			reversed[child] = TriSoup_reversedForRenderedNormal( normal, referenceNormal, fallback );
+		}
+
+		changedFaceReversed.emplace( face.m_id, reversed[0] );
+		changedFaceReversed.emplace( plan.m_newFace, reversed[1] );
+		planned.push_back( PlannedFace{ TriSoupFace( face.m_id, std::move( children[0] ), 0 ), true } );
+		planned.push_back( PlannedFace{ TriSoupFace( plan.m_newFace, std::move( children[1] ), 0 ), true } );
+	}
+
+	// Reject coincident result faces instead of silently choosing one.
+	std::map<std::vector<TriSoupId>, bool> faceKeys;
+	for ( const PlannedFace& face : planned )
+	{
+		const auto key = TriSoup_canonicalLoop( face.m_face.m_vertices );
+		const auto inserted = faceKeys.emplace( key, face.m_affected );
+		if ( !inserted.second && ( face.m_affected || inserted.first->second ) ) {
+			return 0;
+		}
+	}
+
+	const auto oldEdgeCounts = TriSoup_polygonEdgeCounts( m_faces, []( const TriSoupFace& face ) -> const std::vector<TriSoupId>& {
+		return face.m_vertices;
+	} );
+	const auto newEdgeCounts = TriSoup_polygonEdgeCounts( planned, []( const PlannedFace& face ) -> const std::vector<TriSoupId>& {
+		return face.m_face.m_vertices;
+	} );
+	for ( const auto& entry : newEdgeCounts )
+	{
+		if ( entry.second > 2 ) {
+			const auto old = oldEdgeCounts.find( entry.first );
+			if ( old == oldEdgeCounts.end() || entry.second > old->second ) {
+				return 0;
+			}
+		}
+	}
+
+	// Apply only after the whole command has validated. createEdgePoint allocates
+	// the same IDs in the same order as the plan.
+	std::map<std::uint64_t, TriSoupId> allocatedPoints;
+	for ( const CutPointPlan& point : points )
+	{
+		const TriSoupId allocated = createEdgePoint( point.m_first, point.m_second, point.m_t, allocatedPoints );
+		ASSERT_MESSAGE( allocated == point.m_id, "TriSoup::splitFaces: cut point allocation diverged from plan" );
+	}
+	m_nextId = nextId;
+
+	std::vector<TriSoupFace> faces;
+	faces.reserve( planned.size() );
+	for ( auto& face : planned )
+	{
+		faces.push_back( std::move( face.m_face ) );
+	}
+	m_faces = std::move( faces );
+
+	rebuildVertexLookup();
+	tessellatePreservingWinding( oldReversedByFace, changedFaceReversed );
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	for ( const SegmentPlan& plan : segmentPlans )
+	{
+		createdFaces.emplace( plan.m_source, std::vector<TriSoupId>{ plan.m_source, plan.m_newFace } );
+		createdEdges.insert( plan.m_cutEdge );
+	}
+	return segmentPlans.size();
 }
 
 void TriSoup::UpdateCachedData(){

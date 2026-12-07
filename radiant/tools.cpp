@@ -29,6 +29,7 @@
 #include "signal/isignal.h"
 #include "gtkutil/widget.h"
 #include "trisoupmanip.h"
+#include "trisoupcut.h"
 
 
 void ModeChangeNotify(){
@@ -43,6 +44,9 @@ ToolMode g_defaultToolMode = 0;
 
 
 void SelectionSystem_DefaultMode(){
+	if ( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eTriSoupCut ) {
+		TriSoupCut_Cancel();
+	}
 	GlobalSelectionSystem().SetMode( SelectionSystem::ePrimitive );
 	GlobalSelectionSystem().SetComponentMode( SelectionSystem::eDefault );
 	ModeChangeNotify();
@@ -104,6 +108,9 @@ void ComponentMode_SelectionChanged( const Selectable& selectable ){
 }
 
 void SelectEdgeMode(){
+	if ( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eTriSoupCut ) {
+		TriSoupCut_Cancel();
+	}
 #if 0
 	if ( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent ) {
 		GlobalSelectionSystem().Select( false );
@@ -128,6 +135,9 @@ void SelectEdgeMode(){
 }
 
 void SelectVertexMode(){
+	if ( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eTriSoupCut ) {
+		TriSoupCut_Cancel();
+	}
 #if 0
 	if ( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent ) {
 		GlobalSelectionSystem().Select( false );
@@ -152,6 +162,9 @@ void SelectVertexMode(){
 }
 
 void SelectFaceMode(){
+	if ( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eTriSoupCut ) {
+		TriSoupCut_Cancel();
+	}
 #if 0
 	if ( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent ) {
 		GlobalSelectionSystem().Select( false );

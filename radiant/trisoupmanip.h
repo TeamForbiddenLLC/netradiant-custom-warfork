@@ -21,6 +21,10 @@
 
 #pragma once
 
+#include "trisoup.h"
+
+ComponentSelectionState TriSoup_remapFaceChildrenSelection( TriSoup& triSoup, const ComponentSelectionState& selection, const TriSoupCreatedFaces& createdFaces );
+
 void TriSoup_registerCommands();
 void TriSoup_constructMenu( class QMenu* menu );
 bool TriSoup_DeleteSelectedFaces();

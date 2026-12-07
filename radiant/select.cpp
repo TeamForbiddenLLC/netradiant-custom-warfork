@@ -49,6 +49,7 @@
 #include "mainframe.h"
 #include "camwindow.h"
 #include "tools.h"
+#include "trisoupcut.h"
 #include "grid.h"
 #include "map.h"
 #include "csg.h"
@@ -1403,6 +1404,11 @@ void Selection_Clone_MakeUnique(){
 
 // called when the escape key is used (either on the main window or on an inspector)
 void Selection_Deselect(){
+	if ( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eTriSoupCut ) {
+		TriSoupCut_Cancel();
+		return;
+	}
+
 	UndoableCommand undo( "clearSelection" );
 	if ( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent ) {
 		if ( GlobalSelectionSystem().countSelectedComponents() != 0 ) {

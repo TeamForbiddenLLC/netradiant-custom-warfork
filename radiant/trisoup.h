@@ -136,6 +136,39 @@ struct TriSoupFaceCorner
 
 using TriSoupEdgeAdjacency = std::map<std::uint64_t, std::vector<TriSoupFaceCorner>>;
 
+constexpr TriSoupId c_trisoupNewCutPoint = 0xffffffffu;
+
+struct TriSoupCutEndpoint
+{
+	std::uint64_t m_edge;
+	double m_t;
+	TriSoupId m_existingVertex;
+
+	TriSoupCutEndpoint() : m_edge( 0 ), m_t( 0 ), m_existingVertex( c_trisoupNewCutPoint ){
+	}
+	TriSoupCutEndpoint( std::uint64_t edge, double t ) : m_edge( edge ), m_t( t ), m_existingVertex( c_trisoupNewCutPoint ){
+	}
+	explicit TriSoupCutEndpoint( TriSoupId existingVertex ) : m_edge( 0 ), m_t( 0 ), m_existingVertex( existingVertex ){
+	}
+	bool isExistingVertex() const {
+		return m_existingVertex != c_trisoupNewCutPoint;
+	}
+};
+
+struct TriSoupCutSegment
+{
+	TriSoupId m_face;
+	TriSoupCutEndpoint m_first;
+	TriSoupCutEndpoint m_second;
+
+	TriSoupCutSegment( TriSoupId face, const TriSoupCutEndpoint& first, const TriSoupCutEndpoint& second ) :
+		m_face( face ), m_first( first ), m_second( second ){
+	}
+	TriSoupCutSegment( TriSoupId face, std::uint64_t firstEdge, double firstT, std::uint64_t secondEdge, double secondT ) :
+		m_face( face ), m_first( firstEdge, firstT ), m_second( secondEdge, secondT ){
+	}
+};
+
 inline std::uint64_t TriSoup_vertexKey( TriSoupId id ){
 	return id;
 }
@@ -377,6 +410,7 @@ public:
 	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	std::size_t fillEdges( const std::set<std::uint64_t>& edgeKeys );
 	std::size_t mergeVertices( const std::set<TriSoupId>& vertexIds );
+	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges );
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -592,6 +626,8 @@ public:
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );
 	void tessellate();
+	TriSoupId createEdgePoint( TriSoupId first, TriSoupId second, double t, std::map<std::uint64_t, TriSoupId>& pointIds );
+	Vector3 renderedFaceNormal( TriSoupId faceId ) const;
 	typedef std::map<TriSoupId, std::vector<bool>> TriSoupWindingOverrides;
 	TriSoupWindingOverrides captureWindingOverrides() const;
 	void tessellatePreservingWinding( const TriSoupWindingOverrides& oldReversedByFace,

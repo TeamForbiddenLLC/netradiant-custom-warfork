@@ -26,4 +26,5 @@ void Tools_registerCommands();
 
 void SelectionSystem_DefaultMode();
 void ComponentModeChanged();
+void ToolChanged();
 void TranslateMode();

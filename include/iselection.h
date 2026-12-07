@@ -88,6 +88,7 @@ public:
 		eClip,
 		eBuild,
 		eUV,
+		eTriSoupCut,
 	};
 
 	virtual void SetMode( EMode mode ) = 0;

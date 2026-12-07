@@ -927,6 +927,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/patch.o \
 	radiant/trisoup.o \
 	radiant/trisoupmanip.o \
+	radiant/trisoupcut.o \
 	radiant/pluginapi.o \
 	radiant/pluginmanager.o \
 	radiant/pluginmenu.o \
