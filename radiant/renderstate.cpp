@@ -1835,6 +1835,14 @@ void OpenGLShader::construct( const char* name ){
 			state.m_state = RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortFullbright;
 		}
+		else if ( string_equal( name + 1, "TAG_LIGHT" ) ) {
+			// Editor-only helper material tagging light origins inside
+			// misc_models (see libs/modelshader.h). Drawn as a flat coloured
+			// surface, like the point entity visuals.
+			state.m_colour = Vector4( 1.0f, 0.8f, 0.2f, 1 );
+			state.m_state = RENDER_FILL | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
+			state.m_sort = OpenGLState::eSortFullbright;
+		}
 		else if ( string_equal( name + 1, "CAM_HIGHLIGHT" ) ) {
 			state.m_colour = Vector4( g_camwindow_globals.color_selbrushes3d, 0.3f );
 			state.m_state = RENDER_FILL | RENDER_DEPTHTEST | RENDER_CULLFACE | RENDER_BLEND | RENDER_COLOURWRITE/* | RENDER_DEPTHWRITE*/;
