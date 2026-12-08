@@ -46,6 +46,7 @@
 #include ASSIMP_INCLUDE(assimp/scene.h)
 #include ASSIMP_INCLUDE(assimp/mesh.h)
 #include "os/path.h"
+#include "modelshader.h"
 #include "stream/stringstream.h"
 
 class VectorLightList final : public LightList
@@ -179,10 +180,10 @@ public:
 private:
 
 	void CaptureShader(){
-		m_state = GlobalShaderCache().capture( m_shader.c_str() );
+		m_state = GlobalShaderCache().capture( model_surface_shader_state( m_shader.c_str() ) );
 	}
 	void ReleaseShader(){
-		GlobalShaderCache().release( m_shader.c_str() );
+		GlobalShaderCache().release( model_surface_shader_state( m_shader.c_str() ) );
 	}
 
 	void UpdateAABB(){

@@ -31,6 +31,7 @@
 #include "generic/static.h"
 #include "stream/stringstream.h"
 #include "os/path.h"
+#include "modelshader.h"
 #include "scenelib.h"
 #include "instancelib.h"
 #include "transformlib.h"
@@ -85,10 +86,10 @@ private:
 	indices_t m_indices;
 
 	void CaptureShader(){
-		m_state = GlobalShaderCache().capture( m_shader.c_str() );
+		m_state = GlobalShaderCache().capture( model_surface_shader_state( m_shader.c_str() ) );
 	}
 	void ReleaseShader(){
-		GlobalShaderCache().release( m_shader.c_str() );
+		GlobalShaderCache().release( model_surface_shader_state( m_shader.c_str() ) );
 	}
 
 public:

@@ -41,6 +41,7 @@
 #include "transformlib.h"
 #include "traverselib.h"
 #include "render.h"
+#include "modelshader.h"
 
 class VectorLightList : public LightList
 {
@@ -166,10 +167,10 @@ public:
 private:
 
 	void CaptureShader(){
-		m_state = GlobalShaderCache().capture( m_shader.c_str() );
+		m_state = GlobalShaderCache().capture( model_surface_shader_state( m_shader.c_str() ) );
 	}
 	void ReleaseShader(){
-		GlobalShaderCache().release( m_shader.c_str() );
+		GlobalShaderCache().release( model_surface_shader_state( m_shader.c_str() ) );
 	}
 
 	void UpdateAABB(){

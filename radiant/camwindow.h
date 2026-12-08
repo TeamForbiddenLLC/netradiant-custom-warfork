@@ -70,6 +70,7 @@ struct camwindow_globals_t
 	int m_nCubicScale = 14;
 
 	bool m_showStats = false;
+	int m_contextMenuHoldDelayMs = 200;
 };
 
 extern camwindow_globals_t g_camwindow_globals;
