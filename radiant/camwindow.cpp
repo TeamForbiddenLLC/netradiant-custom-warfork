@@ -1150,7 +1150,7 @@ void context_menu_show(){
 /* with Qt freezepointer interrupts internal doubleclick timer, so use custom one */
 inline bool context_menu_try( const CamWnd& camwnd ){
 	//globalOutputStream() << camwnd->m_rightClickTimer.elapsed_msec() << '\n';
-	return camwnd.m_rightClickTimer.elapsed_msec() < 250;
+	return camwnd.m_rightClickTimer.elapsed_msec() < g_camwindow_globals.m_contextMenuHoldDelayMs;
 	//doesn't work if cam redraw > 200msec (3x click works): gtk_widget_queue_draw proceeds after timer.start()
 }
 
@@ -1205,11 +1205,12 @@ static void disable_freelook_button_release( const QMouseEvent& event, CamWnd& c
 	if ( rmb_camera_event( event ) ) {
 		camwnd.getCamera().m_orbit = false;
 		const int elapsed = camwnd.m_rightClickTimer.elapsed_msec();
-		const bool quickClick = elapsed < 250 && camwnd.m_rightClickMove < 56;
+		const int holdDelayMs = g_camwindow_globals.m_contextMenuHoldDelayMs;
+		const bool quickClick = elapsed < holdDelayMs && camwnd.m_rightClickMove < 56;
 		if( quickClick == !camwnd.m_bFreeMove_entering ){
 			camwnd.DisableFreeMove();
 		}
-		else if( !camwnd.m_bFreeMove_entering && M2_EVENT( event ) && elapsed >= 250 ){
+		else if( !camwnd.m_bFreeMove_entering && M2_EVENT( event ) && elapsed >= holdDelayMs ){
 			camwnd.DisableFreeMove();
 			context_menu_show();
 		}
@@ -1700,8 +1701,9 @@ protected:
 			if( m_camwnd.m_rmbPending && rmb_camera_event( *event ) ){
 				clear_rmb_pending( m_camwnd );
 				const int elapsed = m_camwnd.m_rightClickTimer.elapsed_msec();
+				const int holdDelayMs = g_camwindow_globals.m_contextMenuHoldDelayMs;
 				if( M2_EVENT( *event ) && m_camwnd.m_bFreeMove_entering
-				 && elapsed < 250 && m_camwnd.m_rightClickMove < 56 ){
+				 && elapsed < holdDelayMs && m_camwnd.m_rightClickMove < 56 ){
 					m_camwnd.EnableFreeMove();
 				}
 				else if( M2_EVENT( *event ) ){
@@ -2705,6 +2707,7 @@ void CamWnd_Construct(){
 	GlobalPreferenceSystem().registerPreference( "CameraDisplayVertexColors", BoolImportStringCaller( g_camwindow_globals_private.m_displayVertexColors ), BoolExportStringCaller( g_camwindow_globals_private.m_displayVertexColors ) );
 	GlobalPreferenceSystem().registerPreference( "TextureBrightness", TextureBrightnessImportStringCaller(), FloatExportStringCaller( g_camwindow_globals_private.m_textureBrightness ) );
 	GlobalPreferenceSystem().registerPreference( "3DZoomInToPointer", BoolImportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ) );
+	GlobalPreferenceSystem().registerPreference( "ContextMenuHoldDelay", IntImportStringCaller( g_camwindow_globals.m_contextMenuHoldDelayMs ), IntExportStringCaller( g_camwindow_globals.m_contextMenuHoldDelayMs ) );
 	GlobalPreferenceSystem().registerPreference( "fieldOfView", FloatImportStringCaller( camera_t::fieldOfView ), FloatExportStringCaller( camera_t::fieldOfView ) );
 	//.  HACK: always show camera from start to have at least one ogl viewport shown = ogl initialized; otherwise loading map = loading textures = crash
 //	GlobalPreferenceSystem().registerPreference( "CamVIS", makeBoolStringImportCallback( ToggleShownImportBoolCaller( g_camera_shown ) ), makeBoolStringExportCallback( ToggleShownExportBoolCaller( g_camera_shown ) ) );

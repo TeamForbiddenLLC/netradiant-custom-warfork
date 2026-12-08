@@ -42,6 +42,7 @@
 #include "error.h"
 #include "xywindow.h"
 #include "mainframe.h"
+#include "camwindow.h"
 #include "gtkdlgs.h"
 #include "theme.h"
 
@@ -68,6 +69,7 @@ void Interface_constructPreferences( PreferencesPage& page ){
 	if( auto *spin = qobject_cast<QSpinBox*>( fontSize ) ){
 		spin->setSuffix( " pt" );
 	}
+	page.appendSpinner( "Context menu hold delay", g_camwindow_globals.m_contextMenuHoldDelayMs, 25, 1000 );
 }
 
 /*!
