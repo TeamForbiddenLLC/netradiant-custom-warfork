@@ -36,7 +36,13 @@
 void BuildMonitor_Construct();
 void BuildMonitor_Destroy();
 
-void BuildMonitor_Run( std::vector<CopiedString>& commands, const char* mapName );
+void BuildMonitor_Run( std::vector<CopiedString>& commands, const char* mapName, bool allowRunEngine = true );
+
+/// \brief The exact engine launch command used by the "Run Engine After
+/// Compile" preference, including a change to the engine directory because
+/// build menu commands are executed from a batch/shell script. Exposed to the
+/// build menu as the [RunGame] variable.
+CopiedString BuildMonitor_RunEngineCommand( const char* bspName );
 
 extern bool g_WatchBSP_Enabled;
 extern bool g_WatchBSP_LeakStop;

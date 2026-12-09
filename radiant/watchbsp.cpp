@@ -77,6 +77,8 @@ private:
 	QTimer m_monitoring_timer;
 	// name of the map so we can run the engine
 	CopiedString m_sBSPName;
+	// whether "Run Engine After Compile" may launch the game for this build
+	bool m_bRunEngineAllowed = true;
 	// buffer we use in push mode to receive data directly from the network
 	xmlParserInputBufferPtr m_xmlInputBuffer{};
 	xmlParserCtxtPtr m_xmlParserCtxt;
@@ -106,7 +108,7 @@ public:
 	// called regularly to keep listening
 	void RoutineProcessing();
 	// start a monitoring loop with the following steps
-	void DoMonitoringLoop( std::vector<CopiedString>& commands, const char *sBSPName );
+	void DoMonitoringLoop( std::vector<CopiedString>& commands, const char *sBSPName, bool allowRunEngine );
 	void EndMonitoringLoop(){
 		Reset();
 	}
@@ -208,7 +210,7 @@ constexpr const char* MP_ENGINE_ATTRIBUTE = "mp_engine_macos";
 #error "unsupported platform"
 #endif
 
-static DefaultableString g_engineExecutable( []()->CopiedString{ return g_pGameDescription->getRequiredKeyValue( ENGINE_ATTRIBUTE ); } );
+static DefaultableString g_engineExecutable( []()->CopiedString{ return g_pGameDescription->getKeyValue( ENGINE_ATTRIBUTE ); } );
 static DefaultableString g_engineExecutableMP( []()->CopiedString{ return g_pGameDescription->getKeyValue( MP_ENGINE_ATTRIBUTE ); } );
 
 static DefaultableString g_engineArgs( constructEngineArgs<false> );
@@ -275,8 +277,21 @@ CWatchBSP *GetWatchBSP(){
 	return g_pWatchBSP;
 }
 
-void BuildMonitor_Run( std::vector<CopiedString>& commands, const char* mapName ){
-	GetWatchBSP()->DoMonitoringLoop( commands, mapName );
+static StringOutputStream runEngineCmd( const char* bspName );
+
+void BuildMonitor_Run( std::vector<CopiedString>& commands, const char* mapName, bool allowRunEngine ){
+	GetWatchBSP()->DoMonitoringLoop( commands, mapName, allowRunEngine );
+}
+
+CopiedString BuildMonitor_RunEngineCommand( const char* bspName ){
+	const StringOutputStream engine = runEngineCmd( bspName );
+	StringOutputStream command( 256 );
+#if defined( WIN32 )
+	command << "cd /D " << Quoted( EnginePath_get() ) << " && " << engine.c_str();
+#else
+	command << "cd " << Quoted( EnginePath_get() ) << " && " << engine.c_str();
+#endif
+	return command.c_str();
 }
 
 
@@ -590,12 +605,12 @@ void CWatchBSP::DoEBeginStep(){
 	Reset();
 
 	if( m_iCurrentStep == m_commands.size() ){ // finita
-		if( g_WatchBSP_RunQuake )
+		if( g_WatchBSP_RunQuake && m_bRunEngineAllowed )
 			runEngine( runEngineCmd( m_sBSPName.c_str() ).c_str() );
 		return;
 	} // monitoring off or unmonitored command
 	else if( !g_WatchBSP_Enabled || strstr( m_commands[ m_iCurrentStep ].c_str(), RADIANT_MONITOR_ADDRESS ) == nullptr ){
-		if( g_WatchBSP_RunQuake ){
+		if( g_WatchBSP_RunQuake && m_bRunEngineAllowed ){
 #ifdef WIN32 // vanilla quake3.exe, ioquake3.x86_64.exe are sensitive to CWD, set it
 			m_commands.emplace_back( StringStream( "cd /D ", Quoted( EnginePath_get() ) ) );
 #endif
@@ -739,8 +754,9 @@ void CWatchBSP::RoutineProcessing(){
 	}
 }
 
-void CWatchBSP::DoMonitoringLoop( std::vector<CopiedString>& commands, const char *sBSPName ){
+void CWatchBSP::DoMonitoringLoop( std::vector<CopiedString>& commands, const char *sBSPName, bool allowRunEngine ){
 	m_sBSPName = sBSPName;
+	m_bRunEngineAllowed = allowRunEngine;
 	if ( m_eState != EIdle ) {
 		globalWarningStream() << "WatchBSP got a monitoring request while not idling...\n";
 		// prompt the user, should we cancel the current process and go ahead?
@@ -757,6 +773,7 @@ void CWatchBSP::DoMonitoringLoop( std::vector<CopiedString>& commands, const cha
 
 void CWatchBSP::ExternalListen(){
 	m_bBSPPlugin = true;
+	m_bRunEngineAllowed = true;
 	DoEBeginStep();
 }
 
