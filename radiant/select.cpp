@@ -266,6 +266,9 @@ void Scene_DeleteSelected( scene::Graph& graph ){
 }
 
 void Select_Delete(){
+	if ( TriSoupCut_IsActive() ) {
+		TriSoupCut_Cancel();
+	}
 	Scene_DeleteSelected( GlobalSceneGraph() );
 }
 
@@ -1161,16 +1164,25 @@ inline Quaternion quaternion_for_euler_xyz_degrees( const Vector3& eulerXYZ ){
 
 
 void Undo(){
+	if ( TriSoupCut_IsActive() ) {
+		TriSoupCut_Cancel();
+	}
 	GlobalUndoSystem().undo();
 	SceneChangeNotify();
 }
 
 void Redo(){
+	if ( TriSoupCut_IsActive() ) {
+		TriSoupCut_Cancel();
+	}
 	GlobalUndoSystem().redo();
 	SceneChangeNotify();
 }
 
 void deleteSelection(){
+	if ( TriSoupCut_HandleDeleteKey() ) {
+		return;
+	}
 	if( GlobalSelectionSystem().Mode() == SelectionSystem::eComponent && GlobalSelectionSystem().countSelectedComponents() != 0 ){
 		UndoableCommand undo( "deleteSelectedComponents" );
 		if ( TriSoup_DeleteSelectedFaces() ) {

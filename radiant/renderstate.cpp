@@ -1831,6 +1831,13 @@ void OpenGLShader::construct( const char* name ){
 			state.m_state = RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortControlFirst;
 		}
+		else if ( string_equal( name + 1, "CUTLINE" ) ) {
+			// Preview lines for the trisoup cut tools. Uses per-vertex colours
+			// so a valid segment is white and a rejected one is red.
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE;
+			state.m_sort = OpenGLState::eSortGUI1 + 1;
+			state.m_linewidth = 2;
+		}
 		else if ( string_equal( name + 1, "WIREFRAME" ) ) {
 			state.m_state = RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortFullbright;

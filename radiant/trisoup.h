@@ -141,6 +141,9 @@ constexpr TriSoupId c_trisoupNewCutPoint = 0xffffffffu;
 struct TriSoupCutEndpoint
 {
 	std::uint64_t m_edge;
+	// Edge points measure t from the canonical edge direction: the endpoint
+	// with the lower vertex ID is 0 and the higher one is 1. This keeps one
+	// shared point on a shared edge consistent across incident faces.
 	double m_t;
 	TriSoupId m_existingVertex;
 
@@ -287,6 +290,7 @@ public:
 	static Shader* m_state_point;
 	static Shader* m_state_bigpoint;
 	static Shader* m_state_facewire;
+	static Shader* m_state_cutline;
 	static Shader* m_state_highlight;
 
 	TriSoup( scene::Node& node, const Callback<void()>& evaluateTransform, const Callback<void()>& boundsChanged ) :

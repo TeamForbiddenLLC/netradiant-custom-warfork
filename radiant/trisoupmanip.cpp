@@ -32,6 +32,7 @@ bool g_trisoupShowTrianglesOverlay = false;
 #include "gtkutil/widget.h"
 #include "iselection.h"
 #include "iundo.h"
+#include "mainframe.h"
 #include "map.h"
 #include "select.h"
 #include "tools.h"
@@ -605,6 +606,65 @@ void TriSoup_CutFace(){
 	GlobalSceneGraph().traverse( TriSoupCutFaceWalker() );
 }
 
+struct TriSoupCutFacesToolState
+{
+	TriSoupInstance* m_instance = 0;
+	std::set<TriSoupId> m_faces;
+	ComponentSelectionState m_selection;
+	bool m_multiple = false;
+};
+
+class TriSoupCutFacesToolWalker final : public scene::Graph::Walker
+{
+	TriSoupCutFacesToolState& m_state;
+public:
+	explicit TriSoupCutFacesToolWalker( TriSoupCutFacesToolState& state ) : m_state( state ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		const std::set<TriSoupId> faces = triSoupInstance->selectedFaceIds();
+		if ( faces.empty() ) {
+			return true;
+		}
+		if ( m_state.m_instance != 0 ) {
+			m_state.m_multiple = true;
+			return true;
+		}
+		m_state.m_instance = triSoupInstance;
+		m_state.m_faces = faces;
+		m_state.m_selection = triSoupInstance->exportComponentSelection();
+		return true;
+	}
+};
+
+void TriSoup_CutFacesTool(){
+	if ( GlobalSelectionSystem().Mode() != SelectionSystem::eComponent
+	  || GlobalSelectionSystem().ComponentMode() != SelectionSystem::eFace ) {
+		Sys_Status( "Cut Faces: select polygon faces in face component mode first" );
+		return;
+	}
+
+	TriSoupCutFacesToolState state;
+	GlobalSceneGraph().traverse( TriSoupCutFacesToolWalker( state ) );
+	if ( state.m_multiple ) {
+		Sys_Status( "Cut Faces: selected faces must belong to one trisoup" );
+		return;
+	}
+	if ( state.m_instance == 0 ) {
+		Sys_Status( "Cut Faces: select at least one polygon face first" );
+		return;
+	}
+	if ( TriSoupCut_BeginPath( *state.m_instance, state.m_faces, state.m_selection ) ) {
+		GlobalSelectionSystem().SetManipulatorMode( SelectionSystem::eTriSoupCut );
+	}
+}
+
 ToggleItem g_trisoupShowTrianglesOverlay_item{ BoolExportCaller( g_trisoupShowTrianglesOverlay ) };
 
 void TriSoup_ToggleShowTrianglesOverlay(){
@@ -654,6 +714,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupFill", makeCallbackF( TriSoup_Fill ) );
 	GlobalCommands_insert( "TriSoupMergeVertices", makeCallbackF( TriSoup_MergeVertices ) );
 	GlobalCommands_insert( "TriSoupCutFace", makeCallbackF( TriSoup_CutFace ) );
+	GlobalCommands_insert( "TriSoupCutFacesTool", makeCallbackF( TriSoup_CutFacesTool ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
@@ -668,6 +729,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Fill", "TriSoupFill" );
 	create_menu_item_with_mnemonic( menu, "Merge Vertices", "TriSoupMergeVertices" );
 	create_menu_item_with_mnemonic( menu, "Cut Face", "TriSoupCutFace" );
+	create_menu_item_with_mnemonic( menu, "Cut Faces Tool", "TriSoupCutFacesTool" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

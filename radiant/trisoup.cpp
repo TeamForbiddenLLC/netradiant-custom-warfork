@@ -90,6 +90,32 @@ bool TriSoup_reversedForRenderedNormal( const Vector3& rawNormal, const Vector3&
 }
 
 template<typename PositionLookup>
+std::size_t TriSoup_effectiveCornerCount( const std::vector<TriSoupId>& loop, PositionLookup&& position ){
+	const std::size_t count = loop.size();
+	if ( count < 3 ) {
+		return count;
+	}
+	std::size_t corners = 0;
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const Vector3& p0 = position( loop[( i + count - 1 ) % count] );
+		const Vector3& p1 = position( loop[i] );
+		const Vector3& p2 = position( loop[( i + 1 ) % count] );
+		const Vector3 incoming = vector3_subtracted( p1, p0 );
+		const Vector3 outgoing = vector3_subtracted( p2, p1 );
+		const Vector3 cross = vector3_cross( incoming, outgoing );
+		// Collinear T-junction points are inserted into neighbouring faces when
+		// an adjacent face is cut. They must be kept in the loop so the shared
+		// edge stays watertight, but they are not real corners and must not
+		// count against the triangle/quad limit.
+		if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+			++corners;
+		}
+	}
+	return corners;
+}
+
+template<typename PositionLookup>
 bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionLookup&& position, const Vector3& normal ){
 	int sign = 0;
 	for ( std::size_t i = 0; i != loop.size(); ++i )
@@ -158,6 +184,7 @@ Shader* TriSoup::m_state_wire = 0;
 Shader* TriSoup::m_state_point = 0;
 Shader* TriSoup::m_state_bigpoint = 0;
 Shader* TriSoup::m_state_facewire = 0;
+Shader* TriSoup::m_state_cutline = 0;
 Shader* TriSoup::m_state_highlight = 0;
 
 void TriSoup_Construct(){
@@ -166,17 +193,20 @@ void TriSoup_Construct(){
 	TriSoup::m_state_point = GlobalShaderCache().capture( "$POINT" );
 	TriSoup::m_state_bigpoint = GlobalShaderCache().capture( "$BIGPOINT" );
 	TriSoup::m_state_facewire = GlobalShaderCache().capture( "$LATTICE" );
+	TriSoup::m_state_cutline = GlobalShaderCache().capture( "$CUTLINE" );
 	TriSoup::m_state_highlight = GlobalShaderCache().capture( "$CAM_HIGHLIGHT" );
 }
 
 void TriSoup_Destroy(){
 	GlobalShaderCache().release( "$CAM_HIGHLIGHT" );
+	GlobalShaderCache().release( "$CUTLINE" );
 	GlobalShaderCache().release( "$LATTICE" );
 	GlobalShaderCache().release( "$BIGPOINT" );
 	GlobalShaderCache().release( "$POINT" );
 	GlobalShaderCache().release( "<1 1 1>" );
 	GlobalShaderCache().release( g_triSoupColour );
 	TriSoup::m_state_highlight = 0;
+	TriSoup::m_state_cutline = 0;
 	TriSoup::m_state_facewire = 0;
 	TriSoup::m_state_bigpoint = 0;
 	TriSoup::m_state_point = 0;
@@ -1676,7 +1706,14 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			if ( !findEdgeCorner( endpoint.m_edge, corner ) ) {
 				return false;
 			}
-			if ( !planPoint( loop[corner], loop[( corner + 1 ) % loop.size()], endpoint.m_t, pointIndex ) ) {
+			// Endpoint parameters use the canonical edge direction (lowest
+			// vertex ID first), while planPoint expects a parameter measured
+			// along the face loop. Reverse it when the loop runs backwards.
+			double t = endpoint.m_t;
+			if ( loop[( corner + 1 ) % loop.size()] < loop[corner] ) {
+				t = 1.0 - t;
+			}
+			if ( !planPoint( loop[corner], loop[( corner + 1 ) % loop.size()], t, pointIndex ) ) {
 				return false;
 			}
 			vertex = points[pointIndex].m_id;
@@ -1866,9 +1903,47 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		bool reversed[2];
 		for ( std::size_t child = 0; child != 2; ++child )
 		{
-			const auto& loop = children[child];
-			if ( loop.size() < 3 || loop.size() > 4 || TriSoup_hasRepeatedVertices( loop ) ) {
+			auto& loop = children[child];
+			if ( loop.size() < 3 || TriSoup_hasRepeatedVertices( loop ) ) {
 				return 0;
+			}
+			// Children may be pentagons that only exist because a collinear
+			// T-junction vertex was inserted into one of the edges. Measure the
+			// real corner count instead of the vertex count so those cuts stay
+			// usable while genuine n-gons are still refused.
+			const std::size_t corners = TriSoup_effectiveCornerCount( loop, plannedPosition );
+			if ( corners < 3 || corners > 4 ) {
+				return 0;
+			}
+
+			// Rotate the loop so the fan apex is not next to a collinear
+			// vertex. Otherwise the fan emits a zero-area triangle that
+			// re-adds the original, longer edge to the derived edge list.
+			std::set<std::size_t> badApex;
+			for ( std::size_t corner = 0; corner != loop.size(); ++corner )
+			{
+				const std::size_t previous = ( corner + loop.size() - 1 ) % loop.size();
+				const std::size_t next = ( corner + 1 ) % loop.size();
+				const Vector3 incoming = vector3_subtracted( plannedPosition( loop[corner] ), plannedPosition( loop[previous] ) );
+				const Vector3 outgoing = vector3_subtracted( plannedPosition( loop[next] ), plannedPosition( loop[corner] ) );
+				const Vector3 cross = vector3_cross( incoming, outgoing );
+				if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+					continue;
+				}
+				badApex.insert( corner );
+				badApex.insert( previous );
+				badApex.insert( next );
+			}
+			if ( !badApex.empty() )
+			{
+				std::size_t apex = 0;
+				while ( apex != loop.size() && badApex.find( apex ) != badApex.end() )
+				{
+					++apex;
+				}
+				if ( apex != loop.size() && apex != 0 ) {
+					std::rotate( loop.begin(), loop.begin() + apex, loop.end() );
+				}
 			}
 
 			const Vector3 normal = TriSoup_loopNormal( loop, plannedPosition );

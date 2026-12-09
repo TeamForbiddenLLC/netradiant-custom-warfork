@@ -59,6 +59,7 @@
 #include "camwindow.h"
 #include "xywindow.h"
 #include "mainframe.h"
+#include "trisoupcut.h"
 #include "preferences.h"
 #include "referencecache.h"
 #include "mru.h"
@@ -999,6 +1000,7 @@ public:
  */
 
 void Map_LoadFile( const char *filename ){
+	TriSoupCut_Cancel();
 	globalOutputStream() << "Loading map from " << filename << '\n';
 	ScopeDisableScreenUpdates disableScreenUpdates( "Processing...", "Loading Map" );
 
@@ -1263,6 +1265,7 @@ bool Map_Save(){
  */
 void Map_New(){
 	//globalOutputStream() << "Map_New\n";
+	TriSoupCut_Cancel();
 
 	g_map.m_name = "unnamed.map";
 	Map_UpdateTitle( g_map );

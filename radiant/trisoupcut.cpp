@@ -21,13 +21,21 @@
 
 #include "trisoupcut.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <vector>
+
+#include <QKeyEvent>
 
 #include "mainframe.h"
 #include "iundo.h"
 #include "selection_render.h"
 #include "selection_volume.h"
 #include "tools.h"
+#include "trisoupmanip.h"
 
 namespace
 {
@@ -67,7 +75,13 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 	};
 
 	TriSoupInstance* m_instance = 0;
-	TriSoupId m_face = 0;
+	bool m_pathMode = false;
+	std::set<TriSoupId> m_faces;
+	std::map<TriSoupId, std::vector<TriSoupId>> m_faceLoops;
+	std::vector<CutPoint> m_points;
+	std::vector<TriSoupId> m_segmentFaces;
+	std::set<TriSoupId> m_cutFaces;
+	ComponentSelectionState m_initialSelection;
 	SelectionSystem::EManipulatorMode m_previousMode = SelectionSystem::eDrag;
 	NoopManipulatable m_noop;
 	CutPoint m_first;
@@ -76,7 +90,12 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 	bool m_selected = true;
 	mutable RenderablePointVector m_render_points{ GL_POINTS };
 	mutable RenderablePointVector m_render_line{ GL_LINES };
+	mutable RenderablePointVector m_render_segments{ GL_LINES };
 	mutable RenderablePointVector m_render_vertex_hints{ GL_POINTS };
+
+	TriSoup* m_triSoup() const {
+		return m_instance != 0 ? Node_getTriSoup( m_instance->path().top().get() ) : 0;
+	}
 
 	bool findEdgeCorner( const std::vector<TriSoupId>& loop, std::uint64_t key, std::size_t& corner ) const {
 		for ( std::size_t i = 0; i != loop.size(); ++i )
@@ -100,70 +119,296 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		return false;
 	}
 
-	bool childSizesFit( std::size_t firstSize, std::size_t secondSize ) const {
-		return firstSize >= 3 && firstSize <= 4
-		    && secondSize >= 3 && secondSize <= 4;
-	}
-
-	bool segmentAllowed( const CutPoint& first, const CutPoint& second ) const {
-		if ( !first.m_valid || !second.m_valid ) {
+	static bool samePoint( const CutPoint& first, const CutPoint& second ) {
+		if ( first.m_endpoint.isExistingVertex() != second.m_endpoint.isExistingVertex() ) {
 			return false;
 		}
+		if ( first.m_endpoint.isExistingVertex() ) {
+			return first.m_endpoint.m_existingVertex == second.m_endpoint.m_existingVertex;
+		}
+		return first.m_endpoint.m_edge == second.m_endpoint.m_edge
+		    && std::fabs( first.m_endpoint.m_t - second.m_endpoint.m_t ) <= 1e-6;
+	}
 
-		const auto& loop = m_triSoup()->polygonLoop( m_face );
+	enum class SegmentReject
+	{
+		None,
+		SamePoint,
+		EndpointsOnDifferentFaces,
+		SegmentOnSharedEdge,
+		Geometry,
+		FaceAlreadyCut,
+	};
+
+	static const char* describeReject( SegmentReject reason ){
+		switch ( reason )
+		{
+		case SegmentReject::SamePoint:
+			return "Cut Faces: points must be distinct; each edge can only supply one cut point per path";
+		case SegmentReject::EndpointsOnDifferentFaces:
+			return "Cut Faces: the segment spans more than one face; add a point on the shared edge";
+		case SegmentReject::SegmentOnSharedEdge:
+			return "Cut Faces: that segment lies on an existing edge; cut across the face instead";
+		case SegmentReject::Geometry:
+			return "Cut Faces: that cut would leave a face with more than four corners";
+		case SegmentReject::FaceAlreadyCut:
+			return "Cut Faces: a face can only be cut once per path; press Enter to apply";
+		default:
+			return "Cut Faces: invalid segment; choose another edge or vertex";
+		}
+	}
+
+	static std::size_t effectiveCornerCount( const std::vector<Vector3>& loop ){
 		const std::size_t count = loop.size();
-		const bool firstExisting = first.m_endpoint.isExistingVertex();
-		const bool secondExisting = second.m_endpoint.isExistingVertex();
-		if ( firstExisting && secondExisting ) {
-			if ( first.m_endpoint.m_existingVertex == second.m_endpoint.m_existingVertex ) {
-				return false;
+		if ( count < 3 ) {
+			return count;
+		}
+		std::size_t corners = 0;
+		for ( std::size_t i = 0; i != count; ++i )
+		{
+			const Vector3& p0 = loop[( i + count - 1 ) % count];
+			const Vector3& p1 = loop[i];
+			const Vector3& p2 = loop[( i + 1 ) % count];
+			const Vector3 incoming = vector3_subtracted( p1, p0 );
+			const Vector3 outgoing = vector3_subtracted( p2, p1 );
+			const Vector3 cross = vector3_cross( incoming, outgoing );
+			// Collinear T-junction vertices do not count against the
+			// triangle/quad limit; they exist only to stay watertight with a
+			// neighbouring face that was cut earlier.
+			if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+				++corners;
 			}
-			std::size_t firstCorner = 0;
-			std::size_t secondCorner = 0;
-			if ( !findVertexCorner( loop, first.m_endpoint.m_existingVertex, firstCorner )
-			  || !findVertexCorner( loop, second.m_endpoint.m_existingVertex, secondCorner ) ) {
-				return false;
-			}
-			const std::size_t distance = ( secondCorner + count - firstCorner ) % count;
-			return childSizesFit( distance + 1, count - distance + 1 );
 		}
-
-		if ( !firstExisting && !secondExisting ) {
-			if ( first.m_endpoint.m_edge == second.m_endpoint.m_edge ) {
-				return false;
-			}
-			std::size_t firstCorner = 0;
-			std::size_t secondCorner = 0;
-			if ( !findEdgeCorner( loop, first.m_endpoint.m_edge, firstCorner )
-			  || !findEdgeCorner( loop, second.m_endpoint.m_edge, secondCorner ) ) {
-				return false;
-			}
-			// Two adjacent edge-interior cuts on a quad or larger face leave an
-			// n-gon; use an existing vertex for that case instead.
-			const std::size_t distance = ( secondCorner + count - firstCorner ) % count;
-			return childSizesFit( distance + 2, count - distance + 2 );
-		}
-
-		const CutPoint& edgePoint = firstExisting ? second : first;
-		const CutPoint& existing = firstExisting ? first : second;
-		std::size_t edgeCorner = 0;
-		if ( !findEdgeCorner( loop, edgePoint.m_endpoint.m_edge, edgeCorner ) ) {
-			return false;
-		}
-		const TriSoupId existingVertex = existing.m_endpoint.m_existingVertex;
-		if ( loop[edgeCorner] == existingVertex || loop[( edgeCorner + 1 ) % count] == existingVertex ) {
-			return false;
-		}
-		std::size_t existingCorner = 0;
-		if ( !findVertexCorner( loop, existingVertex, existingCorner ) ) {
-			return false;
-		}
-		const std::size_t distance = ( edgeCorner + count - existingCorner ) % count;
-		return childSizesFit( distance + 2, count - distance + 1 );
+		return corners;
 	}
 
-	TriSoup* m_triSoup() const {
-		return Node_getTriSoup( m_instance->path().top().get() );
+	bool pointOnLoop( const std::vector<TriSoupId>& loop, const CutPoint& point, std::size_t& corner ) const {
+		if ( point.m_endpoint.isExistingVertex() ) {
+			return findVertexCorner( loop, point.m_endpoint.m_existingVertex, corner );
+		}
+		return findEdgeCorner( loop, point.m_endpoint.m_edge, corner );
+	}
+
+	bool faceGeometryAllowed( const std::vector<TriSoupId>& loop, const CutPoint& first, std::size_t firstCorner, const CutPoint& second, std::size_t secondCorner ) const {
+		const std::size_t count = loop.size();
+		if ( count < 3 ) {
+			return false;
+		}
+		if ( first.m_endpoint.isExistingVertex() && second.m_endpoint.isExistingVertex()
+		  && first.m_endpoint.m_existingVertex == second.m_endpoint.m_existingVertex ) {
+			return false;
+		}
+		if ( !first.m_endpoint.isExistingVertex() && !second.m_endpoint.isExistingVertex()
+		  && first.m_endpoint.m_edge == second.m_endpoint.m_edge ) {
+			return false;
+		}
+
+		TriSoup* triSoup = m_triSoup();
+		if ( triSoup == 0 ) {
+			return false;
+		}
+
+		// Rebuild the cut as actual child loops and measure their real corner
+		// count. Vertex count alone would refuse valid cuts on faces that only
+		// look like quads because an adjacent face's cut left a collinear
+		// T-junction vertex on one of their edges.
+		std::vector<Vector3> augmented;
+		augmented.reserve( count + 2 );
+		constexpr std::size_t c_unset = static_cast<std::size_t>( -1 );
+		std::size_t firstSlot = c_unset;
+		std::size_t secondSlot = c_unset;
+		for ( std::size_t i = 0; i != count; ++i )
+		{
+			augmented.push_back( triSoup->vertexTransformed( loop[i] ) );
+			const std::size_t vertexSlot = augmented.size() - 1;
+			if ( first.m_endpoint.isExistingVertex() && loop[i] == first.m_endpoint.m_existingVertex && firstSlot == c_unset ) {
+				firstSlot = vertexSlot;
+			}
+			if ( second.m_endpoint.isExistingVertex() && loop[i] == second.m_endpoint.m_existingVertex && secondSlot == c_unset ) {
+				secondSlot = vertexSlot;
+			}
+			if ( !first.m_endpoint.isExistingVertex() && i == firstCorner && firstSlot == c_unset ) {
+				augmented.push_back( first.m_position );
+				firstSlot = augmented.size() - 1;
+			}
+			if ( !second.m_endpoint.isExistingVertex() && i == secondCorner && secondSlot == c_unset ) {
+				augmented.push_back( second.m_position );
+				secondSlot = augmented.size() - 1;
+			}
+		}
+		if ( firstSlot == c_unset || secondSlot == c_unset || firstSlot == secondSlot ) {
+			return false;
+		}
+
+		const bool children[2] = { true, false };
+		for ( const bool firstChild : children )
+		{
+			const std::size_t begin = firstChild ? firstSlot : secondSlot;
+			const std::size_t end = firstChild ? secondSlot : firstSlot;
+			std::vector<Vector3> child;
+			std::size_t index = begin;
+			while ( true )
+			{
+				child.push_back( augmented[index] );
+				if ( index == end ) {
+					break;
+				}
+				index = ( index + 1 ) % augmented.size();
+			}
+			if ( child.size() < 3 ) {
+				return false;
+			}
+			const std::size_t corners = effectiveCornerCount( child );
+			if ( corners < 3 || corners > 4 ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool findSegmentFace( const CutPoint& first, const CutPoint& second, TriSoupId& faceOut, SegmentReject* reason = 0 ) const {
+		if ( !first.m_valid || !second.m_valid || samePoint( first, second ) ) {
+			if ( reason != 0 ) {
+				*reason = SegmentReject::SamePoint;
+			}
+			return false;
+		}
+
+		std::size_t matches = 0;
+		TriSoupId foundFace = 0;
+		std::size_t foundFirstCorner = 0;
+		std::size_t foundSecondCorner = 0;
+		for ( const auto& entry : m_faceLoops )
+		{
+			const std::vector<TriSoupId>& loop = entry.second;
+			std::size_t firstCorner = 0;
+			std::size_t secondCorner = 0;
+			if ( !pointOnLoop( loop, first, firstCorner )
+			  || !pointOnLoop( loop, second, secondCorner )
+			  || firstCorner == secondCorner ) {
+				continue;
+			}
+			++matches;
+			if ( matches == 1 ) {
+				foundFace = entry.first;
+				foundFirstCorner = firstCorner;
+				foundSecondCorner = secondCorner;
+			}
+		}
+		if ( matches != 1 ) {
+			// Zero: the endpoints are not both on one captured face (the
+			// segment crosses a face boundary). More than one: the segment is
+			// ambiguous (for example along a shared edge), so it is not a face
+			// cut.
+			if ( reason != 0 ) {
+				*reason = matches == 0 ? SegmentReject::EndpointsOnDifferentFaces : SegmentReject::SegmentOnSharedEdge;
+			}
+			return false;
+		}
+		if ( !faceGeometryAllowed( m_faceLoops.at( foundFace ), first, foundFirstCorner, second, foundSecondCorner ) ) {
+			if ( reason != 0 ) {
+				*reason = SegmentReject::Geometry;
+			}
+			return false;
+		}
+		faceOut = foundFace;
+		return true;
+	}
+
+	bool pointUnused( const CutPoint& point ) const {
+		for ( const CutPoint& existing : m_points )
+		{
+			if ( samePoint( existing, point ) ) {
+				return false;
+			}
+			// An original edge may carry at most one cut point in a path. A
+			// point shared by two consecutive segments is a single list entry,
+			// so a second point on the same edge is always a revisit.
+			if ( !point.m_endpoint.isExistingVertex()
+			  && !existing.m_endpoint.isExistingVertex()
+			  && existing.m_endpoint.m_edge == point.m_endpoint.m_edge ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool canAppend( const CutPoint& point, TriSoupId& faceOut, SegmentReject* reason = 0 ) const {
+		if ( !point.m_valid || !pointUnused( point ) ) {
+			if ( reason != 0 ) {
+				*reason = SegmentReject::SamePoint;
+			}
+			return false;
+		}
+		if ( m_points.empty() ) {
+			faceOut = 0;
+			return true;
+		}
+
+		TriSoupId face = 0;
+		if ( !findSegmentFace( m_points.back(), point, face, reason ) ) {
+			return false;
+		}
+		if ( m_cutFaces.find( face ) != m_cutFaces.end() ) {
+			// One cut per source face; apply and cut the result again instead.
+			if ( reason != 0 ) {
+				*reason = SegmentReject::FaceAlreadyCut;
+			}
+			return false;
+		}
+		faceOut = face;
+		return true;
+	}
+
+	void appendPoint( const CutPoint& point, TriSoupId face ){
+		if ( !m_points.empty() ) {
+			m_segmentFaces.push_back( face );
+			m_cutFaces.insert( face );
+		}
+		m_points.push_back( point );
+	}
+
+	void removeLastPoint(){
+		if ( m_points.empty() ) {
+			return;
+		}
+		if ( m_points.size() >= 2 ) {
+			m_cutFaces.erase( m_segmentFaces.back() );
+			m_segmentFaces.pop_back();
+		}
+		m_points.pop_back();
+		Sys_Status( m_points.empty()
+		    ? "Cut Faces: path cleared"
+		    : "Cut Faces: removed last point" );
+	}
+
+	bool stillValid() const {
+		TriSoup* triSoup = m_triSoup();
+		if ( triSoup == 0 ) {
+			return false;
+		}
+		if ( !m_instance->path().top().get().visible() ) {
+			return false;
+		}
+		for ( const auto& entry : m_faceLoops )
+		{
+			bool found = false;
+			for ( std::size_t i = 0; i != triSoup->polygonCount(); ++i )
+			{
+				const TriSoupFace& face = triSoup->polygon( i );
+				if ( face.m_id == entry.first ) {
+					if ( face.m_vertices != entry.second ) {
+						return false;
+					}
+					found = true;
+					break;
+				}
+			}
+			if ( !found ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	bool pick( const View& view, CutPoint& result ){
@@ -173,32 +418,44 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 			return false;
 		}
 		triSoup->evaluateTransform();
-		const auto& loop = triSoup->polygonLoop( m_face );
 
 		SelectionVolume test( view );
 		test.BeginMesh( m_instance->localToWorld(), true );
 		SelectionIntersection bestVertex;
 		SelectionIntersection bestEdge;
-		std::size_t vertexIndex = 0;
-		std::size_t edgeIndex = 0;
-		for ( std::size_t i = 0; i != loop.size(); ++i )
-		{
-			SelectionIntersection candidate;
-			test.TestPoint( triSoup->vertexTransformed( loop[i] ), candidate );
-			if ( SelectionIntersection_closer( candidate, bestVertex ) ) {
-				bestVertex = candidate;
-				vertexIndex = i;
-			}
+		TriSoupId vertexId = 0;
+		std::uint64_t edgeKey = 0;
+		TriSoupId edgeFirst = 0;
+		TriSoupId edgeSecond = 0;
+		Vector3 edgeStart( 0, 0, 0 );
+		Vector3 edgeEnd( 0, 0, 0 );
 
-			Vector3 points[2] = {
-				triSoup->vertexTransformed( loop[i] ),
-				triSoup->vertexTransformed( loop[( i + 1 ) % loop.size()] ),
-			};
-			candidate = SelectionIntersection();
-			test.TestLineStrip( VertexPointer( reinterpret_cast<VertexPointer::pointer>( points ), sizeof( Vector3 ) ), 2, candidate );
-			if ( SelectionIntersection_closer( candidate, bestEdge ) ) {
-				bestEdge = candidate;
-				edgeIndex = i;
+		for ( const auto& entry : m_faceLoops )
+		{
+			const std::vector<TriSoupId>& loop = entry.second;
+			for ( std::size_t i = 0; i != loop.size(); ++i )
+			{
+				SelectionIntersection candidate;
+				test.TestPoint( triSoup->vertexTransformed( loop[i] ), candidate );
+				if ( SelectionIntersection_closer( candidate, bestVertex ) ) {
+					bestVertex = candidate;
+					vertexId = loop[i];
+				}
+
+				Vector3 points[2] = {
+					triSoup->vertexTransformed( loop[i] ),
+					triSoup->vertexTransformed( loop[( i + 1 ) % loop.size()] ),
+				};
+				candidate = SelectionIntersection();
+				test.TestLineStrip( VertexPointer( reinterpret_cast<VertexPointer::pointer>( points ), sizeof( Vector3 ) ), 2, candidate );
+				if ( SelectionIntersection_closer( candidate, bestEdge ) ) {
+					bestEdge = candidate;
+					edgeFirst = loop[i];
+					edgeSecond = loop[( i + 1 ) % loop.size()];
+					edgeKey = TriSoup_edgeKey( edgeFirst, edgeSecond );
+					edgeStart = points[0];
+					edgeEnd = points[1];
+				}
 			}
 		}
 
@@ -212,8 +469,8 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		         || !bestEdge.valid()
 		         || bestVertex.distance() <= bestEdge.distance() + 1e-3f );
 		if ( useVertex ) {
-			result.m_endpoint = TriSoupCutEndpoint( loop[vertexIndex] );
-			result.m_position = triSoup->vertexTransformed( loop[vertexIndex] );
+			result.m_endpoint = TriSoupCutEndpoint( vertexId );
+			result.m_position = triSoup->vertexTransformed( vertexId );
 			result.m_valid = true;
 			return true;
 		}
@@ -226,10 +483,8 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		const Vector3 rayEnd = vector4_projected( matrix4_transformed_vector4( screen2world, Vector4( Manipulatable::m_device_point[0], Manipulatable::m_device_point[1], 1, 1 ) ) );
 		const Vector3 rayDirection = vector3_normalised( vector3_subtracted( rayEnd, rayOrigin ) );
 
-		const Vector3& localA = triSoup->vertexTransformed( loop[edgeIndex] );
-		const Vector3& localB = triSoup->vertexTransformed( loop[( edgeIndex + 1 ) % loop.size()] );
-		const Vector3 worldA = matrix4_transformed_point( m_instance->localToWorld(), localA );
-		const Vector3 worldB = matrix4_transformed_point( m_instance->localToWorld(), localB );
+		const Vector3 worldA = matrix4_transformed_point( m_instance->localToWorld(), edgeStart );
+		const Vector3 worldB = matrix4_transformed_point( m_instance->localToWorld(), edgeEnd );
 		const Vector3 edge = vector3_subtracted( worldB, worldA );
 		const Vector3 fromRay = vector3_subtracted( worldA, rayOrigin );
 		const double a = vector3_dot( edge, edge );
@@ -245,21 +500,78 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		t = std::clamp( t, 0.0, 1.0 );
 
 		if ( t <= 1e-4 ) {
-			result.m_endpoint = TriSoupCutEndpoint( loop[edgeIndex] );
-			result.m_position = localA;
+			result.m_endpoint = TriSoupCutEndpoint( edgeFirst );
+			result.m_position = edgeStart;
 		}
 		else if ( t >= 1.0 - 1e-4 )
 		{
-			result.m_endpoint = TriSoupCutEndpoint( loop[( edgeIndex + 1 ) % loop.size()] );
-			result.m_position = localB;
+			result.m_endpoint = TriSoupCutEndpoint( edgeSecond );
+			result.m_position = edgeEnd;
 		}
 		else
 		{
-			result.m_endpoint = TriSoupCutEndpoint( TriSoup_edgeKey( loop[edgeIndex], loop[( edgeIndex + 1 ) % loop.size()] ), t );
-			result.m_position = vector3_added( localA, vector3_scaled( vector3_subtracted( localB, localA ), t ) );
+			// Store the parameter in canonical edge order (lowest vertex ID
+			// first) so the same shared point means the same position from
+			// either incident face.
+			const double loopT = t;
+			const double canonicalT = edgeFirst > edgeSecond ? 1.0 - loopT : loopT;
+			result.m_endpoint = TriSoupCutEndpoint( edgeKey, canonicalT );
+			result.m_position = vector3_added( edgeStart, vector3_scaled( vector3_subtracted( edgeEnd, edgeStart ), loopT ) );
 		}
 		result.m_valid = true;
 		return true;
+	}
+
+	void finishAndRestore(){
+		const SelectionSystem::EManipulatorMode previous = m_previousMode;
+		const SelectionSystem::EManipulatorMode restore = TriSoupCut_restoreMode( previous );
+		cancel();
+		GlobalSelectionSystem().SetManipulatorMode( restore );
+		if ( restore != previous ) {
+			ToolChanged();
+		}
+	}
+
+	void applyPath(){
+		if ( !m_pathMode || m_points.size() < 2 ) {
+			Sys_Status( "Cut Faces: place at least two points before applying" );
+			return;
+		}
+		if ( !stillValid() ) {
+			Sys_Status( "Cut Faces: selection or topology changed; path cancelled" );
+			finishAndRestore();
+			return;
+		}
+
+		std::vector<TriSoupCutSegment> segments;
+		segments.reserve( m_points.size() - 1 );
+		std::set<TriSoupId> cutFaces;
+		for ( std::size_t i = 1; i < m_points.size(); ++i )
+		{
+			TriSoupId face = 0;
+			SegmentReject reason = SegmentReject::None;
+			if ( !findSegmentFace( m_points[i - 1], m_points[i], face, &reason ) || !cutFaces.insert( face ).second ) {
+				Sys_Status( describeReject( reason == SegmentReject::None ? SegmentReject::FaceAlreadyCut : reason ) );
+				return;
+			}
+			segments.emplace_back( face, m_points[i - 1].m_endpoint, m_points[i].m_endpoint );
+		}
+
+		TriSoup* triSoup = m_triSoup();
+		TriSoupInstance* instance = m_instance;
+		TriSoupCreatedFaces createdFaces;
+		TriSoupCreatedEdges createdEdges;
+		UndoableCommand undo( "trisoupCutFace" );
+		triSoup->undoSave();
+		if ( triSoup->splitFaces( segments, createdFaces, createdEdges ) != segments.size() ) {
+			Sys_Status( "Cut Faces: the path could not be applied" );
+			return;
+		}
+
+		triSoup->topologyChanged();
+		instance->importComponentSelection( TriSoup_remapFaceChildrenSelection( *triSoup, m_initialSelection, createdFaces ) );
+		finishAndRestore();
+		Sys_Status( "Cut Faces: path applied" );
 	}
 
 	void apply( const CutPoint& second ){
@@ -272,7 +584,7 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		TriSoupCreatedEdges createdEdges;
 		UndoableCommand undo( "trisoupCutFace" );
 		triSoup->undoSave();
-		if ( triSoup->splitFaces( { TriSoupCutSegment( m_face, m_first.m_endpoint, second.m_endpoint ) }, createdFaces, createdEdges ) == 0 ) {
+		if ( triSoup->splitFaces( { TriSoupCutSegment( *m_faces.begin(), m_first.m_endpoint, second.m_endpoint ) }, createdFaces, createdEdges ) == 0 ) {
 			Sys_Status( "Cut Face: invalid cut; choose another endpoint or an existing vertex" );
 			return;
 		}
@@ -285,50 +597,85 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		selection.m_edges.assign( createdEdges.begin(), createdEdges.end() );
 		instance->importComponentSelection( selection );
 
-		const SelectionSystem::EManipulatorMode previous = m_previousMode;
-		const SelectionSystem::EManipulatorMode restore = TriSoupCut_restoreMode( previous );
-		cancel();
-		GlobalSelectionSystem().SetManipulatorMode( restore );
-		if ( restore != previous ) {
-			ToolChanged();
-		}
+		finishAndRestore();
 		Sys_Status( "Cut Face: cut complete; new edge selected" );
 	}
 
-public:
-	void begin( TriSoupInstance& instance, TriSoupId face ){
+	bool beginCommon( TriSoupInstance& instance, const std::set<TriSoupId>& faces, const ComponentSelectionState& selection, bool pathMode ){
+		if ( faces.empty() ) {
+			return false;
+		}
 		TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
 		if ( triSoup == 0 ) {
-			return;
+			return false;
 		}
-		bool found = false;
-		for ( std::size_t i = 0; i != triSoup->polygonCount(); ++i )
+
+		std::map<TriSoupId, std::vector<TriSoupId>> loops;
+		for ( const TriSoupId face : faces )
 		{
-			found |= triSoup->polygon( i ).m_id == face;
-		}
-		if ( !found ) {
-			return;
+			bool found = false;
+			for ( std::size_t i = 0; i != triSoup->polygonCount(); ++i )
+			{
+				if ( triSoup->polygon( i ).m_id == face ) {
+					loops.emplace( face, triSoup->polygon( i ).m_vertices );
+					found = true;
+					break;
+				}
+			}
+			if ( !found ) {
+				return false;
+			}
 		}
 
 		if ( !active() ) {
 			m_previousMode = GlobalSelectionSystem().ManipulatorMode();
 		}
 		m_instance = &instance;
-		m_face = face;
+		m_pathMode = pathMode;
+		m_faces = faces;
+		m_faceLoops = std::move( loops );
+		m_points.clear();
+		m_segmentFaces.clear();
+		m_cutFaces.clear();
+		m_initialSelection = selection;
 		m_first = CutPoint();
 		m_hover = CutPoint();
 		m_hoverAllowed = false;
 		m_selected = true;
+		return true;
+	}
+
+public:
+	void begin( TriSoupInstance& instance, TriSoupId face ){
+		ComponentSelectionState selection;
+		if ( !beginCommon( instance, { face }, selection, false ) ) {
+			return;
+		}
 		Sys_Status( "Cut Face: click an edge or an existing vertex; Escape cancels" );
 	}
+
+	void beginPath( TriSoupInstance& instance, const std::set<TriSoupId>& faces, const ComponentSelectionState& selection ){
+		if ( !beginCommon( instance, faces, selection, true ) ) {
+			return;
+		}
+		Sys_Status( "Cut Faces: click points; Enter applies, Backspace removes, Escape cancels" );
+	}
+
 	void cancel() override {
 		m_instance = 0;
-		m_face = 0;
+		m_pathMode = false;
+		m_faces.clear();
+		m_faceLoops.clear();
+		m_points.clear();
+		m_segmentFaces.clear();
+		m_cutFaces.clear();
+		m_initialSelection = ComponentSelectionState();
 		m_first = CutPoint();
 		m_hover = CutPoint();
 		m_hoverAllowed = false;
 		m_selected = true;
 	}
+
 	bool active() const {
 		return m_instance != 0;
 	}
@@ -344,31 +691,75 @@ public:
 			return;
 		}
 		m_selected = true;
+		if ( !stillValid() ) {
+			Sys_Status( "Cut Faces: selection or topology changed; path cancelled" );
+			TriSoupCut_Cancel();
+			return;
+		}
+
 		CutPoint point;
 		if ( !pick( view, point ) ) {
 			return;
 		}
+
+		if ( m_pathMode ) {
+			TriSoupId face = 0;
+			SegmentReject reason = SegmentReject::None;
+			if ( !canAppend( point, face, &reason ) ) {
+				Sys_Status( describeReject( reason ) );
+				return;
+			}
+			appendPoint( point, face );
+			Sys_Status( m_points.size() < 2
+			    ? "Cut Faces: choose the next point"
+			    : "Cut Faces: choose another point, or press Enter to apply" );
+			return;
+		}
+
 		if ( !m_first.m_valid ) {
 			m_first = point;
 			Sys_Status( "Cut Face: choose the second endpoint; adjacent quad edge-to-edge cuts are not allowed" );
 			return;
 		}
-		if ( segmentAllowed( m_first, point ) ) {
+		TriSoupId face = 0;
+		SegmentReject reason = SegmentReject::None;
+		if ( m_first.m_valid && findSegmentFace( m_first, point, face, &reason ) ) {
 			apply( point );
 		}
 		else
 		{
-			Sys_Status( "Cut Face: invalid endpoints; adjacent quad cuts require an existing vertex" );
+			Sys_Status( describeReject( reason ) );
 		}
 	}
 	void highlight( const View& view, const Matrix4& pivot2world ) override {
 		if ( !active() ) {
 			return;
 		}
+		if ( !stillValid() ) {
+			Sys_Status( "Cut Faces: selection or topology changed; path cancelled" );
+			TriSoupCut_Cancel();
+			return;
+		}
 		m_hover = CutPoint();
 		m_hoverAllowed = false;
 		if ( pick( view, m_hover ) ) {
-			m_hoverAllowed = !m_first.m_valid || segmentAllowed( m_first, m_hover );
+			if ( m_pathMode ) {
+				if ( m_points.empty() ) {
+					m_hoverAllowed = true;
+				}
+				else
+				{
+					TriSoupId face = 0;
+					m_hoverAllowed = canAppend( m_hover, face );
+				}
+			}
+			else
+			{
+				m_hoverAllowed = !m_first.m_valid || ( [&](){
+					TriSoupId face = 0;
+					return findSegmentFace( m_first, m_hover, face );
+				} )();
+			}
 		}
 		SceneChangeNotify();
 	}
@@ -382,14 +773,25 @@ public:
 		TriSoup* triSoup = m_triSoup();
 		if ( triSoup != 0 ) {
 			triSoup->evaluateTransform();
-			for ( const TriSoupId id : triSoup->polygonLoop( m_face ) )
+			for ( const auto& entry : m_faceLoops )
 			{
-				m_render_vertex_hints.push_back( PointVertex(
-					vertex3f_for_vector3( triSoup->vertexTransformed( id ) ),
-					Colour4b( 0, 160, 160, 255 ) ) );
+				for ( const TriSoupId id : entry.second )
+				{
+					m_render_vertex_hints.push_back( PointVertex(
+						vertex3f_for_vector3( triSoup->vertexTransformed( id ) ),
+						Colour4b( 0, 160, 160, 255 ) ) );
+				}
 			}
 		}
-		if ( m_first.m_valid ) {
+
+		for ( const CutPoint& point : m_points )
+		{
+			const Colour4b colour = point.m_endpoint.isExistingVertex()
+			    ? Colour4b( 255, 255, 0, 255 )
+			    : Colour4b( 0, 255, 0, 255 );
+			m_render_points.push_back( PointVertex( vertex3f_for_vector3( point.m_position ), colour ) );
+		}
+		if ( !m_pathMode && m_first.m_valid ) {
 			const Colour4b colour = m_first.m_endpoint.isExistingVertex()
 			    ? Colour4b( 255, 255, 0, 255 )
 			    : Colour4b( 0, 255, 0, 255 );
@@ -403,6 +805,7 @@ public:
 			        : Colour4b( 255, 128, 0, 255 );
 			m_render_points.push_back( PointVertex( vertex3f_for_vector3( m_hover.m_position ), colour ) );
 		}
+
 		if ( !m_render_vertex_hints.empty() ) {
 			renderer.SetState( TriSoup::m_state_point, Renderer::eWireframeOnly );
 			renderer.SetState( TriSoup::m_state_point, Renderer::eFullMaterials );
@@ -414,13 +817,36 @@ public:
 			renderer.addRenderable( m_render_points, m_instance->localToWorld() );
 		}
 
+		m_render_segments.clear();
+		// Note: '<' not '!='. An empty path (size 0) must not enter the loop
+		// with i == 1, which would read past the end of the vector.
+		for ( std::size_t i = 1; i < m_points.size(); ++i )
+		{
+			m_render_segments.push_back( PointVertex( vertex3f_for_vector3( m_points[i - 1].m_position ), Colour4b( 255, 255, 255, 255 ) ) );
+			m_render_segments.push_back( PointVertex( vertex3f_for_vector3( m_points[i].m_position ), Colour4b( 255, 255, 255, 255 ) ) );
+		}
+		if ( !m_render_segments.empty() ) {
+			renderer.SetState( TriSoup::m_state_cutline, Renderer::eWireframeOnly );
+			renderer.SetState( TriSoup::m_state_cutline, Renderer::eFullMaterials );
+			renderer.addRenderable( m_render_segments, m_instance->localToWorld() );
+		}
+
 		m_render_line.clear();
-		if ( m_first.m_valid && m_hover.m_valid ) {
+		const CutPoint* last = 0;
+		if ( m_pathMode ) {
+			if ( !m_points.empty() ) {
+				last = &m_points.back();
+			}
+		}
+		else if ( m_first.m_valid ) {
+			last = &m_first;
+		}
+		if ( last != 0 && m_hover.m_valid ) {
 			const Colour4b colour = m_hoverAllowed ? Colour4b( 255, 255, 255, 255 ) : Colour4b( 255, 0, 0, 255 );
-			m_render_line.push_back( PointVertex( vertex3f_for_vector3( m_first.m_position ), colour ) );
+			m_render_line.push_back( PointVertex( vertex3f_for_vector3( last->m_position ), colour ) );
 			m_render_line.push_back( PointVertex( vertex3f_for_vector3( m_hover.m_position ), colour ) );
-			renderer.SetState( TriSoup::m_state_facewire, Renderer::eWireframeOnly );
-			renderer.SetState( TriSoup::m_state_facewire, Renderer::eFullMaterials );
+			renderer.SetState( TriSoup::m_state_cutline, Renderer::eWireframeOnly );
+			renderer.SetState( TriSoup::m_state_cutline, Renderer::eFullMaterials );
 			renderer.addRenderable( m_render_line, m_instance->localToWorld() );
 		}
 	}
@@ -429,6 +855,33 @@ public:
 	}
 	bool isSelected() const override {
 		return active() && m_selected;
+	}
+	bool handleDeleteKey(){
+		if ( !active() ) {
+			return false;
+		}
+		if ( m_pathMode ) {
+			removeLastPoint();
+		}
+		return true;
+	}
+	bool handleKey( int key ){
+		if ( !active() || !m_pathMode ) {
+			return false;
+		}
+		switch ( key )
+		{
+		case Qt::Key_Return:
+		case Qt::Key_Enter:
+			applyPath();
+			return true;
+		case Qt::Key_Backspace:
+		case Qt::Key_Delete:
+			removeLastPoint();
+			return true;
+		default:
+			return false;
+		}
 	}
 };
 
@@ -448,6 +901,14 @@ bool TriSoupCut_Begin( TriSoupInstance& instance, TriSoupId face ){
 	return g_trisoupCutManipulator->active();
 }
 
+bool TriSoupCut_BeginPath( TriSoupInstance& instance, const std::set<TriSoupId>& faces, const ComponentSelectionState& selection ){
+	if ( g_trisoupCutManipulator == 0 ) {
+		return false;
+	}
+	g_trisoupCutManipulator->beginPath( instance, faces, selection );
+	return g_trisoupCutManipulator->active();
+}
+
 void TriSoupCut_Cancel(){
 	if ( g_trisoupCutManipulator != 0 && g_trisoupCutManipulator->active() ) {
 		const SelectionSystem::EManipulatorMode previous = g_trisoupCutManipulator->previousMode();
@@ -458,4 +919,16 @@ void TriSoupCut_Cancel(){
 			ToolChanged();
 		}
 	}
+}
+
+bool TriSoupCut_IsActive(){
+	return g_trisoupCutManipulator != 0 && g_trisoupCutManipulator->active();
+}
+
+bool TriSoupCut_HandleKey( int key ){
+	return g_trisoupCutManipulator != 0 && g_trisoupCutManipulator->handleKey( key );
+}
+
+bool TriSoupCut_HandleDeleteKey(){
+	return g_trisoupCutManipulator != 0 && g_trisoupCutManipulator->handleDeleteKey();
 }

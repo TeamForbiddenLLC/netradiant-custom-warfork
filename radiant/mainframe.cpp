@@ -56,6 +56,7 @@
 #include <QGroupBox>
 #include <QDialogButtonBox>
 #include <QPushButton>
+#include <QKeyEvent>
 
 #include "commandlib.h"
 #include "scenelib.h"
@@ -107,6 +108,7 @@
 #include "texwindow.h"
 #include "trisoup.h"
 #include "trisoupmanip.h"
+#include "trisoupcut.h"
 #include "modelwindow.h"
 #include "layerswindow.h"
 #include "url.h"
@@ -1627,6 +1629,28 @@ protected:
 		Exit();
 	}
 	bool event( QEvent *event ) override {
+		if( event->type() == QEvent::ShortcutOverride && TriSoupCut_IsActive() ){
+			auto *keyEvent = static_cast<QKeyEvent*>( event );
+			const int key = keyEvent->key();
+			if( key == Qt::Key_Return
+			 || key == Qt::Key_Backspace || key == Qt::Key_Delete ){
+				// Consume the shortcut and drive the cut tool directly. In
+				// particular Return must not reach the clipper shortcut while
+				// the ordered cut path is active.
+				event->accept();
+				TriSoupCut_HandleKey( key );
+				return true;
+			}
+		}
+		if( event->type() == QEvent::KeyPress && TriSoupCut_IsActive() ){
+			// The keypad Enter key has no clipper shortcut to override.
+			auto *keyEvent = static_cast<QKeyEvent*>( event );
+			if( keyEvent->key() == Qt::Key_Enter ){
+				event->accept();
+				TriSoupCut_HandleKey( Qt::Key_Enter );
+				return true;
+			}
+		}
 		if( event->type() == QEvent::ShortcutOverride && !QGuiApplication::mouseButtons().testFlag( Qt::MouseButton::NoButton ) ){
 			event->accept(); // block shortcuts while mouse buttons are pressed
 		}
