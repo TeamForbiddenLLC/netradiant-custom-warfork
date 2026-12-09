@@ -469,11 +469,12 @@ void build_init_tools(){
 	}
 }
 
-std::vector<CopiedString> build_construct_commands( size_t buildIdx ){
+std::vector<CopiedString> build_construct_commands( size_t buildIdx, bool* allowRunEngine ){
 	build_init_variables();
 	build_init_tools();
 
 	std::vector<CopiedString> commands;
+	bool runEngineAllowed = true;
 
 	if ( const auto buildIt = Project_find( g_build_project, buildIdx ); buildIt != g_build_project.end() )
 	{
@@ -481,7 +482,13 @@ std::vector<CopiedString> build_construct_commands( size_t buildIdx ){
 		for ( const auto& command : buildIt->second )
 		{
 			if ( const StringBuffer output = command.evaluate(); !output.empty() )
+			{
+				if ( string_equal( output.c_str(), RADIANT_NO_RUN_GAME_MARKER ) ) {
+					runEngineAllowed = false;
+					continue;
+				}
 				commands.emplace_back( output.c_str() );
+			}
 		}
 	}
 	else
@@ -489,6 +496,9 @@ std::vector<CopiedString> build_construct_commands( size_t buildIdx ){
 		globalErrorStream() << "build #" << buildIdx << " not defined";
 	}
 	build_clear_variables();
+	if ( allowRunEngine != nullptr ) {
+		*allowRunEngine = runEngineAllowed;
+	}
 	return commands;
 }
 

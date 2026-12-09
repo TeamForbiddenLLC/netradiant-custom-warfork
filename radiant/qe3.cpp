@@ -175,6 +175,10 @@ void build_init_variables(){
 	}
 
 	build_set_variable( "MapName", stream( PathFilename( mapname ) ) );
+
+	const auto bspname = StringStream<64>( PathFilename( mapname ) );
+	build_set_variable( "RunGame", BuildMonitor_RunEngineCommand( bspname ).c_str() );
+	build_set_variable( "NoRunGame", RADIANT_NO_RUN_GAME_MARKER );
 }
 
 class BatchCommandListener
@@ -251,9 +255,10 @@ void RunBSP( size_t buildIdx ){
 
 	Pointfile_Delete();
 
-	std::vector<CopiedString> commands = build_construct_commands( buildIdx );
+	bool runEngineAllowed = true;
+	std::vector<CopiedString> commands = build_construct_commands( buildIdx, &runEngineAllowed );
 	const auto bspname = StringStream<64>( PathFilename( Map_Name( g_map ) ) ); // grab the file name for engine running
-	BuildMonitor_Run( commands, bspname );
+	BuildMonitor_Run( commands, bspname, runEngineAllowed );
 }
 
 // =============================================================================
