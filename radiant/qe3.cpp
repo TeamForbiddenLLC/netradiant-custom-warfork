@@ -178,7 +178,7 @@ void build_init_variables(){
 
 	const auto bspname = StringStream<64>( PathFilename( mapname ) );
 	build_set_variable( "RunGame", BuildMonitor_RunEngineCommand( bspname ).c_str() );
-	build_set_variable( "NoRunGame", RADIANT_NO_RUN_GAME_MARKER );
+	build_set_variable( "NoAutoRun", RADIANT_NO_AUTO_RUN_MARKER );
 }
 
 class BatchCommandListener
