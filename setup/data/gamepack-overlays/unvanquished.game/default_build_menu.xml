@@ -10,8 +10,16 @@
 <var name="makelight">"[RadiantPath]makelight.[ExecutableType]"[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game unvanquished -fs_basepath "[EnginePath]" -fs_homepath "[UserEnginePath]"<cond value="[GameName]"> -fs_game [GameName]</cond></var>
 <var name="q3map2">"[RadiantPath]q3map2.[ExecutableType]"[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game unvanquished -fs_basepath "[EnginePath]" -fs_homepath "[UserEnginePath]"<cond value="[GameName]"> -fs_game [GameName]</cond></var>
 
+<build name="Run Game">
+<command>[RunGame]</command>
+<command>[NoRunGame]</command>
+</build>
+
+<separator />
+
 <build name="Leak test">
 <command>[makebsp] -samplesize 16 -fast -leaktest "[MapFile]"</command>
+<command>[NoRunGame]</command>
 </build>
 
 <separator />
@@ -60,14 +68,17 @@
 
 <build name="Minimap">
 <command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 "[MapFile]"</command>
+<command>[NoRunGame]</command>
 </build>
 
 <separator />
 
 <build name="Export map as OBJ">
 <command>[makebsp] -map2obj "[MapFile]"</command>
+<command>[NoRunGame]</command>
 </build>
 <build name="Export map as ASE">
 <command>[makebsp] -map2ase "[MapFile]"</command>
+<command>[NoRunGame]</command>
 </build>
 </project>

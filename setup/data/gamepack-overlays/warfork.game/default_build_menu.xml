@@ -10,8 +10,15 @@
 <var name="makelight">&quot;[RadiantPath]makelight.[ExecutableType]&quot;[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game warfork -fs_basepath &quot;[EnginePath]&quot;<cond value="[GameName]"> -fs_game [GameName]</cond></var>
 <var name="q3map2">&quot;[RadiantPath]q3map2.[ExecutableType]&quot;[ExtraResourcePaths]<cond value="[MonitorAddress]"> -connect [MonitorAddress]</cond> -game qfusion -fs_basepath &quot;[EnginePath]&quot;<cond value="[GameName]"> -fs_game [GameName]</cond></var>
 
+<build name="Run Game">
+<command>[RunGame]</command>
+<command>[NoRunGame]</command>
+</build>
+<separator />
+
 <build name="Makebsp: Leaktest">
 <command>[makebsp] -samplesize 16 -fast -leaktest &quot;[MapFile]&quot;</command>
+<command>[NoRunGame]</command>
 </build>
 <build name="Makebsp: Fast">
 <command>[makebsp] -fast -samplesize 8 &quot;[MapFile]&quot;</command>
@@ -37,14 +44,17 @@
 </build>
 <build name="Q3Map2: Make Minimap (requires compiled BSP)">
 <command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 &quot;[MapFile]&quot;</command>
+<command>[NoRunGame]</command>
 </build>
 
 <separator />
 
 <build name="Makebsp: Export to OBJ (-map2obj)">
 <command>[makebsp] -map2obj &quot;[MapFile]&quot;</command>
+<command>[NoRunGame]</command>
 </build>
 <build name="Makebsp: Export to ASE (-map2ase)">
 <command>[makebsp] -map2ase &quot;[MapFile]&quot;</command>
+<command>[NoRunGame]</command>
 </build>
 </project>
