@@ -483,7 +483,7 @@ std::vector<CopiedString> build_construct_commands( size_t buildIdx, bool* allow
 		{
 			if ( const StringBuffer output = command.evaluate(); !output.empty() )
 			{
-				if ( string_equal( output.c_str(), RADIANT_NO_RUN_GAME_MARKER ) ) {
+				if ( string_equal( output.c_str(), RADIANT_NO_AUTO_RUN_MARKER ) ) {
 					runEngineAllowed = false;
 					continue;
 				}

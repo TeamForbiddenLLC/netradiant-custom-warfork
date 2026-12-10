@@ -26,13 +26,13 @@
 
 void build_set_variable( const char* name, const char* value );
 
-/// \brief Marker produced by the [NoRunGame] build variable. A command that
+/// \brief Marker produced by the [NoAutoRun] build variable. A command that
 /// evaluates to exactly this marker is removed from the build and suppresses
 /// the "Run Engine After Compile" preference for that build only.
-inline constexpr const char* RADIANT_NO_RUN_GAME_MARKER = "$RADIANT_NO_RUN_GAME$";
+inline constexpr const char* RADIANT_NO_AUTO_RUN_MARKER = "$RADIANT_NO_AUTO_RUN$";
 
 /// \brief Evaluates the selected build. If allowRunEngine is not null it is set
-/// to false when the build contains the [NoRunGame] marker.
+/// to false when the build contains the [NoAutoRun] marker.
 std::vector<CopiedString> build_construct_commands( size_t buildIdx, bool* allowRunEngine = nullptr );
 
 void DoBuildMenu();
