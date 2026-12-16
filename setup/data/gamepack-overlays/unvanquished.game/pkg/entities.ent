@@ -1414,6 +1414,8 @@ Editor-only prefab instance. References a standard .map file under the game dire
 <angle key="angle" name="Yaw Angle">Yaw angle, used only when angles is 0 0 0.</angle>
 <angles key="angles" name="Pitch Yaw Roll">Prefab orientation in PITCH YAW ROLL.</angles>
 <string key="modelscale" name="Scale">Positive uniform scale factor applied to the whole prefab (default 1).</string>
+<boolean key="nosolid" name="No Solid">Render geometry without collision (default 0).</boolean>
+<boolean key="forcedetail" name="Force Detail">Treat the prefab geometry as detail (default 0).</boolean>
 -------- NOTES --------
 The prefab source is filtered on import to compiler-only content (worldspawn brushes/patches, func_group, func_trisoup, func_light, func_trim, _decal, misc_model, misc_decal, misc_text_decal, and internal aim markers); other entity classes are skipped with a warning and all-caulk brushes are dropped. Kept entity keys are preserved except killtarget/targetN, and compiler-relevant names (targetname, target, modelgroup, decalgroup and smoothgroup) are namespaced per prefab instance so multiple instances never leak into each other. Prefab contents are immutable in the host map.
 </point>
