@@ -1,10 +1,10 @@
 #!/bin/bash
 set -e
 
-APPDIR="NetRadiant-Make.AppDir"
-APPNAME="NetRadiant-Make"
+APPDIR="MakeRadiant.AppDir"
+APPNAME="MakeRadiant"
 BINARY="radiant.x86_64"
-DESKTOP="netradiant-make.desktop"
+DESKTOP="makeradiant.desktop"
 ICON="$BINARY"
 ICON_SRC="install/bitmaps/logo.svg"
 ICON_DEST="$APPDIR/$ICON.svg"
@@ -25,7 +25,7 @@ Exec=$BINARY %F
 Icon=$ICON
 Type=Application
 Categories=Game;Graphics;
-StartupWMClass=NetRadiant-Make
+StartupWMClass=MakeRadiant
 EOF
 
 install "$ICON_SRC"  "$ICON_DEST"

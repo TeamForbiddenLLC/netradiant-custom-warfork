@@ -99,7 +99,7 @@ jobs:
       run: |
         export LD_LIBRARY_PATH="$PWD/install${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         ./appimage.sh
-        7z a Linux-${{ matrix.arch }}.7z ./NetRadiant-Make-x86_64.AppImage
+        7z a Linux-${{ matrix.arch }}.7z ./MakeRadiant-x86_64.AppImage
 #        7z a Linux-${{ matrix.arch }}.7z ./install/*
 #       7z to preserve file permissions
 
@@ -120,8 +120,8 @@ jobs:
       - name: Create binary archives
         shell: bash
         run: |
-          mv Windows-x86_64/Windows-x86_64.zip netradiant-make-$(date +%Y%m%d)-windows-x86_64.zip
-          mv Linux-x86_64/Linux-x86_64.7z netradiant-make-$(date +%Y%m%d)-linux-x86_64.7z
+          mv Windows-x86_64/Windows-x86_64.zip makeradiant-$(date +%Y%m%d)-windows-x86_64.zip
+          mv Linux-x86_64/Linux-x86_64.7z makeradiant-$(date +%Y%m%d)-linux-x86_64.7z
 #         note: 7z dir/* doesn't match .bla (hidden) file in linux under dir/ but matches in subfolders  # or doesn't match there now too?
 
       - name: Get current date

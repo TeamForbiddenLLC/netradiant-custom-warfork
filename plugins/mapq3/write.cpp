@@ -104,6 +104,10 @@ public:
 	bool pre( scene::Node& node ) const override {
 		m_stack.push( false );
 
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
+			return false;
+		}
+
 		Entity* entity = Node_getEntity( node );
 		if ( entity != 0 ) {
 			if( entity->isContainer() && Node_getTraversable( node )->empty() && !string_equal( entity->getClassName(), "worldspawn" )

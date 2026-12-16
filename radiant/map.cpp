@@ -66,6 +66,7 @@
 #include "autosave.h"
 #include "brushmodule.h"
 #include "brush.h"
+#include "patch.h"
 #include "grid.h"
 
 class NameObserver
@@ -730,6 +731,56 @@ public:
 };
 
 
+class PrefabLayerCascadeWalker : public scene::Traversable::Walker
+{
+	Layer* m_layer;
+public:
+	PrefabLayerCascadeWalker( Layer* layer ) : m_layer( layer ){
+	}
+	bool pre( scene::Node& node ) const override {
+		node.m_layer = m_layer;
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+			return false;
+		}
+		return true;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+void Prefab_SetLayerCascade( scene::Node& node, Layer* layer ){
+	node.m_layer = layer;
+	Entity* entity = Node_getEntity( node );
+	if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+		return;
+	}
+	if ( scene::Traversable* traversable = Node_getTraversable( node ) ) {
+		traversable->traverse( PrefabLayerCascadeWalker( layer ) );
+	}
+}
+
+class PrefabLayerRefreshWalker : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		scene::Node& node = path.top().get();
+		if ( Entity* entity = Node_getEntity( node ) ) {
+			if ( string_equal( entity->getClassName(), "misc_prefab" ) ) {
+				if ( scene::Traversable* traversable = Node_getTraversable( node ) ) {
+					traversable->traverse( PrefabLayerCascadeWalker( node.m_layer ) );
+				}
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+void Map_RefreshPrefabLayers(){
+	GlobalSceneGraph().traverse( PrefabLayerRefreshWalker() );
+}
+
 void Map_ImportSelected( TextInputStream& in, const MapFormat& format ){
 	NodeSmartReference node( ( new BasicContainer )->node() );
 	const EBrushType brush_type = GlobalBrushCreator().getFormat();
@@ -742,6 +793,7 @@ void Map_ImportSelected( TextInputStream& in, const MapFormat& format ){
 	Map_gatherNamespaced( node );
 	Map_mergeClonedNames();
 	MergeMap( node );
+	Map_RefreshPrefabLayers();
 }
 
 inline scene::Cloneable* Node_getCloneable( scene::Node& node ){
@@ -760,6 +812,7 @@ inline scene::Node& node_clone( scene::Node& node ){
 class CloneAll : public scene::Traversable::Walker
 {
 	mutable scene::Path m_path;
+	mutable bool m_skip = false;
 public:
 	CloneAll( scene::Node& root )
 		: m_path( makeReference( root ) ){
@@ -768,6 +821,11 @@ public:
 		if ( node.isRoot() ) {
 			return false;
 		}
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
+			m_skip = true;
+			return false;
+		}
+		m_skip = false;
 
 		m_path.push( makeReference( node_clone( node ) ) );
 		m_path.top().get().IncRef();
@@ -776,6 +834,10 @@ public:
 	}
 	void post( scene::Node& node ) const override {
 		if ( node.isRoot() ) {
+			return;
+		}
+		if ( m_skip ) {
+			m_skip = false;
 			return;
 		}
 
@@ -806,6 +868,9 @@ public:
 	}
 	bool pre( scene::Node& node ) const override {
 		if ( node.isRoot() ) {
+			return false;
+		}
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
 			return false;
 		}
 
@@ -850,6 +915,9 @@ public:
 		: m_entitymap( entitymap ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
 		Entity* entity = Node_getEntity( path.top() );
 		if ( entity != 0 ) {
 			++m_entitymap[entity->getClassName()];
@@ -872,6 +940,9 @@ public:
 		: m_ents_ingame( ents_ingame ), m_groupents( groupents ), m_groupents_ingame( groupents_ingame ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
 		if ( Entity* entity = Node_getEntity( path.top() ) ){
 			const char* classname = entity->getClassName();
 			if( entity->isContainer() ){
@@ -1009,6 +1080,7 @@ void Map_LoadFile( const char *filename ){
 		g_map.m_resource = GlobalReferenceCache().capture( g_map.m_name.c_str() );
 		g_map.m_resource->attach( g_map );
 		Node_getTraversable( GlobalSceneGraph().root() )->traverse( entity_updateworldspawn() );
+		Map_RefreshPrefabLayers();
 	}
 
 	globalOutputStream() << "--- LoadMapFile ---\n";
@@ -1902,6 +1974,465 @@ void SaveRegion(){
 	}
 }
 
+const char* prefab_default_dir(){
+	static CopiedString dir;
+	dir = StringStream( g_qeglobals.m_userGamePath, "models/mapobjects/" );
+	return dir.c_str();
+}
+
+void InsertPrefab(){
+	const char* filename = file_dialog( MainFrame_getWindow(), true, "Insert Prefab", prefab_default_dir(), MapFormat::Name, false, true, false );
+	if ( filename == 0 ) {
+		return;
+	}
+
+	UndoableCommand undo( "insertPrefab" );
+
+	EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "misc_prefab", false );
+	NodeSmartReference node( GlobalEntityCreator().createEntity( eclass ) );
+	Entity* entity = Node_getEntity( node );
+
+	auto cleanPath = []( const char* path ){
+		StringOutputStream stream( 1024 );
+		stream << PathCleaned( path );
+		return std::string( stream.c_str() );
+	};
+	const std::string cleanFile = cleanPath( filename );
+	std::string relative;
+	const auto tryRelative = [ & ]( const char* baseRaw ){
+		if ( !relative.empty() || string_empty( baseRaw ) ) {
+			return;
+		}
+		std::string base = cleanPath( baseRaw );
+		if ( base.empty() ) {
+			return;
+		}
+		if ( base.back() != '/' ) {
+			base += '/';
+		}
+		if ( cleanFile.size() >= base.size() && path_equal_n( cleanFile.c_str(), base.c_str(), base.size() ) ) {
+			relative = cleanFile.substr( base.size() );
+			while ( !relative.empty() && ( relative[0] == '/' || relative[0] == '\\' ) ) {
+				relative.erase( relative.begin() );
+			}
+		}
+	};
+	tryRelative( GlobalFileSystem().findRoot( filename ) );
+	tryRelative( g_qeglobals.m_userGamePath.c_str() );
+	{
+		StringOutputStream engineBase( 1024 );
+		engineBase << PathCleaned( EnginePath_get() ) << PathCleaned( basegame_get() ) << '/';
+		tryRelative( engineBase.c_str() );
+	}
+	entity->setKeyValue( "prefab", relative.empty() ? cleanFile.c_str() : relative.c_str() );
+
+	const Vector3 origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
+	char originString[64];
+	sprintf( originString, "%g %g %g", origin[0], origin[1], origin[2] );
+	entity->setKeyValue( "origin", originString );
+
+	Node_getTraversable( GlobalSceneGraph().root() )->insert( node );
+
+	scene::Path entitypath( makeReference( GlobalSceneGraph().root() ) );
+	entitypath.push( makeReference( node.get() ) );
+	scene::Instance& instance = findInstance( entitypath );
+	GlobalSelectionSystem().setSelectedAll( false );
+	Instance_setSelected( instance, true );
+	SceneChangeNotify();
+}
+
+// makebsp only handles prefabs reliably in Quake 3 brush-primitives (brushDef)
+// format, so saving a prefab always writes BP regardless of the host map format.
+bool Map_SaveSelectedAsPrefabFile( const char* filename ){
+	const EBrushType original = GlobalBrushCreator().getFormat();
+	if ( original == eBrushTypeQuake3BP ) {
+		return Map_SaveSelected( filename );
+	}
+	if ( BrushType_getTexdefType( original ) != TEXDEFTYPEID_BRUSHPRIMITIVES ) {
+		Map_Traverse_Selected( GlobalSceneGraph().root(), Convert_Brushes( BrushType_getTexdefType( original ), TEXDEFTYPEID_BRUSHPRIMITIVES ) );
+	}
+	GlobalBrushCreator().toggleFormat( eBrushTypeQuake3BP );
+	const bool saved = Map_SaveSelected( filename );
+	GlobalBrushCreator().toggleFormat( original );
+	return saved;
+}
+
+void SaveSelectedAsPrefab(){
+	const char* filename = file_dialog( MainFrame_getWindow(), false, "Save Selection as Prefab", prefab_default_dir(), MapFormat::Name, false, false, true );
+	if ( filename != 0 ) {
+		Map_SaveSelectedAsPrefabFile( filename );
+	}
+}
+
+class ReloadPrefabsWalker : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		Entity* entity = Node_getEntity( path.top().get() );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+			CopiedString prefab( entity->getKeyValue( "prefab" ) );
+			if ( !prefab.empty() ) {
+				entity->setKeyValue( "prefab", "" );
+				entity->setKeyValue( "prefab", prefab.c_str() );
+			}
+		}
+		return true;
+	}
+};
+
+void ReloadPrefabs(){
+	GlobalSceneGraph().traverse( ReloadPrefabsWalker() );
+	SceneChangeNotify();
+}
+
+namespace
+{
+
+class PrefabDirectChildren : public scene::Traversable::Walker
+{
+public:
+	std::vector<scene::Node*> m_nodes;
+	bool pre( scene::Node& node ) const override {
+		const_cast<PrefabDirectChildren*>( this )->m_nodes.push_back( &node );
+		return false;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+class PrefabBakeUnmarkWalker : public scene::Traversable::Walker
+{
+	Layer* m_layer;
+public:
+	explicit PrefabBakeUnmarkWalker( Layer* layer ) : m_layer( layer ){
+	}
+	bool pre( scene::Node& node ) const override {
+		node.disable( scene::Node::ePrefabContent );
+		node.m_layer = m_layer;
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+			return false; // shared model-resource children must not be changed
+		}
+		return true;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+class PrefabBakeTransformPrimitives : public scene::Traversable::Walker
+{
+	Matrix4 m_matrix;
+public:
+	explicit PrefabBakeTransformPrimitives( const Matrix4& matrix ) : m_matrix( matrix ){
+	}
+	bool pre( scene::Node& node ) const override {
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+			return false;
+		}
+		if ( Brush* brush = Node_getBrush( node ) ) {
+			brush->transform( m_matrix );
+		}
+		else if ( Patch* patch = Node_getPatch( node ) ) {
+			patch->transform( m_matrix );
+		}
+		return true;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+inline bool prefab_read_vector3( const Entity& entity, const char* key, Vector3& out ){
+	const char* value = entity.getKeyValue( key );
+	if ( string_empty( value ) ) {
+		return false;
+	}
+	return string_parse_vector3( value, out );
+}
+
+inline Vector3 prefab_entity_euler( const Entity& entity ){
+	Vector3 euler( 0, 0, 0 );
+	if ( entity.hasKeyValue( "angles" ) ) {
+		Vector3 angles( 0, 0, 0 );
+		if ( string_parse_vector3( entity.getKeyValue( "angles" ), angles ) ) {
+			euler = Vector3( angles[2], angles[0], angles[1] ); // internal euler xyz = roll, pitch, yaw
+		}
+	}
+	else if ( entity.hasKeyValue( "angle" ) ) {
+		float yaw = 0;
+		if ( string_parse_float( entity.getKeyValue( "angle" ), yaw ) ) {
+			euler = Vector3( 0, 0, yaw );
+		}
+	}
+	return euler;
+}
+
+inline void prefab_write_angles( Entity& entity, const Vector3& euler ){
+	Vector3 angles( euler[1], euler[2], euler[0] );
+	if ( angles[0] == 0 && angles[1] == 0 ) {
+		char value[32];
+		sprintf( value, "%g", angles[2] );
+		entity.setKeyValue( "angles", "" );
+		entity.setKeyValue( "angle", value );
+	}
+	else {
+		char value[96];
+		sprintf( value, "%g %g %g", angles[0], angles[1], angles[2] );
+		entity.setKeyValue( "angle", "" );
+		entity.setKeyValue( "angles", value );
+	}
+}
+
+inline Matrix4 prefab_outer_rotation_and_scale( const Matrix4& outer, float& uniformScale ){
+	const Vector3 x = outer.x().vec3();
+	uniformScale = vector3_length( x );
+	Matrix4 rot = outer;
+	rot.t() = Vector4( 0, 0, 0, 1 );
+	if ( uniformScale > 0 ) {
+		rot.x().vec3() /= uniformScale;
+		rot.y().vec3() /= uniformScale;
+		rot.z().vec3() /= uniformScale;
+	}
+	return rot;
+}
+
+inline Matrix4 prefab_transform_from_euler_scale( const Matrix4& outer, const Entity& entity ){
+	Vector3 origin( 0, 0, 0 );
+	prefab_read_vector3( entity, "origin", origin );
+	const Vector3 euler = prefab_entity_euler( entity );
+	Vector3 scale( 1, 1, 1 );
+	Vector3 scaleVec( 1, 1, 1 );
+	if ( entity.hasKeyValue( "modelscale_vec" ) && string_parse_vector3( entity.getKeyValue( "modelscale_vec" ), scaleVec )
+	  && scaleVec[0] != 0 && scaleVec[1] != 0 && scaleVec[2] != 0 ) {
+		scale = scaleVec;
+	}
+	else {
+		float uniform = 1;
+		if ( string_parse_float( entity.getKeyValue( "modelscale" ), uniform ) && uniform != 0 ) {
+			scale = Vector3( uniform, uniform, uniform );
+		}
+	}
+	Matrix4 inner = g_matrix4_identity;
+	matrix4_translate_by_vec3( inner, origin );
+	matrix4_rotate_by_euler_xyz_degrees( inner, euler );
+	matrix4_scale_by_vec3( inner, scale );
+	return matrix4_multiplied_by_matrix4( outer, inner );
+}
+
+void prefab_bake_misc_model( Entity& entity, const Matrix4& outer, const Matrix4& outerRot, float outerScale ){
+	// Original inner values.
+	Vector3 origin( 0, 0, 0 );
+	prefab_read_vector3( entity, "origin", origin );
+	const Vector3 innerEuler = prefab_entity_euler( entity );
+	Vector3 scale( 1, 1, 1 );
+	Vector3 scaleVec( 1, 1, 1 );
+	if ( entity.hasKeyValue( "modelscale_vec" ) && string_parse_vector3( entity.getKeyValue( "modelscale_vec" ), scaleVec )
+	  && scaleVec[0] != 0 && scaleVec[1] != 0 && scaleVec[2] != 0 ) {
+		scale = scaleVec;
+	}
+	else {
+		float uniform = 1;
+		if ( string_parse_float( entity.getKeyValue( "modelscale" ), uniform ) && uniform != 0 ) {
+			scale = Vector3( uniform, uniform, uniform );
+		}
+	}
+
+	const Vector3 newOrigin = matrix4_transformed_point( outer, origin );
+	const Matrix4 innerRot = matrix4_rotation_for_euler_xyz_degrees( innerEuler );
+	const Matrix4 newRot = matrix4_multiplied_by_matrix4( outerRot, innerRot );
+	const Vector3 newScale( scale[0] * outerScale, scale[1] * outerScale, scale[2] * outerScale );
+
+	char buffer[128];
+	sprintf( buffer, "%g %g %g", newOrigin[0], newOrigin[1], newOrigin[2] );
+	entity.setKeyValue( "origin", buffer );
+	prefab_write_angles( entity, matrix4_get_rotation_euler_xyz_degrees( newRot ) );
+
+	if ( newScale[0] == newScale[1] && newScale[0] == newScale[2] ) {
+		sprintf( buffer, "%g", newScale[0] );
+		entity.setKeyValue( "modelscale_vec", "" );
+		entity.setKeyValue( "modelscale", buffer );
+	}
+	else {
+		sprintf( buffer, "%g %g %g", newScale[0], newScale[1], newScale[2] );
+		entity.setKeyValue( "modelscale", "" );
+		entity.setKeyValue( "modelscale_vec", buffer );
+	}
+}
+
+void prefab_bake_point_transform( Entity& entity, const Matrix4& outer, const Matrix4& outerRot, float outerScale ){
+	Vector3 origin( 0, 0, 0 );
+	if ( prefab_read_vector3( entity, "origin", origin ) ) {
+		const Vector3 newOrigin = matrix4_transformed_point( outer, origin );
+		char buffer[128];
+		sprintf( buffer, "%g %g %g", newOrigin[0], newOrigin[1], newOrigin[2] );
+		entity.setKeyValue( "origin", buffer );
+	}
+	if ( entity.hasKeyValue( "angles" ) || entity.hasKeyValue( "angle" ) ) {
+		const Vector3 innerEuler = prefab_entity_euler( entity );
+		const Matrix4 newRot = matrix4_multiplied_by_matrix4( outerRot, matrix4_rotation_for_euler_xyz_degrees( innerEuler ) );
+		prefab_write_angles( entity, matrix4_get_rotation_euler_xyz_degrees( newRot ) );
+	}
+	if ( outerScale != 1 ) {
+		static const char* const lengthKeys[] = { "distance", "depth", "width", "height", "tracking", "radius", "nudge", "prestep", "cutoff", "scale" };
+		for ( const char* key : lengthKeys ) {
+			const char* value = entity.getKeyValue( key );
+			float number = 0;
+			if ( !string_empty( value ) && string_parse_float( value, number ) ) {
+				char buffer[64];
+				sprintf( buffer, "%g", number * outerScale );
+				entity.setKeyValue( key, buffer );
+			}
+		}
+	}
+}
+
+class CollectSelectedPrefabs : public SelectionSystem::Visitor
+{
+public:
+	std::vector<scene::Node*> m_nodes;
+	void visit( scene::Instance& instance ) const override {
+		scene::Node& node = instance.path().top().get();
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+			const_cast<CollectSelectedPrefabs*>( this )->m_nodes.push_back( &node );
+		}
+	}
+};
+
+void selectConvertedNode( scene::Node& node ){
+	if ( scene::Instantiable* instantiable = Node_getInstantiable( node ) ) {
+		class Visitor : public scene::Instantiable::Visitor
+		{
+		public:
+			void visit( scene::Instance& instance ) const override {
+				Instance_setSelected( instance, true );
+			}
+		};
+		instantiable->forEachInstance( Visitor() );
+	}
+}
+
+} // namespace
+
+void ConvertSelectedPrefabsToPrimitives(){
+	CollectSelectedPrefabs collector;
+	GlobalSelectionSystem().foreachSelected( collector );
+	if ( collector.m_nodes.empty() ) {
+		return;
+	}
+
+	UndoableCommand undo( "convertPrefabToPrimitives" );
+
+	std::vector<scene::Node*> prefabNodes = collector.m_nodes;
+	GlobalSelectionSystem().setSelectedAll( false );
+
+	scene::Node* world = Map_FindWorldspawn( g_map );
+	scene::Traversable* rootTraverse = Node_getTraversable( GlobalSceneGraph().root() );
+	if ( world == nullptr || rootTraverse == nullptr ) {
+		return;
+	}
+	scene::Traversable* worldTraverse = Node_getTraversable( *world );
+	if ( worldTraverse == nullptr ) {
+		return;
+	}
+
+	for ( scene::Node* prefabNodePtr : prefabNodes ) {
+		NodeSmartReference prefabRef( *prefabNodePtr );
+		scene::Node& prefabNode = *prefabNodePtr;
+		Entity* prefabEntity = Node_getEntity( prefabNode );
+		if ( prefabEntity == nullptr ) {
+			continue;
+		}
+
+		scene::Instance* prefabInstance = nullptr;
+		{
+			scene::Path path( makeReference( GlobalSceneGraph().root() ) );
+			path.push( makeReference( prefabNode ) );
+			prefabInstance = GlobalSceneGraph().find( path );
+		}
+		if ( prefabInstance == nullptr ) {
+			continue;
+		}
+		const Matrix4 outer = prefabInstance->localToWorld();
+		float outerScale = 1;
+		const Matrix4 outerRot = prefab_outer_rotation_and_scale( outer, outerScale );
+		Layer* layer = prefabNode.m_layer;
+
+		scene::Traversable* prefabTraverse = Node_getTraversable( prefabNode );
+		if ( prefabTraverse == nullptr ) {
+			continue;
+		}
+		PrefabDirectChildren prefabChildren;
+		prefabTraverse->traverse( prefabChildren );
+		if ( prefabChildren.m_nodes.empty() ) {
+			continue;
+		}
+		scene::Node& fragmentRoot = *prefabChildren.m_nodes.front();
+		scene::Traversable* fragmentTraverse = Node_getTraversable( fragmentRoot );
+		if ( fragmentTraverse == nullptr ) {
+			continue;
+		}
+
+		PrefabDirectChildren contentChildren;
+		fragmentTraverse->traverse( contentChildren );
+
+		std::vector<scene::Node*> converted;
+		for ( scene::Node* childPtr : contentChildren.m_nodes ) {
+			NodeSmartReference childRef( *childPtr );
+			scene::Node& child = *childPtr;
+			// Erase while still flagged so the entity list skips removing rows that were never inserted.
+			fragmentTraverse->erase( child );
+			// Unmark only after detaching, then reinsert into the host scene so the entity list
+			// receives the converted nodes normally.
+			PrefabBakeUnmarkWalker unmark( layer );
+			Node_traverseSubgraph( child, unmark );
+
+			Entity* entity = Node_getEntity( child );
+			if ( entity == nullptr ) {
+				// Top-level primitive from prefab worldspawn.
+				PrefabBakeTransformPrimitives transform( outer );
+				Node_traverseSubgraph( child, transform );
+				worldTraverse->insert( child );
+			}
+			else {
+				const char* classname = entity->getClassName();
+				if ( string_equal( classname, "misc_model" ) ) {
+					prefab_bake_misc_model( *entity, outer, outerRot, outerScale );
+				}
+				else if ( string_equal( classname, "misc_decal" ) || string_equal( classname, "misc_text_decal" )
+				       || string_equal( classname, "target_position" ) || string_equal( classname, "info_notnull" ) ) {
+					prefab_bake_point_transform( *entity, outer, outerRot, outerScale );
+				}
+				else {
+					Vector3 origin( 0, 0, 0 );
+					prefab_read_vector3( *entity, "origin", origin );
+					Matrix4 matrix = outer;
+					if ( origin != g_vector3_identity ) {
+						Matrix4 inner = g_matrix4_identity;
+						matrix4_translate_by_vec3( inner, origin );
+						matrix = matrix4_multiplied_by_matrix4( outer, inner );
+						entity->setKeyValue( "origin", "" );
+					}
+					PrefabBakeTransformPrimitives transform( matrix );
+					if ( scene::Traversable* trav = Node_getTraversable( child ) ) {
+						trav->traverse( transform );
+					}
+				}
+				child.m_layer = layer;
+				rootTraverse->insert( child );
+			}
+			converted.push_back( &child );
+		}
+
+		rootTraverse->erase( prefabNode );
+
+		for ( scene::Node* node : converted ) {
+			selectConvertedNode( *node );
+		}
+	}
+	SceneChangeNotify();
+}
+
 
 void RegionOff(){
 	Map_RegionOff();
@@ -2429,6 +2960,10 @@ void Map_Construct(){
 	GlobalCommands_insert( "NewMap", makeCallbackF( NewMap ) );
 	GlobalCommands_insert( "OpenMap", makeCallbackF( OpenMap ), QKeySequence( "Ctrl+O" ) );
 	GlobalCommands_insert( "ImportMap", makeCallbackF( ImportMap ) );
+	GlobalCommands_insert( "InsertPrefab", makeCallbackF( InsertPrefab ) );
+	GlobalCommands_insert( "SaveSelectedAsPrefab", makeCallbackF( SaveSelectedAsPrefab ) );
+	GlobalCommands_insert( "ReloadPrefabs", makeCallbackF( ReloadPrefabs ) );
+	GlobalCommands_insert( "ConvertPrefabToPrimitives", makeCallbackF( ConvertSelectedPrefabsToPrimitives ) );
 	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), QKeySequence( "Ctrl+S" ) );
 	GlobalCommands_insert( "SaveMapAs", makeCallbackF( SaveMapAs ) );
 	GlobalCommands_insert( "SaveSelected", makeCallbackF( ExportMap ) );

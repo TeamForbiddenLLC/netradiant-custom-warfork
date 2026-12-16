@@ -55,6 +55,10 @@ public:
 	}
 
 	void updateFiltered() override {
+		if ( m_node.excluded( scene::Node::ePrefabContent ) ) {
+			m_node.disable( scene::Node::eFiltered );
+			return;
+		}
 		if ( entity_filtered( m_entity ) ) {
 			m_node.enable( scene::Node::eFiltered );
 		}

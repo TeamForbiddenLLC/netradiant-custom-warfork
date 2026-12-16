@@ -1554,6 +1554,18 @@ Does the same thing as info_teleport_destination
 Supported gametype values: Bomb and Defuse: bomb, Clan Arena: ca, Capture the Flag: ctf, Capture the Flag Tactics: ctftactics, Duel Arena: da, Deathmatch: dm, Tournament: duel, Free for All: ffa, Headhunt: headhunt, Race: race, Rekt: rekt, Team Deathmatch: tdm, Tutorial: tutorial.
   </point>
 
+  <point name="misc_prefab" color="1 .5 .25" box="-16 -16 -16 16 16 16">
+Editor-only prefab instance. References a standard .map file under the game directory and displays its geometry as a single unit. Only the reference and transform keys are saved in the host map; open the referenced map to edit the prefab, then use Reload Prefabs.
+-------- KEYS --------
+<string key="prefab" name="Prefab Map">Path to the prefab .map source, relative to the game directory (for example maps/prefabs/foo.map).</string>
+<real3 key="origin" name="World Origin">Base translation/position of the prefab (X Y Z).</real3>
+<angle key="angle" name="Yaw Angle">Yaw angle, used only when angles is 0 0 0.</angle>
+<angles key="angles" name="Pitch Yaw Roll">Prefab orientation in PITCH YAW ROLL.</angles>
+<string key="modelscale" name="Scale">Positive uniform scale factor applied to the whole prefab (default 1).</string>
+-------- NOTES --------
+The prefab source is filtered on import to compiler-only content (worldspawn brushes/patches, func_group, func_trisoup, func_light, func_trim, _decal, misc_model, misc_decal, misc_text_decal, and internal aim markers); other entity classes are skipped with a warning and all-caulk brushes are dropped. Kept entity keys are preserved except killtarget/targetN, and compiler-relevant names (targetname, target, modelgroup, decalgroup and smoothgroup) are namespaced per prefab instance so multiple instances never leak into each other. Prefab contents are immutable in the host map.
+  </point>
+
   <point name="misc_model" color="1 .5 .25" box="-16 -16 -16 16 16 16">
 Compiler-only model instance: makebsp bakes the model into the BSP at compile time. Supported formats: md3, iqm, md5mesh, obj, 3ds, ase, fbx, gltf, glb, lwo.
 -------- KEYS --------

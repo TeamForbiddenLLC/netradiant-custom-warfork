@@ -26,6 +26,8 @@
 #include "iselection.h"
 #include "cullable.h"
 #include "scenelib.h"
+#include "ientity.h"
+#include "eclasslib.h"
 #include "math/frustum.h"
 #include <vector>
 
@@ -136,6 +138,20 @@ public:
 
 		if ( Cullable_testVisible( instance, m_volume, parentVisible ) != c_volumeOutside ) {
 			Renderable* renderable = Instance_getRenderable( instance );
+			if ( renderable && Instance_isPrefabContent( instance ) && Node_isEntity( path.top() ) ) {
+				// Inner prefab entities render no names, pivots or arrows, but their geometry children still need
+				// the entity's render state (2D wireframe relies on the parent entity setting the current shader).
+				if ( Entity* entity = Node_getEntity( path.top().get() ) ) {
+					const EntityClass& eclass = entity->getEntityClass();
+					if ( m_renderer.getStyle() == Renderer::eFullMaterials ) {
+						m_renderer.SetState( eclass.m_state_fill, Renderer::eFullMaterials );
+					}
+					else {
+						m_renderer.SetState( eclass.m_state_wire, Renderer::eWireframeOnly );
+					}
+				}
+				renderable = nullptr;
+			}
 			if ( renderable ) {
 				renderable->viewChanged();
 			}

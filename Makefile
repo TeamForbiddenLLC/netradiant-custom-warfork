@@ -13,7 +13,7 @@ CFLAGS             ?=
 CXXFLAGS           ?=
 CPPFLAGS           ?=
 LIBS               ?=
-RADIANT_ABOUTMSG   ?= NetRadiant-make is a fork of NetRadiant-Custom, tailored for makebsp/makelight workflows.
+RADIANT_ABOUTMSG   ?= MakeRadiant is a fork of NetRadiant-Custom, tailored for makebsp/makelight workflows.
 
 # warning: this directory may NOT contain any files other than the ones written by this Makefile!
 # NEVER SET THIS TO A SYSTEM WIDE "bin" DIRECTORY!
@@ -931,6 +931,8 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/plugin.o \
 	radiant/plugintoolbar.o \
 	radiant/points.o \
+	radiant/prefab.o \
+	radiant/prefab_test.o \
 	radiant/preferencedictionary.o \
 	radiant/preferences.o \
 	radiant/qe3.o \
@@ -1050,6 +1052,7 @@ $(INSTALLDIR)/modules/entity.$(DLL): \
 	plugins/entity/namedentity.o \
 	plugins/entity/origin.o \
 	plugins/entity/plugin.o \
+	plugins/entity/prefab.o \
 	plugins/entity/rotation.o \
 	plugins/entity/scale.o \
 	plugins/entity/skincache.o \
