@@ -177,17 +177,23 @@ private:
 	void traverse_subgraph( const Walker& walker, InstanceMap::iterator i ){
 		Stack<InstanceMap::iterator> stack;
 		if ( i != m_instances.end() ) {
-			const std::size_t startSize = ( *i ).first.get().size();
+			const std::ptrdiff_t startSize = static_cast<std::ptrdiff_t>( ( *i ).first.get().size() );
+			// Depth of the current path relative to the traversal start, +1. Use signed arithmetic:
+			// encountering a sibling of an ancestor (path shorter than startSize - 1) must stop the
+			// traversal instead of underflowing size_t and absorbing unrelated later siblings.
+			const auto relativeDepth = [startSize]( const scene::Path& path ){
+				return static_cast<std::ptrdiff_t>( path.size() ) - startSize + 1;
+			};
 			do
 			{
 				if ( i != m_instances.end()
-				     && stack.size() < ( ( *i ).first.get().size() - startSize + 1 ) ) {
+				     && static_cast<std::ptrdiff_t>( stack.size() ) < relativeDepth( ( *i ).first.get() ) ) {
 					stack.push( i );
 					++i;
 					if ( !pre( walker, stack.top() ) ) {
 						// skip subgraph
 						while ( i != m_instances.end()
-						        && stack.size() < ( ( *i ).first.get().size() - startSize + 1 ) )
+						        && static_cast<std::ptrdiff_t>( stack.size() ) < relativeDepth( ( *i ).first.get() ) )
 						{
 							++i;
 						}
@@ -220,11 +226,15 @@ class SceneGraphObserver : public scene::Instantiable::Observer
 public:
 	void insert( scene::Instance* instance ) override {
 		g_sceneGraph->sceneChanged();
-		graph_tree_model_insert( g_tree_model, *instance );
+		if ( !Instance_isPrefabContent( *instance ) ) {
+			graph_tree_model_insert( g_tree_model, *instance );
+		}
 	}
 	void erase( scene::Instance* instance ) override {
 		g_sceneGraph->sceneChanged();
-		graph_tree_model_erase( g_tree_model, *instance );
+		if ( !Instance_isPrefabContent( *instance ) ) {
+			graph_tree_model_erase( g_tree_model, *instance );
+		}
 	}
 };
 

@@ -188,6 +188,7 @@ public:
 		eFiltered = 1 << 1,
 		eExcluded = 1 << 2,
 		eLayerHidden = 1 << 3,
+		ePrefabContent = 1 << 4,
 	};
 
 	class Symbiot
@@ -247,7 +248,7 @@ public:
 		m_state &= ~state;
 	}
 	bool visible() const {
-		return m_state == eVisible;
+		return ( m_state & ~ePrefabContent ) == eVisible;
 	}
 	bool excluded( unsigned int state ) const {
 		return ( m_state & state ) != 0;
@@ -417,6 +418,10 @@ inline bool Node_isPrimitive( scene::Node& node ){
 #endif
 }
 
+inline bool Node_isPrefabContent( const scene::Node& node ){
+	return node.excluded( scene::Node::ePrefabContent );
+}
+
 class ParentBrushes : public scene::Traversable::Walker
 {
 	scene::Node& m_parent;
@@ -455,6 +460,9 @@ public:
 };
 
 inline bool node_is_group( scene::Node& node ){
+	if ( node.excluded( scene::Node::ePrefabContent ) ) {
+		return false;
+	}
 	scene::Traversable* traversable = Node_getTraversable( node );
 	if ( traversable != 0 ) {
 		bool hasBrushes = false;
@@ -845,10 +853,26 @@ public:
 	}
 };
 
+inline bool Instance_isPrefabContent( const scene::Instance& instance ){
+	const scene::Path& path = instance.path();
+	for ( scene::Path::const_iterator i = path.begin(); i != path.end(); ++i ) {
+		if ( Node_isPrefabContent( ( *i ).get() ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
 inline Selectable* Instance_getSelectable( scene::Instance& instance ){
+	if ( Instance_isPrefabContent( instance ) ) {
+		return nullptr;
+	}
 	return InstanceTypeCast<Selectable>::cast( instance );
 }
 inline const Selectable* Instance_getSelectable( const scene::Instance& instance ){
+	if ( Instance_isPrefabContent( instance ) ) {
+		return nullptr;
+	}
 	return InstanceTypeCast<Selectable>::cast( instance );
 }
 

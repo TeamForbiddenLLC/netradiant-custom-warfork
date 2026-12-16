@@ -38,6 +38,7 @@
 
 
 #include "miscmodel.h"
+#include "prefab.h"
 #include "light.h"
 #include "group.h"
 #include "eclassmodel.h"
@@ -51,6 +52,9 @@
 EGameType g_gameType;
 
 inline scene::Node& entity_for_eclass( EntityClass* eclass ){
+	if ( string_equal( eclass->name(), "misc_prefab" ) ) {
+		return New_Prefab( eclass );
+	}
 	if ( eclass->miscmodel_is ) {
 		return New_MiscModel( eclass );
 	}

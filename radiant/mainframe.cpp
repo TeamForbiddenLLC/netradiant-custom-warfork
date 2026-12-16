@@ -892,6 +892,10 @@ void create_file_menu( QMenuBar *menubar ){
 	create_menu_item_with_mnemonic( menu, "Save &as...", "SaveMapAs" );
 	create_menu_item_with_mnemonic( menu, "Save s&elected...", "SaveSelected" );
 	create_menu_item_with_mnemonic( menu, "Save re&gion...", "SaveRegion" );
+	create_menu_item_with_mnemonic( menu, "Save Selected as Pre&fab...", "SaveSelectedAsPrefab" );
+	menu->addSeparator();
+	create_menu_item_with_mnemonic( menu, "&Insert Prefab...", "InsertPrefab" );
+	create_menu_item_with_mnemonic( menu, "&Reload Prefabs", "ReloadPrefabs" );
 	menu->addSeparator();
 	create_menu_item_with_mnemonic( menu, "&Pointfile", "TogglePointfile" );
 	menu->addSeparator();

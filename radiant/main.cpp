@@ -79,6 +79,7 @@
 #include "console.h"
 #include "texwindow.h"
 #include "map.h"
+#include "prefab_test.h"
 #include "mainframe.h"
 #include "commands.h"
 #include "preferences.h"
@@ -411,6 +412,13 @@ int main( int argc, char* argv[] ){
 	// QGuiApplication::setHighDpiScaleFactorRoundingPolicy( Qt::HighDpiScaleFactorRoundingPolicy::PassThrough );
 	QCoreApplication::setAttribute( Qt::AA_UseHighDpiPixmaps );
 
+	const char* prefabTestReport = nullptr;
+	for ( int i = 1; i + 1 < argc; ++i ) {
+		if ( strcmp( argv[i], "-prefabtest" ) == 0 ) {
+			prefabTestReport = argv[i + 1];
+		}
+	}
+
 	QApplication qapplication( argc, argv );
 	setlocale( LC_NUMERIC, "C" );
 	qInstallMessageHandler( qute_messageHandler );
@@ -467,9 +475,16 @@ int main( int argc, char* argv[] ){
 		Map_New();
 	}
 
+	int exitCode = EXIT_SUCCESS;
+	if ( prefabTestReport != nullptr ) {
+		exitCode = Prefab_RunSelfTest( prefabTestReport );
+	}
+
 	remove_local_pid();
 
-	QApplication::exec();
+	if ( prefabTestReport == nullptr ) {
+		QApplication::exec();
+	}
 
 	Map_Free();
 
@@ -487,5 +502,5 @@ int main( int argc, char* argv[] ){
 	// close the log file if any
 	Sys_LogFile( false );
 
-	return EXIT_SUCCESS;
+	return exitCode;
 }

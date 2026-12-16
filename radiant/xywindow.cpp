@@ -883,6 +883,25 @@ static bool contextMenu_hasShaderTarget(){
 	return Scene_countSelectedBrushes( GlobalSceneGraph() ) != 0 || !g_SelectedFaceInstances.empty();
 }
 
+static bool contextMenu_hasSelectedPrefab(){
+	bool found = false;
+	class Visitor : public SelectionSystem::Visitor
+	{
+		bool& m_found;
+	public:
+		explicit Visitor( bool& found ) : m_found( found ){
+		}
+		void visit( scene::Instance& instance ) const override {
+			Entity* entity = Node_getEntity( instance.path().top().get() );
+			if ( entity != 0 && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+				m_found = true;
+			}
+		}
+	};
+	GlobalSelectionSystem().foreachSelected( Visitor( found ) );
+	return found;
+}
+
 static bool contextMenu_hasSingleSelectedShader(){
 	CopiedString found;
 	bool has = false;
@@ -964,18 +983,21 @@ void XYWnd::constructContextMenu(){
 		}
 	} );
 
+	QAction* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
 	QAction* brushCommandsSeparator = m_mnuDrop->addSeparator();
-	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, brushCommandsSeparator](){
+	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, brushCommandsSeparator](){
 		const bool hasBrush = contextMenu_hasSelectedBrush();
 		const bool hasShaderTarget = contextMenu_hasShaderTarget();
 		const bool hasSingleShader = contextMenu_hasSingleSelectedShader();
+		const bool hasPrefab = contextMenu_hasSelectedPrefab();
 		makeDetail->setVisible( hasBrush );
 		makeStructural->setVisible( hasBrush );
 		caulkSelection->setVisible( hasShaderTarget );
 		copyTexture->setVisible( hasShaderTarget );
 		pasteTexture->setVisible( hasShaderTarget );
 		openShader->setVisible( hasSingleShader );
-		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget );
+		convertPrefab->setVisible( hasPrefab );
+		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPrefab );
 	} );
 
 	QMenu* displayMenu = new QMenu( "Display", m_mnuDrop );

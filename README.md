@@ -2,7 +2,7 @@
 <tr>
 <td>
 
-<strong>NetRadiant-make</strong> — fork of NetRadiant-Custom, tailored for makebsp/makelight workflows.
+<strong>MakeRadiant</strong> — fork of NetRadiant-Custom, tailored for makebsp/makelight workflows.
 
 <strong>Changes:</strong>
 <ul>

@@ -2126,6 +2126,9 @@ public:
 		: m_selector( selector ), m_test( test ), m_mode( mode ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
 		ComponentSelectionTestable* componentSelectionTestable = Instance_getComponentSelectionTestable( instance );
 		if ( componentSelectionTestable ) {
 			componentSelectionTestable->testSelectComponents( m_selector, m_test, m_mode );
@@ -2146,6 +2149,9 @@ public:
 		: m_selector( selector ), m_test( test ), m_mode( mode ){
 	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
 		if ( Instance_isSelected( instance ) ) {
 			ComponentSelectionTestable* componentSelectionTestable = Instance_getComponentSelectionTestable( instance );
 			if ( componentSelectionTestable ) {
@@ -2208,6 +2214,9 @@ class FreezeTransforms : public scene::Graph::Walker
 {
 public:
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
 		TransformNode* transformNode = Node_getTransformNode( path.top() );
 		if ( transformNode != 0 ) {
 			Transformable* transform = Instance_getTransformable( instance );
@@ -2294,7 +2303,7 @@ public:
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
 		const auto getBounds = [&]() -> AABB {
 			if( Entity* entity = Node_getEntity( path.top() ) ){
-				if ( const EntityClass& eclass = entity->getEntityClass(); eclass.fixedsize && !eclass.miscmodel_is ) {
+				if ( const EntityClass& eclass = entity->getEntityClass(); eclass.fixedsize && !eclass.miscmodel_is && !string_equal( entity->getClassName(), "misc_prefab" ) ) {
 					Editable* editable = Node_getEditable( path.top() );
 					const Vector3 origin = editable != 0
 						? matrix4_multiplied_by_matrix4( instance.localToWorld(), editable->getLocalPivot() ).t().vec3()
@@ -2314,6 +2323,7 @@ public:
 inline AABB Instance_getPivotBounds( scene::Instance& instance ){
 	Entity* entity = Node_getEntity( instance.path().top() );
 	if ( entity != 0 && !entity->getEntityClass().miscmodel_is
+	     && !string_equal( entity->getClassName(), "misc_prefab" )
 	     && ( entity->getEntityClass().fixedsize
 	          || !node_is_group( instance.path().top() ) ) ) {
 		Editable* editable = Node_getEditable( instance.path().top() );

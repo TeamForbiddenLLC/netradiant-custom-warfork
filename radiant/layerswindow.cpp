@@ -72,7 +72,9 @@ public:
 	}
 	void visit( scene::Instance& instance ) const override {
 		scene::Node& node = instance.path().top().get();
-		if( Entity *entity = Node_getEntity( node ); entity == nullptr || !entity->isContainer() )
+		if( Entity *entity = Node_getEntity( node ); entity != nullptr && string_equal( entity->getClassName(), "misc_prefab" ) )
+			Prefab_SetLayerCascade( node, m_layer );
+		else if( entity == nullptr || !entity->isContainer() )
 			node.m_layer = m_layer;
 	}
 };

@@ -104,6 +104,10 @@ public:
 	bool pre( scene::Node& node ) const override {
 		m_stack.push( false );
 
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
+			return false;
+		}
+
 		if ( Node_isTriSoup( node ) ) {
 			return true; // temporary primitive: nothing is serialized yet
 		}
