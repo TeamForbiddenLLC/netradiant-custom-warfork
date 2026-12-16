@@ -122,6 +122,8 @@ If you see this, the currently selected brush is not part of an entity.
 <color key="_color" name="Ambient Color">Global ambient color (default 1 1 1). Legacy unprefixed color is also accepted by makebsp.</color>
 <color key="ambient_sky" name="Sky Ambient Color">Sky-facing ambient color; overrides color for upward surfaces.</color>
 <worldspawnShadingModel key="shading" name="Angular Shading Model" value="halflambert">Global angular shading model. Valid values: halflambert (Warfork default), lambert, quadratic, doublequadratic, unreal.</worldspawnShadingModel>
+<real key="shading_softbias" name="Shading Soft Bias">Soft bias for the shading model's terminator wrap, 0.0 to 1.0. Higher values wrap light around back-facing geometry (softer terminator). Defaults to the shading model's built-in default (0.15 for lambert/quadratic/doublequadratic/unreal, 0.25 for halflambert); explicitly set values are preserved when the shading model is overridden by CLI or game profile.</real>
+<real key="sunshading_softbias" name="Sun Shading Soft Bias">Soft bias specifically for the sun's terminator wrap, 0.0 to 1.0. Defaults to the shading model's built-in default, like shading_softbias, but can be tuned independently.</real>
 <lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Global distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
 <exposureFilter key="exposurefilter" name="Exposure Filter" value="reinhard">Global tonemapping exposure filter. Valid values: softknee, reinhard (Warfork default), filmic, linear. Alias: off.</exposureFilter>
 <real key="saturation" name="Saturation">Global lightmap saturation multiplier (Warfork default 1.5).</real>
@@ -131,6 +133,11 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="backsplashspot" name="Spot Backsplash">Default spotlight backsplash fraction (0..1).</real>
 <real key="backsplashsurface" name="Surface Backsplash">Default surface-light backsplash fraction (0..1).</real>
 <texture key="haloshader" name="Default Halo Shader">Default light halo shader (halo); "none" or "0" disables.</texture>
+-------- GLSL FOG KEYS --------
+<string key="fog" name="Fog">Atmospheric world fog (alias _fog; also needs r_fog 1). Format: fog_dist r g b [mindist]. fog_dist is the distance in world units at which fog is about 95% opaque; r g b is the fog color (float 0..1 per channel); optional mindist is the distance fog starts ramping in (default 0). Without this key no fog is drawn.</string>
+<string key="fog_height" name="Fog Height Band">Height-banded fog (alias _fog_height). Format: z_clear z_full. Fog is fully transparent at height z_clear and fully opaque at z_full. z_clear &lt; z_full makes a cloud deck above the band (for example "0 256"); z_clear &gt; z_full makes ground mist below it (for example "256 0").</string>
+<string key="fog_sun" name="Fog Sun Glow">Directional sun glow through fog (alias _fog_sun). Format: dir_x dir_y dir_z r g b intensity exponent. dir is the sun direction (normalized by the engine), r g b the glow color (float 0..1), intensity the glow strength (default 1.5) and exponent the glow falloff/power (minimum 1, default 16); intensity and exponent are optional.</string>
+<string key="fog_sky" name="Fog Sky Tint">Sky horizon fog tint (alias _fog_sky). Format: horizon_bias horizon_scale zenith_falloff. Keeps sun haze near the horizon instead of tinting the whole sky when looking up: horizon_bias is the amount of fog mixed in at the horizon (default 0.05), horizon_scale widens/narrows the horizon band (default 2), zenith_falloff controls how quickly the tint fades toward the zenith (default 3). Supplying at least horizon_bias enables the effect.</string>
 -------- AMBIENT OCCLUSION / LIGHTGRID KEYS --------
 <real key="ambient_testradius" name="AO Test Radius">Occlusion test radius in world units (Warfork default 320, min 32).</real>
 <real key="ambient_gatheradius" name="AO Gather Radius">Light-probe gather radius (Warfork default 900, min 32).</real>

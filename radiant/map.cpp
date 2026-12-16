@@ -1976,7 +1976,8 @@ void SaveRegion(){
 
 const char* prefab_default_dir(){
 	static CopiedString dir;
-	dir = StringStream( g_qeglobals.m_userGamePath, "models/mapobjects/" );
+	dir = StringStream( g_qeglobals.m_userGamePath, "prefabs/" );
+	Q_mkdir( dir.c_str() );
 	return dir.c_str();
 }
 
