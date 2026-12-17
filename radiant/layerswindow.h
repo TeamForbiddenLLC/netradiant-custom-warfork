@@ -21,8 +21,13 @@
 
 #pragma once
 
+class QWidget;
+class QMenu;
+
 class QWidget* LayersBrowser_constructWindow( QWidget* toplevel );
 void LayersBrowser_destroyWindow();
+
+QMenu* LayersBrowser_createMoveSelectionMenu( QMenu* parent );
 
 void Layers_registerCommands();
 void Layers_registerShortcuts();

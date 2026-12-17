@@ -68,6 +68,7 @@
 #include "entity.h"
 #include "camwindow.h"
 #include "filterbar.h"
+#include "layerswindow.h"
 #include "mainframe.h"
 #include "map.h"
 #include "preferences.h"
@@ -985,7 +986,9 @@ void XYWnd::constructContextMenu(){
 
 	QAction* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
 	QAction* brushCommandsSeparator = m_mnuDrop->addSeparator();
-	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, brushCommandsSeparator](){
+	QMenu* moveToLayerMenu = LayersBrowser_createMoveSelectionMenu( m_mnuDrop );
+	m_mnuDrop->addMenu( moveToLayerMenu );
+	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, brushCommandsSeparator, moveToLayerMenu](){
 		const bool hasBrush = contextMenu_hasSelectedBrush();
 		const bool hasShaderTarget = contextMenu_hasShaderTarget();
 		const bool hasSingleShader = contextMenu_hasSingleSelectedShader();
@@ -998,6 +1001,7 @@ void XYWnd::constructContextMenu(){
 		openShader->setVisible( hasSingleShader );
 		convertPrefab->setVisible( hasPrefab );
 		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPrefab );
+		moveToLayerMenu->menuAction()->setVisible( GlobalSelectionSystem().countSelected() != 0 );
 	} );
 
 	QMenu* displayMenu = new QMenu( "Display", m_mnuDrop );
