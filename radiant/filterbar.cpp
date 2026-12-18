@@ -181,6 +181,7 @@ void create_filter_toolbar( QToolBar *toolbar ){
 	toolbar_append_toggle_button( toolbar, "Point Entities", "f-pointentities.png", "FilterPointEntities" );
 	toolbar_append_toggle_button( toolbar, "Lights", "f-lights.png", "FilterLights" );
 	toolbar_append_toggle_button( toolbar, "Models", "f-models.png", "FilterModels" );
+	toolbar_append_toggle_button( toolbar, "Prefabs", "f-prefabs.png", "FilterPrefabs" );
 
 	button = toolbar_append_toggle_button( toolbar, "Triggers\nRightClick: tex Trigger", "f-triggers.png", "FilterTriggers" );
 	handler->m_actions.emplace( button, new CommonFunc_tex( { "trigger" } ) );

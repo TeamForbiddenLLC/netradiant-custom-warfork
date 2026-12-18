@@ -315,6 +315,7 @@ bool prefab_class_allowed( const char* classname ){
 	       || string_equal( classname, "func_trisoup" )
 	       || string_equal( classname, "func_trim" )
 	       || string_equal( classname, "func_light" )
+	       || string_equal( classname, "light" )
 	       || string_equal( classname, "_decal" )
 	       || string_equal( classname, "misc_model" )
 	       || string_equal( classname, "misc_decal" )

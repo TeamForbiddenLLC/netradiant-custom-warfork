@@ -2285,6 +2285,15 @@ void prefab_bake_point_transform( Entity& entity, const Matrix4& outer, const Ma
 		const Matrix4 newRot = matrix4_multiplied_by_matrix4( outerRot, matrix4_rotation_for_euler_xyz_degrees( innerEuler ) );
 		prefab_write_angles( entity, matrix4_get_rotation_euler_xyz_degrees( newRot ) );
 	}
+	{
+		Vector3 dir( 0, 0, 0 );
+		if ( prefab_read_vector3( entity, "dir", dir ) ) {
+			const Vector3 newDir = matrix4_transformed_direction( outerRot, dir );
+			char buffer[64];
+			sprintf( buffer, "%g %g %g", newDir[0], newDir[1], newDir[2] );
+			entity.setKeyValue( "dir", buffer );
+		}
+	}
 	if ( outerScale != 1 ) {
 		static const char* const lengthKeys[] = { "distance", "depth", "width", "height", "tracking", "radius", "nudge", "prestep", "cutoff", "scale" };
 		for ( const char* key : lengthKeys ) {
@@ -2413,7 +2422,8 @@ void ConvertSelectedPrefabsToPrimitives(){
 					prefab_bake_misc_model( *entity, outer, outerRot, outerScale );
 				}
 				else if ( string_equal( classname, "misc_decal" ) || string_equal( classname, "misc_text_decal" )
-				       || string_equal( classname, "target_position" ) || string_equal( classname, "info_notnull" ) ) {
+				       || string_equal( classname, "target_position" ) || string_equal( classname, "info_notnull" )
+				       || string_equal( classname, "light" ) ) {
 					prefab_bake_point_transform( *entity, outer, outerRot, outerScale );
 				}
 				else {

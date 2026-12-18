@@ -187,6 +187,7 @@ void Filters_constructMenu( QMenu* menu ){
 	create_check_menu_item_with_mnemonic( menu, "Details", "FilterDetails" );
 	create_check_menu_item_with_mnemonic( menu, "Hints", "FilterHintsSkips" );
 	create_check_menu_item_with_mnemonic( menu, "Models", "FilterModels" );
+	create_check_menu_item_with_mnemonic( menu, "Prefabs", "FilterPrefabs" );
 	create_check_menu_item_with_mnemonic( menu, "Triggers", "FilterTriggers" );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
 		create_check_menu_item_with_mnemonic( menu, "Botclips", "FilterBotClips" );
@@ -241,6 +242,7 @@ void ConstructFilters(){
 	add_filter_command( EXCLUDE_DETAILS, "FilterDetails", QKeySequence( "Ctrl+D" ) );
 	add_filter_command( EXCLUDE_HINTSSKIPS, "FilterHintsSkips", QKeySequence( "Ctrl+H" ) );
 	add_filter_command( EXCLUDE_MODELS, "FilterModels", QKeySequence( "Shift+M" ) );
+	add_filter_command( EXCLUDE_PREFABS, "FilterPrefabs" );
 	add_filter_command( EXCLUDE_TRIGGERS, "FilterTriggers", QKeySequence( "Ctrl+Shift+T" ) );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
 		add_filter_command( EXCLUDE_BOTCLIP, "FilterBotClips", QKeySequence( "Alt+M" ) );

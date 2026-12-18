@@ -332,6 +332,8 @@ public:
 };
 filter_entity_misc_model g_filter_entity_misc_model;
 
+filter_entity_classname g_filter_entity_misc_prefab( "misc_prefab" );
+
 class filter_entity_doom3model : public EntityFilter
 {
 public:
@@ -374,6 +376,7 @@ public:
 	bool filter( const Entity& entity ) const override {
 		return !entity.isContainer()
 		    && !entity.getEntityClass().miscmodel_is
+		    && !string_equal( entity.getClassName(), "misc_prefab" )
 		    && !string_equal_prefix( entity.getClassName(), "light" );
 	}
 };
@@ -396,6 +399,7 @@ void Entity_InitFilters(){
 	add_entity_filter( g_filter_entity_trigger, EXCLUDE_TRIGGERS );
 	add_entity_filter( g_filter_entity_misc_model, EXCLUDE_MODELS );
 	add_entity_filter( g_filter_entity_doom3model, EXCLUDE_MODELS );
+	add_entity_filter( g_filter_entity_misc_prefab, EXCLUDE_PREFABS );
 	add_entity_filter( g_filter_entity_light, EXCLUDE_LIGHTS );
 	add_entity_filter( g_filter_entity_path, EXCLUDE_PATHS );
 }
