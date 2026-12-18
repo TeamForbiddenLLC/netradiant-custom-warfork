@@ -34,6 +34,7 @@ class MapFormat;
 class Layer;
 
 void Prefab_SetLayerCascade( scene::Node& node, Layer* layer );
+void Prefab_InsertFromPath( const char* path );
 
 void Map_addValidCallback( Map& map, const SignalHandler& handler );
 bool Map_Valid( const Map& map );

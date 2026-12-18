@@ -1319,7 +1319,7 @@ QWidget* ModelBrowser_constructWindow( QWidget* toplevel ){
 
 	splitter->setStretchFactor( 0, 0 ); // consistent treeview side sizing on resizes
 	splitter->setStretchFactor( 1, 1 );
-	g_guiSettings.addSplitter( splitter, "ModelBrowser/splitter", { 100, 500 } );
+	g_guiSettings.addSplitter( splitter, "ModelBrowser/splitter", { 160, 500 } );
 	return splitter;
 }
 

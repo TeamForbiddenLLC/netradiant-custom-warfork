@@ -384,6 +384,7 @@ void Map_SetWorldspawn( Map& map, scene::Node* node ){
    ================
  */
 #include "modelwindow.h"
+#include "prefabwindow.h"
 void Map_Free(){
 	Map_RegionOff();
 	Select_ShowAllHidden();
@@ -395,6 +396,7 @@ void Map_Free(){
 	g_map.m_resource = 0;
 
 	ModelBrowser_flushReferences();
+	PrefabBrowser_flushReferences();
 
 	FlushReferences();
 
@@ -1981,17 +1983,41 @@ const char* prefab_default_dir(){
 	return dir.c_str();
 }
 
-void InsertPrefab(){
-	const char* filename = file_dialog( MainFrame_getWindow(), true, "Insert Prefab", prefab_default_dir(), MapFormat::Name, false, true, false );
-	if ( filename == 0 ) {
-		return;
-	}
-
+void Prefab_InsertFromPath( const char* path ){
 	UndoableCommand undo( "insertPrefab" );
 
 	EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "misc_prefab", false );
 	NodeSmartReference node( GlobalEntityCreator().createEntity( eclass ) );
 	Entity* entity = Node_getEntity( node );
+
+	StringOutputStream cleanStream( 1024 );
+	cleanStream << PathCleaned( path != nullptr ? path : "" );
+	const char* cleaned = cleanStream.c_str();
+	while ( *cleaned == '/' || *cleaned == '\\' ) {
+		++cleaned;
+	}
+	entity->setKeyValue( "prefab", cleaned );
+
+	const Vector3 origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
+	char originString[64];
+	sprintf( originString, "%g %g %g", origin[0], origin[1], origin[2] );
+	entity->setKeyValue( "origin", originString );
+
+	Node_getTraversable( GlobalSceneGraph().root() )->insert( node );
+
+	scene::Path entitypath( makeReference( GlobalSceneGraph().root() ) );
+	entitypath.push( makeReference( node.get() ) );
+	scene::Instance& instance = findInstance( entitypath );
+	GlobalSelectionSystem().setSelectedAll( false );
+	Instance_setSelected( instance, true );
+	SceneChangeNotify();
+}
+
+void InsertPrefab(){
+	const char* filename = file_dialog( MainFrame_getWindow(), true, "Insert Prefab", prefab_default_dir(), MapFormat::Name, false, true, false );
+	if ( filename == 0 ) {
+		return;
+	}
 
 	auto cleanPath = []( const char* path ){
 		StringOutputStream stream( 1024 );
@@ -2025,21 +2051,7 @@ void InsertPrefab(){
 		engineBase << PathCleaned( EnginePath_get() ) << PathCleaned( basegame_get() ) << '/';
 		tryRelative( engineBase.c_str() );
 	}
-	entity->setKeyValue( "prefab", relative.empty() ? cleanFile.c_str() : relative.c_str() );
-
-	const Vector3 origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
-	char originString[64];
-	sprintf( originString, "%g %g %g", origin[0], origin[1], origin[2] );
-	entity->setKeyValue( "origin", originString );
-
-	Node_getTraversable( GlobalSceneGraph().root() )->insert( node );
-
-	scene::Path entitypath( makeReference( GlobalSceneGraph().root() ) );
-	entitypath.push( makeReference( node.get() ) );
-	scene::Instance& instance = findInstance( entitypath );
-	GlobalSelectionSystem().setSelectedAll( false );
-	Instance_setSelected( instance, true );
-	SceneChangeNotify();
+	Prefab_InsertFromPath( relative.empty() ? cleanFile.c_str() : relative.c_str() );
 }
 
 // makebsp only handles prefabs reliably in Quake 3 brush-primitives (brushDef)
