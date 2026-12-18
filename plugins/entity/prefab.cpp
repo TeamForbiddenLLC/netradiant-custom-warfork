@@ -308,6 +308,12 @@ public:
 		return volume.TestAABB( localAABB(), localToWorld );
 	}
 	void testSelect( Selector& selector, SelectionTest& test, const Matrix4& localToWorld ){
+		if ( m_hasContent ) {
+			// With content, the fragment children perform their own geometry selection and attribute
+			// hits to this entity. The placeholder box is not drawn and must not be pickable: it
+			// would make hollow parts (e.g. arch openings) select the prefab.
+			return;
+		}
 		test.BeginMesh( localToWorld );
 		SelectionIntersection best;
 		aabb_testselect( m_aabb_local, test, best );
