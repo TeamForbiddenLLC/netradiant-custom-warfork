@@ -843,6 +843,7 @@ public:
 		}
 
 		check_shader();
+		updateFiltered();
 		Patch_textureChanged();
 	}
 	int getShaderFlags() const {
