@@ -2054,19 +2054,202 @@ void InsertPrefab(){
 	Prefab_InsertFromPath( relative.empty() ? cleanFile.c_str() : relative.c_str() );
 }
 
+namespace
+{
+
+class PrefabExportBoundsWalker : public scene::Graph::Walker
+{
+public:
+	AABB m_bounds;
+	bool m_has = false;
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
+		if ( Instance_isSelected( instance ) ) {
+			const AABB aabb = instance.worldAABB();
+			if ( aabb_valid( aabb ) ) {
+				PrefabExportBoundsWalker* self = const_cast<PrefabExportBoundsWalker*>( this );
+				if ( self->m_has ) {
+					aabb_extend_by_aabb_safe( self->m_bounds, aabb );
+				}
+				else
+				{
+					self->m_bounds = aabb;
+					self->m_has = true;
+				}
+			}
+		}
+		return true;
+	}
+};
+
+class PrefabExportChildrenCollector : public scene::Traversable::Walker
+{
+public:
+	std::vector<scene::Node*> m_nodes;
+	bool pre( scene::Node& node ) const override {
+		const_cast<PrefabExportChildrenCollector*>( this )->m_nodes.push_back( &node );
+		return false;
+	}
+	void post( scene::Node& ) const override {
+	}
+};
+
+void prefab_export_clear_layers( scene::Node& node ){
+	class ClearLayersWalker : public scene::Traversable::Walker
+	{
+	public:
+		bool pre( scene::Node& n ) const override {
+			n.m_layer = nullptr;
+			return true;
+		}
+		void post( scene::Node& ) const override {
+		}
+	};
+	Node_traverseSubgraph( node, ClearLayersWalker() );
+}
+
+void prefab_export_translate_children( scene::Node& node, const Vector3& offset );
+
+// Translate cloned export content by offset. Entities with an explicit origin key shift their
+// origin (children are relative to it); containers without one translate their children.
+void prefab_export_translate_node( scene::Node& node, const Vector3& offset ){
+	if ( Entity* entity = Node_getEntity( node ) ) {
+		if ( node_is_worldspawn( node ) ) {
+			prefab_export_translate_children( node, offset );
+			return;
+		}
+		Vector3 origin( 0, 0, 0 );
+		bool hasOrigin = false;
+		const char* value = entity->getKeyValue( "origin" );
+		if ( !string_empty( value ) ) {
+			hasOrigin = string_parse_vector3( value, origin );
+			if ( !hasOrigin ) {
+				origin = Vector3( 0, 0, 0 );
+			}
+		}
+		if ( !entity->isContainer() || hasOrigin ) {
+			char buffer[96];
+			sprintf( buffer, "%g %g %g", origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2] );
+			entity->setKeyValue( "origin", buffer );
+		}
+		else
+		{
+			prefab_export_translate_children( node, offset );
+		}
+		return;
+	}
+	Matrix4 matrix = g_matrix4_identity;
+	matrix4_translate_by_vec3( matrix, offset );
+	if ( Brush* brush = Node_getBrush( node ) ) {
+		brush->transform( matrix );
+		brush->freezeTransform();
+		return;
+	}
+	if ( Patch* patch = Node_getPatch( node ) ) {
+		patch->transform( matrix );
+		patch->freezeTransform();
+		return;
+	}
+	prefab_export_translate_children( node, offset );
+}
+
+void prefab_export_translate_children( scene::Node& node, const Vector3& offset ){
+	if ( scene::Traversable* traversable = Node_getTraversable( node ) ) {
+		PrefabExportChildrenCollector children;
+		traversable->traverse( children );
+		for ( scene::Node* child : children.m_nodes ) {
+			prefab_export_translate_node( *child, offset );
+		}
+	}
+}
+
+// Build a temporary detached copy of the selected map content, used to write a prefab
+// centered on the map origin without disturbing the live map nodes or undo state.
+void prefab_export_build_selected_clone( scene::Node& cloneRoot ){
+	scene::Traversable* cloneTraverse = Node_getTraversable( cloneRoot );
+	if ( cloneTraverse == nullptr ) {
+		return;
+	}
+	scene::Traversable* rootTraverse = Node_getTraversable( GlobalSceneGraph().root() );
+	if ( rootTraverse == nullptr ) {
+		return;
+	}
+	PrefabExportChildrenCollector topNodes;
+	rootTraverse->traverse( topNodes );
+	for ( scene::Node* nodePtr : topNodes.m_nodes ) {
+		scene::Node& node = *nodePtr;
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
+			continue;
+		}
+		scene::Node* clone = nullptr;
+		if ( node_is_worldspawn( node ) ) {
+			if ( Node_instanceSelected( node ) || Node_selectedDescendant( node ) ) {
+				clone = &Node_Clone_Selected( node );
+			}
+		}
+		else if ( Node_instanceSelected( node ) ) {
+			clone = &Node_Clone( node );
+		}
+		else if ( Node_selectedDescendant( node ) ) {
+			clone = &Node_Clone_Selected( node );
+		}
+		if ( clone != nullptr ) {
+			NodeSmartReference cloneRef( *clone );
+			prefab_export_clear_layers( *clone );
+			cloneTraverse->insert( *clone );
+		}
+	}
+}
+
+} // namespace
+
 // makebsp only handles prefabs reliably in Quake 3 brush-primitives (brushDef)
 // format, so saving a prefab always writes BP regardless of the host map format.
+// The exported content is cloned and centered on the map origin (bounds center at 0 0 0).
 bool Map_SaveSelectedAsPrefabFile( const char* filename ){
 	const EBrushType original = GlobalBrushCreator().getFormat();
-	if ( original == eBrushTypeQuake3BP ) {
-		return Map_SaveSelected( filename );
+	if ( original != eBrushTypeQuake3BP ) {
+		if ( BrushType_getTexdefType( original ) != TEXDEFTYPEID_BRUSHPRIMITIVES ) {
+			Map_Traverse_Selected( GlobalSceneGraph().root(), Convert_Brushes( BrushType_getTexdefType( original ), TEXDEFTYPEID_BRUSHPRIMITIVES ) );
+		}
+		GlobalBrushCreator().toggleFormat( eBrushTypeQuake3BP );
 	}
-	if ( BrushType_getTexdefType( original ) != TEXDEFTYPEID_BRUSHPRIMITIVES ) {
-		Map_Traverse_Selected( GlobalSceneGraph().root(), Convert_Brushes( BrushType_getTexdefType( original ), TEXDEFTYPEID_BRUSHPRIMITIVES ) );
+
+	Vector3 offset( 0, 0, 0 );
+	{
+		PrefabExportBoundsWalker bounds;
+		GlobalSceneGraph().traverse( bounds );
+		if ( bounds.m_has ) {
+			// Snap the export bounds outward to a 4-unit grid, and keep the bounds center on that
+			// same grid (misc_model bounds may be fractional), so the centering offset is grid aligned.
+			const int gridSize = 4;
+			for ( int i = 0; i < 3; ++i ) {
+				const double minCoord = static_cast<double>( bounds.m_bounds.origin[i] - bounds.m_bounds.extents[i] );
+				const double maxCoord = static_cast<double>( bounds.m_bounds.origin[i] + bounds.m_bounds.extents[i] );
+				long long minGrid = static_cast<long long>( std::floor( minCoord / gridSize ) );
+				long long maxGrid = static_cast<long long>( std::ceil( maxCoord / gridSize ) );
+				if ( ( ( minGrid + maxGrid ) & 1LL ) != 0 ) {
+					++maxGrid;
+				}
+				const double center = static_cast<double>( minGrid + maxGrid ) * 0.5 * gridSize;
+				offset[i] = static_cast<float>( -center );
+			}
+		}
 	}
-	GlobalBrushCreator().toggleFormat( eBrushTypeQuake3BP );
-	const bool saved = Map_SaveSelected( filename );
-	GlobalBrushCreator().toggleFormat( original );
+
+	bool saved = false;
+	{
+		NodeSmartReference cloneRoot( NewMapRoot( "" ) );
+		prefab_export_build_selected_clone( cloneRoot.get() );
+		prefab_export_translate_children( cloneRoot.get(), offset );
+		saved = MapResource_saveFile( MapFormat_forFile( filename ), cloneRoot.get(), Map_Traverse, filename );
+	}
+
+	if ( original != eBrushTypeQuake3BP ) {
+		GlobalBrushCreator().toggleFormat( original );
+	}
 	return saved;
 }
 
