@@ -24,9 +24,16 @@
 
 <separator />
 
-<build name="Build everything for release">
+<build name="Build everything for release (soft)">
 <command>[makebsp] "[MapFile]"</command>
 <command>[makelight] -upscale "[MapFile]"</command>
+<command>[makebsp] -optimizecollision "[MapFile]"</command>
+<command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 "[MapFile]"</command>
+</build>
+<build name="Build everything for release (sharp)">
+<command>[makebsp] "[MapFile]"</command>
+<command>[makelight] -upscale -smooth 0.1 -smoothpasses 2 -supersample 0.5 "[MapFile]"</command>
+<command>[makebsp] -optimizecollision "[MapFile]"</command>
 <command>[q3map2] -minimap -size 256 -sharpen 1 -border 0 "[MapFile]"</command>
 </build>
 
@@ -58,10 +65,12 @@
 <build name="Map: Release -smooth">
 <command>[makebsp] "[MapFile]"</command>
 <command>[makelight] -upscale "[MapFile]"</command>
+<command>[makebsp] -optimizecollision "[MapFile]"</command>
 </build>
 <build name="Map: Release -supersample">
 <command>[makebsp] "[MapFile]"</command>
 <command>[makelight] -smooth 0 -supersample 0.5 -upscale "[MapFile]"</command>
+<command>[makebsp] -optimizecollision "[MapFile]"</command>
 </build>
 
 <separator />
