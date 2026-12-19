@@ -2143,11 +2143,15 @@ public:
 		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
 			return false;
 		}
+		// transform() only updates the pending transformed state; freezeTransform() commits it to the
+		// stored geometry so selection, bounds and the saved map see the baked world-space shape.
 		if ( Brush* brush = Node_getBrush( node ) ) {
 			brush->transform( m_matrix );
+			brush->freezeTransform();
 		}
 		else if ( Patch* patch = Node_getPatch( node ) ) {
 			patch->transform( m_matrix );
+			patch->freezeTransform();
 		}
 		return true;
 	}
