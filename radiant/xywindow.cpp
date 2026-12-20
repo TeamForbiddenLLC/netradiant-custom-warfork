@@ -903,6 +903,25 @@ static bool contextMenu_hasSelectedPrefab(){
 	return found;
 }
 
+static bool contextMenu_hasSingleSelectedPrefab(){
+	int count = 0;
+	class Visitor : public SelectionSystem::Visitor
+	{
+		int& m_count;
+	public:
+		explicit Visitor( int& count ) : m_count( count ){
+		}
+		void visit( scene::Instance& instance ) const override {
+			Entity* entity = Node_getEntity( instance.path().top().get() );
+			if ( entity != 0 && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+				++m_count;
+			}
+		}
+	};
+	GlobalSelectionSystem().foreachSelected( Visitor( count ) );
+	return count == 1;
+}
+
 static bool contextMenu_hasSingleSelectedShader(){
 	CopiedString found;
 	bool has = false;
@@ -985,14 +1004,16 @@ void XYWnd::constructContextMenu(){
 	} );
 
 	QAction* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
+	QAction* openPrefabMap = contextMenu_addCommand( m_mnuDrop, "Open Prefab Map", "OpenPrefabMap" );
 	QAction* brushCommandsSeparator = m_mnuDrop->addSeparator();
 	QMenu* moveToLayerMenu = LayersBrowser_createMoveSelectionMenu( m_mnuDrop );
 	m_mnuDrop->addMenu( moveToLayerMenu );
-	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, brushCommandsSeparator, moveToLayerMenu](){
+	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, openPrefabMap, brushCommandsSeparator, moveToLayerMenu](){
 		const bool hasBrush = contextMenu_hasSelectedBrush();
 		const bool hasShaderTarget = contextMenu_hasShaderTarget();
 		const bool hasSingleShader = contextMenu_hasSingleSelectedShader();
 		const bool hasPrefab = contextMenu_hasSelectedPrefab();
+		const bool hasSinglePrefab = contextMenu_hasSingleSelectedPrefab();
 		makeDetail->setVisible( hasBrush );
 		makeStructural->setVisible( hasBrush );
 		caulkSelection->setVisible( hasShaderTarget );
@@ -1000,6 +1021,7 @@ void XYWnd::constructContextMenu(){
 		pasteTexture->setVisible( hasShaderTarget );
 		openShader->setVisible( hasSingleShader );
 		convertPrefab->setVisible( hasPrefab );
+		openPrefabMap->setVisible( hasSinglePrefab );
 		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPrefab );
 		moveToLayerMenu->menuAction()->setVisible( GlobalSelectionSystem().countSelected() != 0 );
 	} );

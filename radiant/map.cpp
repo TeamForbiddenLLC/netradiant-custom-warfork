@@ -2054,6 +2054,67 @@ void InsertPrefab(){
 	Prefab_InsertFromPath( relative.empty() ? cleanFile.c_str() : relative.c_str() );
 }
 
+// Open the map file of the single selected misc_prefab, following the standard
+// open-map process (asks to save modified changes first).
+void OpenPrefabMap(){
+	class Visitor : public SelectionSystem::Visitor
+	{
+	public:
+		const Entity* found = nullptr;
+		int count = 0;
+		void visit( scene::Instance& instance ) const override {
+			Entity* entity = Node_getEntity( instance.path().top().get() );
+			if ( entity != nullptr && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+				++const_cast<Visitor*>( this )->count;
+				if ( count == 1 ) {
+					const_cast<Visitor*>( this )->found = entity;
+				}
+			}
+		}
+	};
+	Visitor visitor;
+	GlobalSelectionSystem().foreachSelected( visitor );
+	if ( visitor.count != 1 || visitor.found == nullptr ) {
+		return;
+	}
+
+	StringOutputStream cleanStream( 1024 );
+	cleanStream << PathCleaned( visitor.found->getKeyValue( "prefab" ) );
+	const char* cleaned = cleanStream.c_str();
+	while ( *cleaned == '/' || *cleaned == '\\' ) {
+		++cleaned;
+	}
+	if ( string_empty( cleaned ) ) {
+		globalErrorStream() << "open prefab map: misc_prefab has an empty 'prefab' key\n";
+		return;
+	}
+
+	std::string fullpath;
+	if ( path_is_absolute( cleaned ) ) {
+		fullpath = cleaned;
+	}
+	else {
+		const char* rootArchive = GlobalFileSystem().findFile( cleaned );
+		if ( string_empty( rootArchive ) ) {
+			globalErrorStream() << "open prefab map: file not found: " << Quoted( cleaned ) << '\n';
+			return;
+		}
+		std::string archive( rootArchive );
+		if ( !archive.empty() && archive.back() != '/' && archive.back() != '\\' ) {
+			archive += '/';
+		}
+		fullpath = archive + ( cleaned[0] == '/' || cleaned[0] == '\\' ? cleaned + 1 : cleaned );
+	}
+
+	if ( !ConfirmModified( "Open Prefab Map" ) ) {
+		return;
+	}
+
+	MRU_AddFile( fullpath.c_str() );
+	Map_Free();
+	Map_LoadFile( fullpath.c_str() );
+}
+
 namespace
 {
 
@@ -2634,6 +2695,7 @@ void ConvertSelectedPrefabsToPrimitives(){
 		fragmentTraverse->traverse( contentChildren );
 
 		std::vector<scene::Node*> converted;
+		scene::Node* nosolidGroup = nullptr;
 		for ( scene::Node* childPtr : contentChildren.m_nodes ) {
 			NodeSmartReference childRef( *childPtr );
 			scene::Node& child = *childPtr;
@@ -2653,7 +2715,32 @@ void ConvertSelectedPrefabsToPrimitives(){
 					PrefabBakeSetDetail detail;
 					Node_traverseSubgraph( child, detail );
 				}
-				worldTraverse->insert( child );
+				if ( prefabNoSolid ) {
+					// A render-only prefab keeps its worldspawn primitives render-only by
+					// grouping them in a nosolid func_group, like any converted brush entity.
+					if ( nosolidGroup == nullptr ) {
+						EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "func_group", false );
+						if ( eclass != nullptr ) {
+							NodeSmartReference groupNode( GlobalEntityCreator().createEntity( eclass ) );
+							Entity* groupEntity = Node_getEntity( groupNode.get() );
+							if ( groupEntity != nullptr && Node_getTraversable( groupNode.get() ) != nullptr ) {
+								groupEntity->setKeyValue( "nosolid", "1" );
+								groupNode.get().m_layer = layer;
+								rootTraverse->insert( groupNode );
+								nosolidGroup = &groupNode.get();
+							}
+						}
+					}
+					if ( nosolidGroup != nullptr ) {
+						Node_getTraversable( *nosolidGroup )->insert( child );
+					}
+					else {
+						worldTraverse->insert( child );
+					}
+				}
+				else {
+					worldTraverse->insert( child );
+				}
 			}
 			else {
 				const char* classname = entity->getClassName();
@@ -3239,6 +3326,7 @@ void Map_Construct(){
 	GlobalCommands_insert( "SaveSelectedAsPrefab", makeCallbackF( SaveSelectedAsPrefab ) );
 	GlobalCommands_insert( "ReloadPrefabs", makeCallbackF( ReloadPrefabs ) );
 	GlobalCommands_insert( "ConvertPrefabToPrimitives", makeCallbackF( ConvertSelectedPrefabsToPrimitives ) );
+	GlobalCommands_insert( "OpenPrefabMap", makeCallbackF( OpenPrefabMap ) );
 	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), QKeySequence( "Ctrl+S" ) );
 	GlobalCommands_insert( "SaveMapAs", makeCallbackF( SaveMapAs ) );
 	GlobalCommands_insert( "SaveSelected", makeCallbackF( ExportMap ) );
