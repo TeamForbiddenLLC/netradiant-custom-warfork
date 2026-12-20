@@ -2342,6 +2342,52 @@ public:
 	}
 };
 
+class PrefabBakeSetDetail : public scene::Traversable::Walker
+{
+public:
+	bool pre( scene::Node& node ) const override {
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+			return false; // shared model-resource children must not be changed
+		}
+		if ( Brush* brush = Node_getBrush( node ) ) {
+			class Visitor : public BrushVisitor
+			{
+			public:
+				void visit( Face& face ) const override {
+					face.setDetail( true );
+				}
+			};
+			brush->forEachFace( Visitor() );
+		}
+		return true;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+// Mirrors makebsp's BoolForKey for the prefab-level modifier keys.
+inline bool prefab_key_enabled( const Entity& entity, const char* key ){
+	const char* value = entity.getKeyValue( key );
+	if ( string_empty( value ) ) {
+		return false;
+	}
+	if ( string_equal_nocase( value, "true" ) || string_equal_nocase( value, "yes" ) || string_equal_nocase( value, "on" ) ) {
+		return true;
+	}
+	float number = 0;
+	return string_parse_float( value, number ) && number != 0;
+}
+
+// makebsp's PrefabClassAcceptsNoSolid: func_* brush entities take the nosolid
+// key, misc_model takes collisiontype none.
+inline bool prefab_class_accepts_nosolid( const char* classname ){
+	return string_equal( classname, "func_group" )
+	       || string_equal( classname, "func_trisoup" )
+	       || string_equal( classname, "func_light" )
+	       || string_equal( classname, "misc_model" );
+}
+
 inline bool prefab_read_vector3( const Entity& entity, const char* key, Vector3& out ){
 	const char* value = entity.getKeyValue( key );
 	if ( string_empty( value ) ) {
@@ -2552,6 +2598,8 @@ void ConvertSelectedPrefabsToPrimitives(){
 		if ( prefabEntity == nullptr ) {
 			continue;
 		}
+		const bool prefabNoSolid = prefab_key_enabled( *prefabEntity, "nosolid" );
+		const bool prefabForceDetail = prefab_key_enabled( *prefabEntity, "forcedetail" );
 
 		scene::Instance* prefabInstance = nullptr;
 		{
@@ -2601,6 +2649,10 @@ void ConvertSelectedPrefabsToPrimitives(){
 				// Top-level primitive from prefab worldspawn.
 				PrefabBakeTransformPrimitives transform( outer );
 				Node_traverseSubgraph( child, transform );
+				if ( prefabForceDetail ) {
+					PrefabBakeSetDetail detail;
+					Node_traverseSubgraph( child, detail );
+				}
 				worldTraverse->insert( child );
 			}
 			else {
@@ -2627,6 +2679,19 @@ void ConvertSelectedPrefabsToPrimitives(){
 					if ( scene::Traversable* trav = Node_getTraversable( child ) ) {
 						trav->traverse( transform );
 					}
+				}
+				if ( prefabNoSolid && prefab_class_accepts_nosolid( classname ) ) {
+					// Inherit the instance-level render-only flag the same way makebsp does.
+					if ( string_equal( classname, "misc_model" ) ) {
+						entity->setKeyValue( "collisiontype", "none" );
+					}
+					else {
+						entity->setKeyValue( "nosolid", "1" );
+					}
+				}
+				if ( prefabForceDetail ) {
+					PrefabBakeSetDetail detail;
+					Node_traverseSubgraph( child, detail );
 				}
 				child.m_layer = layer;
 				rootTraverse->insert( child );
