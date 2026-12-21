@@ -39,6 +39,7 @@ enum
 	QER_BOTCLIP = 1 << 10,
 	QER_SKY = 1 << 11,
 	QER_SKIP = 1 << 12,
+	QER_POLYGONOFFSET = 1 << 13,
 };
 
 struct qtexture_t;
