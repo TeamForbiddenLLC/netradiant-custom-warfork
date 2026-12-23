@@ -45,7 +45,11 @@
 #include <QCheckBox>
 #include <QApplication>
 #include <QClipboard>
+#include <QOpenGLWidget>
+#include <algorithm>
+#include <cmath>
 
+#include "igl.h"
 #include "signal/isignal.h"
 #include "math/vector.h"
 #include "texturelib.h"
@@ -53,6 +57,7 @@
 #include "stringio.h"
 #include "os/path.h"
 
+#include "gtkutil/glwidget.h"
 #include "gtkutil/idledraw.h"
 #include "gtkutil/dialog.h"
 #include "gtkutil/entry.h"
@@ -98,10 +103,355 @@ public:
 
 void SurfaceInspector_GridChange();
 
+class SurfaceTextureView final : public QOpenGLWidget
+{
+	static constexpr float kMinZoom = 0.125f;
+	static constexpr float kMaxZoom = 32.0f;
+
+	CopiedString m_shaderName;
+	Vector2 m_center{ 0.5f, 0.5f };
+	Vector2 m_origin{ 0.0f, 0.0f }; // UV transformation origin, tile space
+	Vector2 m_originGrab{ 0.0f, 0.0f };
+	float m_zoom = 1.0f;
+	bool m_glInitialized = false;
+	bool m_panning = false;
+	bool m_draggingOrigin = false;
+	QPointF m_lastMouse;
+	qreal m_scale = 1.0;
+	int m_width = 0;
+	int m_height = 0;
+	float m_scaleX = 0.0f;
+	float m_scaleY = 0.0f;
+
+	QPointF OriginScreenPos() const {
+		return QPointF( m_width * 0.5 + ( m_origin.x() - m_center.x() ) * m_scaleX,
+		                m_height * 0.5 + ( m_origin.y() - m_center.y() ) * m_scaleY );
+	}
+	Vector2 TileAt( const QPointF& devicePos ) const {
+		return Vector2( m_center.x() + ( devicePos.x() - m_width * 0.5 ) / m_scaleX,
+		                m_center.y() + ( devicePos.y() - m_height * 0.5 ) / m_scaleY );
+	}
+	// snap each axis independently to the nearest tile grid line when within a few
+	// screen pixels, so the origin lands on lines and on their crossings
+	Vector2 SnapToGrid( const Vector2& position ) const {
+		constexpr float kSnapPixels = 6.0f;
+		const float snapX = kSnapPixels / m_scaleX;
+		const float snapY = kSnapPixels / m_scaleY;
+		Vector2 result = position;
+		const float nearestX = std::round( position.x() );
+		if ( std::fabs( position.x() - nearestX ) <= snapX ) {
+			result.x() = nearestX;
+		}
+		const float nearestY = std::round( position.y() );
+		if ( std::fabs( position.y() - nearestY ) <= snapY ) {
+			result.y() = nearestY;
+		}
+		return result;
+	}
+	bool OriginHit( const QPointF& devicePos ) const {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return false;
+		}
+		const QPointF o = OriginScreenPos();
+		const qreal dx = devicePos.x() - o.x();
+		const qreal dy = devicePos.y() - o.y();
+		const qreal radius = 10.0 * m_scale;
+		return dx * dx + dy * dy <= radius * radius;
+	}
+public:
+	SurfaceTextureView(){
+		setSizePolicy( QSizePolicy::Expanding, QSizePolicy::Fixed );
+		setFixedHeight( 160 );
+	}
+	~SurfaceTextureView() override {
+		if ( m_glInitialized ) {
+			glwidget_context_destroyed();
+		}
+	}
+	void SetShader( const char* name ){
+		name = name != nullptr ? name : "";
+		if ( !string_equal( m_shaderName.c_str(), name ) ) {
+			m_shaderName = name;
+			m_center = Vector2( 0.5f, 0.5f );
+			m_origin = Vector2( 0.0f, 0.0f );
+			m_zoom = 1.0f;
+			m_panning = false;
+			m_draggingOrigin = false;
+			unsetCursor();
+		}
+		update();
+	}
+protected:
+	void resizeEvent( QResizeEvent* event ) override {
+		// keep the preview square: as tall as the dialog is wide; do this before the
+		// base handler so the framebuffer is recreated at the corrected size
+		const int side = width();
+		if ( height() != side ) {
+			setFixedHeight( side );
+		}
+		QOpenGLWidget::resizeEvent( event );
+		// Render immediately for the new geometry. Otherwise Qt can composite the
+		// previous, differently shaped framebuffer into the new widget rectangle
+		// before the queued paint runs, which stretches the whole image.
+		repaint();
+	}
+	void initializeGL() override {
+		if ( !m_glInitialized ) {
+			glwidget_context_created( *this );
+			m_glInitialized = true;
+		}
+	}
+	void paintGL() override {
+		GlobalOpenGL_debugAssertNoErrors();
+
+		// resizeGL is not guaranteed to have run for the current size yet (the height
+		// follows the width from resizeEvent), so always derive the framebuffer size here
+		m_scale = devicePixelRatioF();
+		m_width = float_to_integer( static_cast<float>( width() ) * static_cast<float>( m_scale ) );
+		m_height = float_to_integer( static_cast<float>( height() ) * static_cast<float>( m_scale ) );
+
+		gl().glViewport( 0, 0, m_width, m_height );
+		gl().glMatrixMode( GL_PROJECTION );
+		gl().glLoadIdentity();
+		gl().glOrtho( 0, m_width, m_height, 0, -1, 1 );
+		gl().glMatrixMode( GL_MODELVIEW );
+		gl().glLoadIdentity();
+
+		gl().glDisable( GL_DEPTH_TEST );
+		gl().glDisable( GL_CULL_FACE );
+		gl().glDisable( GL_LIGHTING );
+		gl().glDisable( GL_COLOR_MATERIAL );
+		gl().glDisable( GL_LINE_STIPPLE );
+
+		gl().glClearColor( 0.18f, 0.18f, 0.18f, 1.0f );
+		gl().glClear( GL_COLOR_BUFFER_BIT );
+
+		m_scaleX = 0.0f;
+		m_scaleY = 0.0f;
+
+		GLuint textureNumber = 0;
+		float textureWidth = 0.0f;
+		float textureHeight = 0.0f;
+		if ( !m_shaderName.empty() ) {
+			IShader* shader = QERApp_Shader_ForName( m_shaderName.c_str() );
+			if ( shader != nullptr ) {
+				if ( qtexture_t* texture = shader->getTexture() ) {
+					if ( texture->width > 0 && texture->height > 0 ) {
+						textureNumber = texture->texture_number;
+						textureWidth = static_cast<float>( texture->width );
+						textureHeight = static_cast<float>( texture->height );
+					}
+				}
+				shader->DecRef();
+			}
+		}
+
+		if ( textureNumber != 0 && m_width > 0 && m_height > 0 ) {
+			const float pxPerTexel = std::min(
+				static_cast<float>( m_width ) / textureWidth,
+				static_cast<float>( m_height ) / textureHeight ) * 0.9f * m_zoom;
+			m_scaleX = textureWidth * pxPerTexel;
+			m_scaleY = textureHeight * pxPerTexel;
+
+			const float halfWidth = static_cast<float>( m_width ) * 0.5f;
+			const float halfHeight = static_cast<float>( m_height ) * 0.5f;
+			const float uMin = m_center.x() - halfWidth / m_scaleX;
+			const float uMax = m_center.x() + halfWidth / m_scaleX;
+			const float vMin = m_center.y() - halfHeight / m_scaleY;
+			const float vMax = m_center.y() + halfHeight / m_scaleY;
+
+			gl().glEnable( GL_TEXTURE_2D );
+			gl().glEnable( GL_BLEND );
+			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+			gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+			gl().glActiveTexture( GL_TEXTURE0 );
+			gl().glClientActiveTexture( GL_TEXTURE0 );
+			gl().glBindTexture( GL_TEXTURE_2D, textureNumber );
+			gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
+			gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
+			// darken the texture via vertex colour modulation (GL_MODULATE) so the
+			// tile grid and transformation origin stay readable on bright textures
+			gl().glColor4f( 0.75f, 0.75f, 0.75f, 1.0f );
+			gl().glBegin( GL_QUADS );
+			gl().glTexCoord2f( uMin, vMin );
+			gl().glVertex2f( 0.0f, 0.0f );
+			gl().glTexCoord2f( uMax, vMin );
+			gl().glVertex2f( static_cast<float>( m_width ), 0.0f );
+			gl().glTexCoord2f( uMax, vMax );
+			gl().glVertex2f( static_cast<float>( m_width ), static_cast<float>( m_height ) );
+			gl().glTexCoord2f( uMin, vMax );
+			gl().glVertex2f( 0.0f, static_cast<float>( m_height ) );
+			gl().glEnd();
+			gl().glBindTexture( GL_TEXTURE_2D, 0 );
+			gl().glDisable( GL_TEXTURE_2D );
+
+			// tile grid: one light grey line per texture repeat
+			gl().glColor4f( 0.85f, 0.85f, 0.85f, 0.9f );
+			gl().glLineWidth( 1.0f );
+			gl().glBegin( GL_LINES );
+			for ( int i = float_to_integer( std::ceil( uMin ) ); i <= float_to_integer( std::floor( uMax ) ); ++i ) {
+				const float x = halfWidth + ( static_cast<float>( i ) - m_center.x() ) * m_scaleX;
+				gl().glVertex2f( x, 0.0f );
+				gl().glVertex2f( x, static_cast<float>( m_height ) );
+			}
+			for ( int i = float_to_integer( std::ceil( vMin ) ); i <= float_to_integer( std::floor( vMax ) ); ++i ) {
+				const float y = halfHeight + ( static_cast<float>( i ) - m_center.y() ) * m_scaleY;
+				gl().glVertex2f( 0.0f, y );
+				gl().glVertex2f( static_cast<float>( m_width ), y );
+			}
+			gl().glEnd();
+			gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
+			gl().glLineWidth( 1.0f );
+			gl().glDisable( GL_BLEND );
+
+			// transformation origin: two short axis arms (red = U, green = V) like the UV
+			// Tool's pivot, independent of the tile grid (which only moves with the
+			// texture itself: pan/zoom/drag/scale)
+			const float originX = halfWidth + ( m_origin.x() - m_center.x() ) * m_scaleX;
+			const float originY = halfHeight + ( m_origin.y() - m_center.y() ) * m_scaleY;
+			gl().glEnable( GL_BLEND );
+			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+			const float arm = 24.0f * static_cast<float>( m_scale );
+			const float thickness = ( m_draggingOrigin ? 4.0f : 2.0f ) * static_cast<float>( m_scale );
+			const float pad = 1.5f * static_cast<float>( m_scale );
+			// draw the arms as quads rather than wide GL lines: wide line rasterization
+			// varies between drivers (and has been seen to distort the arm length);
+			// the dark pass is an outline that keeps the arms readable over any texture
+			const auto drawCross = [&]( float halfLength, float halfThickness, float red, float green, float blue, float alpha ){
+				gl().glColor4f( red, green, blue, alpha );
+				gl().glBegin( GL_QUADS );
+				// horizontal arm (U)
+				gl().glVertex2f( originX - halfLength, originY - halfThickness );
+				gl().glVertex2f( originX + halfLength, originY - halfThickness );
+				gl().glVertex2f( originX + halfLength, originY + halfThickness );
+				gl().glVertex2f( originX - halfLength, originY + halfThickness );
+				// vertical arm (V)
+				gl().glVertex2f( originX - halfThickness, originY - halfLength );
+				gl().glVertex2f( originX + halfThickness, originY - halfLength );
+				gl().glVertex2f( originX + halfThickness, originY + halfLength );
+				gl().glVertex2f( originX - halfThickness, originY + halfLength );
+				gl().glEnd();
+			};
+			drawCross( arm + pad, thickness * 0.5f + pad, 0.0f, 0.0f, 0.0f, 0.9f );
+			drawCross( arm, thickness * 0.5f, 1.0f, 0.15f, 0.15f, 1.0f );
+			{
+				// vertical arm in green on top
+				gl().glColor4f( 0.15f, 0.95f, 0.15f, 1.0f );
+				gl().glBegin( GL_QUADS );
+				gl().glVertex2f( originX - thickness * 0.5f, originY - arm );
+				gl().glVertex2f( originX + thickness * 0.5f, originY - arm );
+				gl().glVertex2f( originX + thickness * 0.5f, originY + arm );
+				gl().glVertex2f( originX - thickness * 0.5f, originY + arm );
+				gl().glEnd();
+			}
+			gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
+			gl().glLineWidth( 1.0f );
+			gl().glDisable( GL_BLEND );
+		}
+
+		GlobalOpenGL_debugAssertNoErrors();
+	}
+	void mousePressEvent( QMouseEvent *event ) override {
+		if ( event->button() == Qt::RightButton ) {
+			m_panning = true;
+			m_lastMouse = QPointF( event->pos() ) * m_scale;
+			setCursor( Qt::ClosedHandCursor );
+			event->accept();
+			return;
+		}
+		if ( event->button() == Qt::LeftButton && !m_panning ) {
+			const QPointF position = QPointF( event->pos() ) * m_scale;
+			if ( OriginHit( position ) ) {
+				m_draggingOrigin = true;
+				m_originGrab = m_origin - TileAt( position );
+				setCursor( Qt::ClosedHandCursor );
+				event->accept();
+				return;
+			}
+		}
+		QOpenGLWidget::mousePressEvent( event );
+	}
+	void mouseMoveEvent( QMouseEvent *event ) override {
+		const QPointF position = QPointF( event->pos() ) * m_scale;
+		if ( m_draggingOrigin ) {
+			if ( m_scaleX > 0.0f && m_scaleY > 0.0f ) {
+				const Vector2 target = SnapToGrid( TileAt( position ) + m_originGrab );
+				if ( !( target == m_origin ) ) {
+					m_origin = target;
+					update();
+				}
+			}
+			event->accept();
+			return;
+		}
+		if ( m_panning ) {
+			const QPointF delta = position - m_lastMouse;
+			m_lastMouse = position;
+			if ( m_scaleX > 0.0f && m_scaleY > 0.0f ) {
+				m_center.x() -= static_cast<float>( delta.x() ) / m_scaleX;
+				m_center.y() -= static_cast<float>( delta.y() ) / m_scaleY;
+				update();
+			}
+			event->accept();
+			return;
+		}
+		if ( m_scaleX > 0.0f ) {
+			if ( OriginHit( position ) ) {
+				setCursor( Qt::OpenHandCursor );
+			}
+			else {
+				unsetCursor();
+			}
+		}
+		QOpenGLWidget::mouseMoveEvent( event );
+	}
+	void mouseReleaseEvent( QMouseEvent *event ) override {
+		if ( event->button() == Qt::LeftButton && m_draggingOrigin ) {
+			m_draggingOrigin = false;
+			unsetCursor();
+			event->accept();
+			return;
+		}
+		if ( event->button() == Qt::RightButton && m_panning ) {
+			m_panning = false;
+			unsetCursor();
+			event->accept();
+			return;
+		}
+		QOpenGLWidget::mouseReleaseEvent( event );
+	}
+	void wheelEvent( QWheelEvent *event ) override {
+		const int delta = event->angleDelta().y();
+		if ( delta == 0 || m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			event->ignore();
+			return;
+		}
+		const float oldZoom = m_zoom;
+		const float steps = static_cast<float>( delta ) / 120.0f;
+		const float newZoom = std::clamp( oldZoom * std::pow( 1.25f, steps ), kMinZoom, kMaxZoom );
+		if ( newZoom == oldZoom ) {
+			event->accept();
+			return;
+		}
+		// zoom around the cursor: keep the tile coordinate under the pointer fixed
+		const QPointF position = event->position() * m_scale;
+		const Vector2 cursorTile = TileAt( position );
+		const float ratio = newZoom / oldZoom;
+		m_zoom = newZoom;
+		m_scaleX *= ratio;
+		m_scaleY *= ratio;
+		m_center = Vector2( cursorTile.x() - ( static_cast<float>( position.x() ) - m_width * 0.5f ) / m_scaleX,
+		                    cursorTile.y() - ( static_cast<float>( position.y() ) - m_height * 0.5f ) / m_scaleY );
+		update();
+		event->accept();
+	}
+};
+
 class SurfaceInspector : public Dialog
 {
 	void BuildDialog() override;
 
+	SurfaceTextureView* m_textureView = nullptr;
 	NonModalEntry *m_textureEntry;
 
 	IdleDraw m_idleDraw;
@@ -647,6 +997,10 @@ void SurfaceInspector::BuildDialog(){
 	{
 		auto *vbox = new QVBoxLayout( GetWidget() );
 		{
+			m_textureView = new SurfaceTextureView;
+			vbox->addWidget( m_textureView );
+		}
+		{
 			auto *form = new QFormLayout;
 			vbox->addLayout( form );
 			{
@@ -945,6 +1299,14 @@ void SurfaceInspector::Update(){
 	else
 	{
 		m_textureEntry->clear();
+	}
+
+	if ( m_textureView != nullptr ) {
+		// preview only when an actual surface component is selected (brush face or
+		// patch); a whole-brush selection only reports an arbitrary first face, which
+		// is usually caulk
+		const bool surfaceSelected = !g_SelectedFaceInstances.empty() || s_patch_mode;
+		m_textureView->SetShader( ( surfaceSelected && !string_empty( name ) && shader_is_texture( name ) ) ? name : "" );
 	}
 
 	texdef_t shiftScaleRotate;
