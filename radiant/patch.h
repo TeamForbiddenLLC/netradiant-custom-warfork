@@ -843,6 +843,7 @@ public:
 		}
 
 		check_shader();
+		updateFiltered();
 		Patch_textureChanged();
 	}
 	int getShaderFlags() const {
@@ -1602,6 +1603,46 @@ public:
 
 	bool selectedVertices() const {
 		return std::ranges::any_of( m_ctrl_instances, []( const PatchControlInstance& instance ){ return instance.m_selectable.isSelected(); } );
+	}
+
+	void selectVertexRows(){
+		const std::size_t width = m_patch.getWidth();
+		const std::size_t height = m_patch.getHeight();
+		std::vector<bool> rows( height, false );
+
+		for ( std::size_t i = 0; i < m_ctrl_instances.size(); ++i ) {
+			if ( m_ctrl_instances[i].m_selectable.isSelected() ) {
+				rows[i / width] = true;
+			}
+		}
+
+		for ( std::size_t r = 0; r < height; ++r ) {
+			if ( rows[r] ) {
+				for ( std::size_t c = 0; c < width; ++c ) {
+					m_ctrl_instances[r * width + c].m_selectable.setSelected( true );
+				}
+			}
+		}
+	}
+
+	void selectVertexColumns(){
+		const std::size_t width = m_patch.getWidth();
+		const std::size_t height = m_patch.getHeight();
+		std::vector<bool> columns( width, false );
+
+		for ( std::size_t i = 0; i < m_ctrl_instances.size(); ++i ) {
+			if ( m_ctrl_instances[i].m_selectable.isSelected() ) {
+				columns[i % width] = true;
+			}
+		}
+
+		for ( std::size_t c = 0; c < width; ++c ) {
+			if ( columns[c] ) {
+				for ( std::size_t r = 0; r < height; ++r ) {
+					m_ctrl_instances[r * width + c].m_selectable.setSelected( true );
+				}
+			}
+		}
 	}
 
 	void transformComponents( const Matrix4& matrix ){

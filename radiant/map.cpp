@@ -385,6 +385,7 @@ void Map_SetWorldspawn( Map& map, scene::Node* node ){
    ================
  */
 #include "modelwindow.h"
+#include "prefabwindow.h"
 void Map_Free(){
 	Map_RegionOff();
 	Select_ShowAllHidden();
@@ -396,6 +397,7 @@ void Map_Free(){
 	g_map.m_resource = 0;
 
 	ModelBrowser_flushReferences();
+	PrefabBrowser_flushReferences();
 
 	FlushReferences();
 
@@ -1979,8 +1981,39 @@ void SaveRegion(){
 
 const char* prefab_default_dir(){
 	static CopiedString dir;
-	dir = StringStream( g_qeglobals.m_userGamePath, "models/mapobjects/" );
+	dir = StringStream( g_qeglobals.m_userGamePath, "prefabs/" );
+	Q_mkdir( dir.c_str() );
 	return dir.c_str();
+}
+
+void Prefab_InsertFromPath( const char* path ){
+	UndoableCommand undo( "insertPrefab" );
+
+	EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "misc_prefab", false );
+	NodeSmartReference node( GlobalEntityCreator().createEntity( eclass ) );
+	Entity* entity = Node_getEntity( node );
+
+	StringOutputStream cleanStream( 1024 );
+	cleanStream << PathCleaned( path != nullptr ? path : "" );
+	const char* cleaned = cleanStream.c_str();
+	while ( *cleaned == '/' || *cleaned == '\\' ) {
+		++cleaned;
+	}
+	entity->setKeyValue( "prefab", cleaned );
+
+	const Vector3 origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
+	char originString[64];
+	sprintf( originString, "%g %g %g", origin[0], origin[1], origin[2] );
+	entity->setKeyValue( "origin", originString );
+
+	Node_getTraversable( GlobalSceneGraph().root() )->insert( node );
+
+	scene::Path entitypath( makeReference( GlobalSceneGraph().root() ) );
+	entitypath.push( makeReference( node.get() ) );
+	scene::Instance& instance = findInstance( entitypath );
+	GlobalSelectionSystem().setSelectedAll( false );
+	Instance_setSelected( instance, true );
+	SceneChangeNotify();
 }
 
 void InsertPrefab(){
@@ -1988,12 +2021,6 @@ void InsertPrefab(){
 	if ( filename == 0 ) {
 		return;
 	}
-
-	UndoableCommand undo( "insertPrefab" );
-
-	EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "misc_prefab", false );
-	NodeSmartReference node( GlobalEntityCreator().createEntity( eclass ) );
-	Entity* entity = Node_getEntity( node );
 
 	auto cleanPath = []( const char* path ){
 		StringOutputStream stream( 1024 );
@@ -2027,36 +2054,266 @@ void InsertPrefab(){
 		engineBase << PathCleaned( EnginePath_get() ) << PathCleaned( basegame_get() ) << '/';
 		tryRelative( engineBase.c_str() );
 	}
-	entity->setKeyValue( "prefab", relative.empty() ? cleanFile.c_str() : relative.c_str() );
-
-	const Vector3 origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
-	char originString[64];
-	sprintf( originString, "%g %g %g", origin[0], origin[1], origin[2] );
-	entity->setKeyValue( "origin", originString );
-
-	Node_getTraversable( GlobalSceneGraph().root() )->insert( node );
-
-	scene::Path entitypath( makeReference( GlobalSceneGraph().root() ) );
-	entitypath.push( makeReference( node.get() ) );
-	scene::Instance& instance = findInstance( entitypath );
-	GlobalSelectionSystem().setSelectedAll( false );
-	Instance_setSelected( instance, true );
-	SceneChangeNotify();
+	Prefab_InsertFromPath( relative.empty() ? cleanFile.c_str() : relative.c_str() );
 }
+
+// Open the map file of the single selected misc_prefab, following the standard
+// open-map process (asks to save modified changes first).
+void OpenPrefabMap(){
+	class Visitor : public SelectionSystem::Visitor
+	{
+	public:
+		const Entity* found = nullptr;
+		int count = 0;
+		void visit( scene::Instance& instance ) const override {
+			Entity* entity = Node_getEntity( instance.path().top().get() );
+			if ( entity != nullptr && string_equal( entity->getClassName(), "misc_prefab" ) ) {
+				++const_cast<Visitor*>( this )->count;
+				if ( count == 1 ) {
+					const_cast<Visitor*>( this )->found = entity;
+				}
+			}
+		}
+	};
+	Visitor visitor;
+	GlobalSelectionSystem().foreachSelected( visitor );
+	if ( visitor.count != 1 || visitor.found == nullptr ) {
+		return;
+	}
+
+	StringOutputStream cleanStream( 1024 );
+	cleanStream << PathCleaned( visitor.found->getKeyValue( "prefab" ) );
+	const char* cleaned = cleanStream.c_str();
+	while ( *cleaned == '/' || *cleaned == '\\' ) {
+		++cleaned;
+	}
+	if ( string_empty( cleaned ) ) {
+		globalErrorStream() << "open prefab map: misc_prefab has an empty 'prefab' key\n";
+		return;
+	}
+
+	std::string fullpath;
+	if ( path_is_absolute( cleaned ) ) {
+		fullpath = cleaned;
+	}
+	else {
+		const char* rootArchive = GlobalFileSystem().findFile( cleaned );
+		if ( string_empty( rootArchive ) ) {
+			globalErrorStream() << "open prefab map: file not found: " << Quoted( cleaned ) << '\n';
+			return;
+		}
+		std::string archive( rootArchive );
+		if ( !archive.empty() && archive.back() != '/' && archive.back() != '\\' ) {
+			archive += '/';
+		}
+		fullpath = archive + ( cleaned[0] == '/' || cleaned[0] == '\\' ? cleaned + 1 : cleaned );
+	}
+
+	if ( !ConfirmModified( "Open Prefab Map" ) ) {
+		return;
+	}
+
+	MRU_AddFile( fullpath.c_str() );
+	Map_Free();
+	Map_LoadFile( fullpath.c_str() );
+}
+
+namespace
+{
+
+class PrefabExportBoundsWalker : public scene::Graph::Walker
+{
+public:
+	AABB m_bounds;
+	bool m_has = false;
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( Instance_isPrefabContent( instance ) ) {
+			return false;
+		}
+		if ( Instance_isSelected( instance ) ) {
+			const AABB aabb = instance.worldAABB();
+			if ( aabb_valid( aabb ) ) {
+				PrefabExportBoundsWalker* self = const_cast<PrefabExportBoundsWalker*>( this );
+				if ( self->m_has ) {
+					aabb_extend_by_aabb_safe( self->m_bounds, aabb );
+				}
+				else
+				{
+					self->m_bounds = aabb;
+					self->m_has = true;
+				}
+			}
+		}
+		return true;
+	}
+};
+
+class PrefabExportChildrenCollector : public scene::Traversable::Walker
+{
+public:
+	std::vector<scene::Node*> m_nodes;
+	bool pre( scene::Node& node ) const override {
+		const_cast<PrefabExportChildrenCollector*>( this )->m_nodes.push_back( &node );
+		return false;
+	}
+	void post( scene::Node& ) const override {
+	}
+};
+
+void prefab_export_clear_layers( scene::Node& node ){
+	class ClearLayersWalker : public scene::Traversable::Walker
+	{
+	public:
+		bool pre( scene::Node& n ) const override {
+			n.m_layer = nullptr;
+			return true;
+		}
+		void post( scene::Node& ) const override {
+		}
+	};
+	Node_traverseSubgraph( node, ClearLayersWalker() );
+}
+
+void prefab_export_translate_children( scene::Node& node, const Vector3& offset );
+
+// Translate cloned export content by offset. Entities with an explicit origin key shift their
+// origin (children are relative to it); containers without one translate their children.
+void prefab_export_translate_node( scene::Node& node, const Vector3& offset ){
+	if ( Entity* entity = Node_getEntity( node ) ) {
+		if ( node_is_worldspawn( node ) ) {
+			prefab_export_translate_children( node, offset );
+			return;
+		}
+		Vector3 origin( 0, 0, 0 );
+		bool hasOrigin = false;
+		const char* value = entity->getKeyValue( "origin" );
+		if ( !string_empty( value ) ) {
+			hasOrigin = string_parse_vector3( value, origin );
+			if ( !hasOrigin ) {
+				origin = Vector3( 0, 0, 0 );
+			}
+		}
+		if ( !entity->isContainer() || hasOrigin ) {
+			char buffer[96];
+			sprintf( buffer, "%g %g %g", origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2] );
+			entity->setKeyValue( "origin", buffer );
+		}
+		else
+		{
+			prefab_export_translate_children( node, offset );
+		}
+		return;
+	}
+	Matrix4 matrix = g_matrix4_identity;
+	matrix4_translate_by_vec3( matrix, offset );
+	if ( Brush* brush = Node_getBrush( node ) ) {
+		brush->transform( matrix );
+		brush->freezeTransform();
+		return;
+	}
+	if ( Patch* patch = Node_getPatch( node ) ) {
+		patch->transform( matrix );
+		patch->freezeTransform();
+		return;
+	}
+	prefab_export_translate_children( node, offset );
+}
+
+void prefab_export_translate_children( scene::Node& node, const Vector3& offset ){
+	if ( scene::Traversable* traversable = Node_getTraversable( node ) ) {
+		PrefabExportChildrenCollector children;
+		traversable->traverse( children );
+		for ( scene::Node* child : children.m_nodes ) {
+			prefab_export_translate_node( *child, offset );
+		}
+	}
+}
+
+// Build a temporary detached copy of the selected map content, used to write a prefab
+// centered on the map origin without disturbing the live map nodes or undo state.
+void prefab_export_build_selected_clone( scene::Node& cloneRoot ){
+	scene::Traversable* cloneTraverse = Node_getTraversable( cloneRoot );
+	if ( cloneTraverse == nullptr ) {
+		return;
+	}
+	scene::Traversable* rootTraverse = Node_getTraversable( GlobalSceneGraph().root() );
+	if ( rootTraverse == nullptr ) {
+		return;
+	}
+	PrefabExportChildrenCollector topNodes;
+	rootTraverse->traverse( topNodes );
+	for ( scene::Node* nodePtr : topNodes.m_nodes ) {
+		scene::Node& node = *nodePtr;
+		if ( node.excluded( scene::Node::ePrefabContent ) ) {
+			continue;
+		}
+		scene::Node* clone = nullptr;
+		if ( node_is_worldspawn( node ) ) {
+			if ( Node_instanceSelected( node ) || Node_selectedDescendant( node ) ) {
+				clone = &Node_Clone_Selected( node );
+			}
+		}
+		else if ( Node_instanceSelected( node ) ) {
+			clone = &Node_Clone( node );
+		}
+		else if ( Node_selectedDescendant( node ) ) {
+			clone = &Node_Clone_Selected( node );
+		}
+		if ( clone != nullptr ) {
+			NodeSmartReference cloneRef( *clone );
+			prefab_export_clear_layers( *clone );
+			cloneTraverse->insert( *clone );
+		}
+	}
+}
+
+} // namespace
 
 // makebsp only handles prefabs reliably in Quake 3 brush-primitives (brushDef)
 // format, so saving a prefab always writes BP regardless of the host map format.
+// The exported content is cloned and centered on the map origin (bounds center at 0 0 0).
 bool Map_SaveSelectedAsPrefabFile( const char* filename ){
 	const EBrushType original = GlobalBrushCreator().getFormat();
-	if ( original == eBrushTypeQuake3BP ) {
-		return Map_SaveSelected( filename );
+	if ( original != eBrushTypeQuake3BP ) {
+		if ( BrushType_getTexdefType( original ) != TEXDEFTYPEID_BRUSHPRIMITIVES ) {
+			Map_Traverse_Selected( GlobalSceneGraph().root(), Convert_Brushes( BrushType_getTexdefType( original ), TEXDEFTYPEID_BRUSHPRIMITIVES ) );
+		}
+		GlobalBrushCreator().toggleFormat( eBrushTypeQuake3BP );
 	}
-	if ( BrushType_getTexdefType( original ) != TEXDEFTYPEID_BRUSHPRIMITIVES ) {
-		Map_Traverse_Selected( GlobalSceneGraph().root(), Convert_Brushes( BrushType_getTexdefType( original ), TEXDEFTYPEID_BRUSHPRIMITIVES ) );
+
+	Vector3 offset( 0, 0, 0 );
+	{
+		PrefabExportBoundsWalker bounds;
+		GlobalSceneGraph().traverse( bounds );
+		if ( bounds.m_has ) {
+			// Snap the export bounds outward to a 4-unit grid, and keep the bounds center on that
+			// same grid (misc_model bounds may be fractional), so the centering offset is grid aligned.
+			const int gridSize = 4;
+			for ( int i = 0; i < 3; ++i ) {
+				const double minCoord = static_cast<double>( bounds.m_bounds.origin[i] - bounds.m_bounds.extents[i] );
+				const double maxCoord = static_cast<double>( bounds.m_bounds.origin[i] + bounds.m_bounds.extents[i] );
+				long long minGrid = static_cast<long long>( std::floor( minCoord / gridSize ) );
+				long long maxGrid = static_cast<long long>( std::ceil( maxCoord / gridSize ) );
+				if ( ( ( minGrid + maxGrid ) & 1LL ) != 0 ) {
+					++maxGrid;
+				}
+				const double center = static_cast<double>( minGrid + maxGrid ) * 0.5 * gridSize;
+				offset[i] = static_cast<float>( -center );
+			}
+		}
 	}
-	GlobalBrushCreator().toggleFormat( eBrushTypeQuake3BP );
-	const bool saved = Map_SaveSelected( filename );
-	GlobalBrushCreator().toggleFormat( original );
+
+	bool saved = false;
+	{
+		NodeSmartReference cloneRoot( NewMapRoot( "" ) );
+		prefab_export_build_selected_clone( cloneRoot.get() );
+		prefab_export_translate_children( cloneRoot.get(), offset );
+		saved = MapResource_saveFile( MapFormat_forFile( filename ), cloneRoot.get(), Map_Traverse, filename );
+	}
+
+	if ( original != eBrushTypeQuake3BP ) {
+		GlobalBrushCreator().toggleFormat( original );
+	}
 	return saved;
 }
 
@@ -2133,17 +2390,67 @@ public:
 		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
 			return false;
 		}
+		// transform() only updates the pending transformed state; freezeTransform() commits it to the
+		// stored geometry so selection, bounds and the saved map see the baked world-space shape.
 		if ( Brush* brush = Node_getBrush( node ) ) {
 			brush->transform( m_matrix );
+			brush->freezeTransform();
 		}
 		else if ( Patch* patch = Node_getPatch( node ) ) {
 			patch->transform( m_matrix );
+			patch->freezeTransform();
 		}
 		return true;
 	}
 	void post( scene::Node& node ) const override {
 	}
 };
+
+class PrefabBakeSetDetail : public scene::Traversable::Walker
+{
+public:
+	bool pre( scene::Node& node ) const override {
+		Entity* entity = Node_getEntity( node );
+		if ( entity != 0 && string_equal( entity->getClassName(), "misc_model" ) ) {
+			return false; // shared model-resource children must not be changed
+		}
+		if ( Brush* brush = Node_getBrush( node ) ) {
+			class Visitor : public BrushVisitor
+			{
+			public:
+				void visit( Face& face ) const override {
+					face.setDetail( true );
+				}
+			};
+			brush->forEachFace( Visitor() );
+		}
+		return true;
+	}
+	void post( scene::Node& node ) const override {
+	}
+};
+
+// Mirrors makebsp's BoolForKey for the prefab-level modifier keys.
+inline bool prefab_key_enabled( const Entity& entity, const char* key ){
+	const char* value = entity.getKeyValue( key );
+	if ( string_empty( value ) ) {
+		return false;
+	}
+	if ( string_equal_nocase( value, "true" ) || string_equal_nocase( value, "yes" ) || string_equal_nocase( value, "on" ) ) {
+		return true;
+	}
+	float number = 0;
+	return string_parse_float( value, number ) && number != 0;
+}
+
+// makebsp's PrefabClassAcceptsNoSolid: func_* brush entities take the nosolid
+// key, misc_model takes collisiontype none.
+inline bool prefab_class_accepts_nosolid( const char* classname ){
+	return string_equal( classname, "func_group" )
+	       || string_equal( classname, "func_trisoup" )
+	       || string_equal( classname, "func_light" )
+	       || string_equal( classname, "misc_model" );
+}
 
 inline bool prefab_read_vector3( const Entity& entity, const char* key, Vector3& out ){
 	const char* value = entity.getKeyValue( key );
@@ -2275,6 +2582,15 @@ void prefab_bake_point_transform( Entity& entity, const Matrix4& outer, const Ma
 		const Matrix4 newRot = matrix4_multiplied_by_matrix4( outerRot, matrix4_rotation_for_euler_xyz_degrees( innerEuler ) );
 		prefab_write_angles( entity, matrix4_get_rotation_euler_xyz_degrees( newRot ) );
 	}
+	{
+		Vector3 dir( 0, 0, 0 );
+		if ( prefab_read_vector3( entity, "dir", dir ) ) {
+			const Vector3 newDir = matrix4_transformed_direction( outerRot, dir );
+			char buffer[64];
+			sprintf( buffer, "%g %g %g", newDir[0], newDir[1], newDir[2] );
+			entity.setKeyValue( "dir", buffer );
+		}
+	}
 	if ( outerScale != 1 ) {
 		static const char* const lengthKeys[] = { "distance", "depth", "width", "height", "tracking", "radius", "nudge", "prestep", "cutoff", "scale" };
 		for ( const char* key : lengthKeys ) {
@@ -2346,6 +2662,8 @@ void ConvertSelectedPrefabsToPrimitives(){
 		if ( prefabEntity == nullptr ) {
 			continue;
 		}
+		const bool prefabNoSolid = prefab_key_enabled( *prefabEntity, "nosolid" );
+		const bool prefabForceDetail = prefab_key_enabled( *prefabEntity, "forcedetail" );
 
 		scene::Instance* prefabInstance = nullptr;
 		{
@@ -2380,6 +2698,7 @@ void ConvertSelectedPrefabsToPrimitives(){
 		fragmentTraverse->traverse( contentChildren );
 
 		std::vector<scene::Node*> converted;
+		scene::Node* nosolidGroup = nullptr;
 		for ( scene::Node* childPtr : contentChildren.m_nodes ) {
 			NodeSmartReference childRef( *childPtr );
 			scene::Node& child = *childPtr;
@@ -2395,7 +2714,36 @@ void ConvertSelectedPrefabsToPrimitives(){
 				// Top-level primitive from prefab worldspawn.
 				PrefabBakeTransformPrimitives transform( outer );
 				Node_traverseSubgraph( child, transform );
-				worldTraverse->insert( child );
+				if ( prefabForceDetail ) {
+					PrefabBakeSetDetail detail;
+					Node_traverseSubgraph( child, detail );
+				}
+				if ( prefabNoSolid ) {
+					// A render-only prefab keeps its worldspawn primitives render-only by
+					// grouping them in a nosolid func_group, like any converted brush entity.
+					if ( nosolidGroup == nullptr ) {
+						EntityClass* eclass = GlobalEntityClassManager().findOrInsert( "func_group", false );
+						if ( eclass != nullptr ) {
+							NodeSmartReference groupNode( GlobalEntityCreator().createEntity( eclass ) );
+							Entity* groupEntity = Node_getEntity( groupNode.get() );
+							if ( groupEntity != nullptr && Node_getTraversable( groupNode.get() ) != nullptr ) {
+								groupEntity->setKeyValue( "nosolid", "1" );
+								groupNode.get().m_layer = layer;
+								rootTraverse->insert( groupNode );
+								nosolidGroup = &groupNode.get();
+							}
+						}
+					}
+					if ( nosolidGroup != nullptr ) {
+						Node_getTraversable( *nosolidGroup )->insert( child );
+					}
+					else {
+						worldTraverse->insert( child );
+					}
+				}
+				else {
+					worldTraverse->insert( child );
+				}
 			}
 			else {
 				const char* classname = entity->getClassName();
@@ -2403,7 +2751,8 @@ void ConvertSelectedPrefabsToPrimitives(){
 					prefab_bake_misc_model( *entity, outer, outerRot, outerScale );
 				}
 				else if ( string_equal( classname, "misc_decal" ) || string_equal( classname, "misc_text_decal" )
-				       || string_equal( classname, "target_position" ) || string_equal( classname, "info_notnull" ) ) {
+				       || string_equal( classname, "target_position" ) || string_equal( classname, "info_notnull" )
+				       || string_equal( classname, "light" ) ) {
 					prefab_bake_point_transform( *entity, outer, outerRot, outerScale );
 				}
 				else {
@@ -2420,6 +2769,19 @@ void ConvertSelectedPrefabsToPrimitives(){
 					if ( scene::Traversable* trav = Node_getTraversable( child ) ) {
 						trav->traverse( transform );
 					}
+				}
+				if ( prefabNoSolid && prefab_class_accepts_nosolid( classname ) ) {
+					// Inherit the instance-level render-only flag the same way makebsp does.
+					if ( string_equal( classname, "misc_model" ) ) {
+						entity->setKeyValue( "collisiontype", "none" );
+					}
+					else {
+						entity->setKeyValue( "nosolid", "1" );
+					}
+				}
+				if ( prefabForceDetail ) {
+					PrefabBakeSetDetail detail;
+					Node_traverseSubgraph( child, detail );
 				}
 				child.m_layer = layer;
 				rootTraverse->insert( child );
@@ -2967,6 +3329,7 @@ void Map_Construct(){
 	GlobalCommands_insert( "SaveSelectedAsPrefab", makeCallbackF( SaveSelectedAsPrefab ) );
 	GlobalCommands_insert( "ReloadPrefabs", makeCallbackF( ReloadPrefabs ) );
 	GlobalCommands_insert( "ConvertPrefabToPrimitives", makeCallbackF( ConvertSelectedPrefabsToPrimitives ) );
+	GlobalCommands_insert( "OpenPrefabMap", makeCallbackF( OpenPrefabMap ) );
 	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), QKeySequence( "Ctrl+S" ) );
 	GlobalCommands_insert( "SaveMapAs", makeCallbackF( SaveMapAs ) );
 	GlobalCommands_insert( "SaveSelected", makeCallbackF( ExportMap ) );

@@ -51,6 +51,7 @@ enum
 	EXCLUDE_SKY              = 0x00800000,
 	EXCLUDE_SKIP             = 0x01000000,
 	EXCLUDE_FUNC_TRIMS       = 0x02000000,
+	EXCLUDE_PREFABS          = 0x04000000,
 };
 
 class Filter

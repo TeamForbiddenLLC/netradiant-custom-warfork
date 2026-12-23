@@ -918,6 +918,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/main.o \
 	radiant/map.o \
 	radiant/modelwindow.o \
+	radiant/prefabwindow.o \
 	radiant/mru.o \
 	radiant/nullmodel.o \
 	radiant/parse.o \

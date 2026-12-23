@@ -32,9 +32,15 @@
 <command>[makebsp] &quot;[MapFile]&quot;</command>
 <command>[makelight] &quot;[MapFile]&quot;</command>
 </build>
-<build name="Makebsp: Upscale">
+<build name="Makebsp: Max (soft)">
 <command>[makebsp] &quot;[MapFile]&quot;</command>
 <command>[makelight] -upscale &quot;[MapFile]&quot;</command>
+<command>[makebsp] -optimizecollision &quot;[MapFile]&quot;</command>
+</build>
+<build name="Makebsp: Max (sharp)">
+<command>[makebsp] &quot;[MapFile]&quot;</command>
+<command>[makelight] -upscale -smooth 0.1 -smoothpasses 2 -supersample 0.5 &quot;[MapFile]&quot;</command>
+<command>[makebsp] -optimizecollision &quot;[MapFile]&quot;</command>
 </build>
 
 <separator />

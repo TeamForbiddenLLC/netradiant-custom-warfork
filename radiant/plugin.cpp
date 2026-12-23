@@ -38,6 +38,7 @@
 #include "ifiletypes.h"
 #include "ibrush.h"
 #include "ipatch.h"
+#include "iprefab.h"
 #include "iimage.h"
 #include "itoolbar.h"
 #include "iplugin.h"
@@ -57,6 +58,7 @@
 #include "gtkmisc.h"
 #include "texwindow.h"
 #include "modelwindow.h"
+#include "prefabwindow.h"
 #include "mainframe.h"
 #include "build.h"
 #include "mru.h"
@@ -173,6 +175,7 @@ class RadiantDependencies :
 	public GlobalRadiantModuleRef,
 	public GlobalFileSystemModuleRef,
 	public GlobalEntityModuleRef,
+	public GlobalPrefabModuleRef,
 	public GlobalShadersModuleRef,
 	public GlobalBrushModuleRef,
 	public GlobalSceneGraphModuleRef,
@@ -260,6 +263,7 @@ public:
 		BuildMonitor_Construct();
 		TextureBrowser_Construct();
 		ModelBrowser_Construct();
+		PrefabBrowser_Construct();
 		Entity_Construct();
 		Autosave_Construct();
 		EntityInspector_construct();
@@ -279,6 +283,7 @@ public:
 		EntityInspector_destroy();
 		Autosave_Destroy();
 		Entity_Destroy();
+		PrefabBrowser_Destroy();
 		ModelBrowser_Destroy();
 		TextureBrowser_Destroy();
 		BuildMonitor_Destroy();

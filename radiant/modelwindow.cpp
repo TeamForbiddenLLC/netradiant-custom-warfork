@@ -784,7 +784,8 @@ void ModelBrowser_render(){
 	                               | RENDER_LIGHTING
 	                               | RENDER_TEXTURE
 	                               | RENDER_SMOOTH
-	                               | RENDER_SCALED;
+	                               | RENDER_SCALED
+	                               | RENDER_OFFSETFILL;
 
 
 	Matrix4 m_projection;
@@ -1319,7 +1320,7 @@ QWidget* ModelBrowser_constructWindow( QWidget* toplevel ){
 
 	splitter->setStretchFactor( 0, 0 ); // consistent treeview side sizing on resizes
 	splitter->setStretchFactor( 1, 1 );
-	g_guiSettings.addSplitter( splitter, "ModelBrowser/splitter", { 100, 500 } );
+	g_guiSettings.addSplitter( splitter, "ModelBrowser/splitter", { 160, 500 } );
 	return splitter;
 }
 

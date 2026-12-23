@@ -1,6 +1,7 @@
 {
     "ColorTexBroBackground": [0.25, 0.25, 0.25],
     "ColorModBroBackground": [0.25, 0.25, 0.25],
+    "ColorPrefabBroBackground": [0.25, 0.25, 0.25],
     "ColorCameraBackground": [0.25, 0.25, 0.25],
     "ColorGridBackground"  : [0.96, 0.96, 0.96],
     "ColorGridMajor"       : [0.627, 0.627, 0.627],

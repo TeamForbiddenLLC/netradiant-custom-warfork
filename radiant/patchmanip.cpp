@@ -636,7 +636,19 @@ public:
 	filter_patch_shader( const char* shader ) : m_shader( shader ){
 	}
 	bool filter( const Patch& patch ) const override {
-		return shader_equal( patch.GetShader(), m_shader );
+		// Patch shader names may or may not carry the texture prefix depending on the
+		// import path (Q3 imports prepend it; Doom3/texture-browser assignment may not).
+		// Compare both sides with the prefix stripped so e.g. "common/fullclip" and
+		// "textures/common/fullclip" match.
+		const char* shader = patch.GetShader();
+		if ( shader_is_texture( shader ) ) {
+			shader = shader_get_textureName( shader );
+		}
+		const char* target = m_shader;
+		if ( shader_is_texture( target ) ) {
+			target = shader_get_textureName( target );
+		}
+		return shader_equal( shader, target );
 	}
 };
 

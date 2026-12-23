@@ -110,6 +110,7 @@
 #include "trisoupmanip.h"
 #include "trisoupcut.h"
 #include "modelwindow.h"
+#include "prefabwindow.h"
 #include "layerswindow.h"
 #include "url.h"
 #include "xywindow.h"
@@ -723,6 +724,12 @@ void ModelBrowser_ToggleShow(){
 	GroupDialog_showPage( g_page_models );
 }
 
+QWidget* g_page_prefabs;
+
+void PrefabBrowser_ToggleShow(){
+	GroupDialog_showPage( g_page_prefabs );
+}
+
 QWidget* g_page_layers;
 
 void LayersBrowser_ToggleShow(){
@@ -961,6 +968,7 @@ void create_view_menu( QMenuBar *menubar, MainFrame::EViewStyle style ){
 		create_menu_item_with_mnemonic( menu, "Texture Browser", "ToggleTextures" );
 	}
 	create_menu_item_with_mnemonic( menu, "Model Browser", "ToggleModelBrowser" );
+	create_menu_item_with_mnemonic( menu, "Prefab Browser", "TogglePrefabBrowser" );
 	create_menu_item_with_mnemonic( menu, "Entity Inspector", "ToggleEntityInspector" );
 	create_menu_item_with_mnemonic( menu, "Layers Browser", "ToggleLayersBrowser" );
 	create_menu_item_with_mnemonic( menu, "Issue Browser", "ToggleIssueBrowser" );
@@ -1756,6 +1764,7 @@ void MainFrame::Create(){
 	}
 
 	g_page_models = GroupDialog_addPage( "Models", ModelBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Models" ) );
+	g_page_prefabs = GroupDialog_addPage( "Prefabs", PrefabBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Prefabs" ) );
 
 	g_page_layers = GroupDialog_addPage( "Layers", LayersBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Layers" ) );
 	g_page_issues = GroupDialog_addPage( "Issues", IssueBrowser_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Issues" ) );
@@ -1958,6 +1967,7 @@ void MainFrame::Shutdown(){
 	delete std::exchange( m_pXZWnd, nullptr );
 
 	ModelBrowser_destroyWindow();
+	PrefabBrowser_destroyWindow();
 	LayersBrowser_destroyWindow();
 	IssueBrowser_destroyWindow();
 	TextureBrowser_destroyWindow();
@@ -2127,6 +2137,7 @@ void MainFrame_Construct(){
 	GlobalCommands_insert( "ToggleConsole", makeCallbackF( Console_ToggleShow ), QKeySequence( "O" ) );
 	GlobalCommands_insert( "ToggleEntityInspector", makeCallbackF( EntityInspector_ToggleShow ), QKeySequence( "N" ) );
 	GlobalCommands_insert( "ToggleModelBrowser", makeCallbackF( ModelBrowser_ToggleShow ), QKeySequence( "/" ) );
+	GlobalCommands_insert( "TogglePrefabBrowser", makeCallbackF( PrefabBrowser_ToggleShow ) );
 	GlobalCommands_insert( "ToggleLayersBrowser", makeCallbackF( LayersBrowser_ToggleShow ), QKeySequence( "L" ) );
 	GlobalCommands_insert( "ToggleIssueBrowser", makeCallbackF( IssueBrowser_ToggleShow ) );
 	GlobalCommands_insert( "ToggleEntityList", makeCallbackF( EntityList_toggleShown ), QKeySequence( "Shift+L" ) );

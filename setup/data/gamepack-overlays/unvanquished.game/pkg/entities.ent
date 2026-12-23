@@ -168,6 +168,8 @@ Entity supports [terrain] properties. They&apos;re not so useful here, but you c
 <real key="ambient" name="Ambient Light">Constant macro-ambient occlusion light intensity (default 0). Discouraged: it flattens light/shade variation.</real>
 <color key="ambient_sky" name="Sky Ambient Color">Sky-facing ambient color; overrides ambient color for upward surfaces.</color>
 <worldspawnShadingModel key="shading" name="Angular Shading Model" value="lambert">Global angular shading model. Valid values: lambert (default), halflambert, quadratic, doublequadratic, unreal.</worldspawnShadingModel>
+<real key="shading_softbias" name="Shading Soft Bias">Soft bias for the shading model's terminator wrap, 0.0 to 1.0. Higher values wrap light around back-facing geometry (softer terminator). Defaults to the shading model's built-in default (0.15 for lambert/quadratic/doublequadratic/unreal, 0.25 for halflambert); explicitly set values are preserved when the shading model is overridden by CLI or game profile.</real>
+<real key="sunshading_softbias" name="Sun Shading Soft Bias">Soft bias specifically for the sun's terminator wrap, 0.0 to 1.0. Defaults to the shading model's built-in default, like shading_softbias, but can be tuned independently.</real>
 <lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Global distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
 <exposureFilter key="exposurefilter" name="Exposure Filter" value="filmic">Global tonemapping exposure filter. Valid values: off, softknee, reinhard, filmic (default).</exposureFilter>
 <real key="saturation" name="Saturation">Global lightmap saturation multiplier (default 1).</real>
@@ -1414,6 +1416,8 @@ Editor-only prefab instance. References a standard .map file under the game dire
 <angle key="angle" name="Yaw Angle">Yaw angle, used only when angles is 0 0 0.</angle>
 <angles key="angles" name="Pitch Yaw Roll">Prefab orientation in PITCH YAW ROLL.</angles>
 <string key="modelscale" name="Scale">Positive uniform scale factor applied to the whole prefab (default 1).</string>
+<boolean key="nosolid" name="No Solid">Render geometry without collision (default 0).</boolean>
+<boolean key="forcedetail" name="Force Detail">Treat the prefab geometry as detail (default 0).</boolean>
 -------- NOTES --------
 The prefab source is filtered on import to compiler-only content (worldspawn brushes/patches, func_group, func_trisoup, func_light, func_trim, _decal, misc_model, misc_decal, misc_text_decal, and internal aim markers); other entity classes are skipped with a warning and all-caulk brushes are dropped. Kept entity keys are preserved except killtarget/targetN, and compiler-relevant names (targetname, target, modelgroup, decalgroup and smoothgroup) are namespaced per prefab instance so multiple instances never leak into each other. Prefab contents are immutable in the host map.
 </point>

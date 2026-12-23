@@ -434,6 +434,19 @@ void context_moveto_menu(){
 	}
 }
 
+QMenu* LayersBrowser_createMoveSelectionMenu( QMenu* parent ){
+	QMenu* menu = new QMenu( "Move selection to layer", parent );
+	QObject::connect( menu, &QMenu::aboutToShow, [menu](){
+		menu->clear();
+		Node_getLayers( GlobalSceneGraph().root() )->forEach( [menu]( Layer& layer ){
+			menu->addAction( layer.m_name.c_str(), [layer = &layer](){
+				GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( layer ) );
+			} );
+		} );
+	} );
+	return menu;
+}
+
 class LayersSetVisible
 {
 	const bool m_setVisible;

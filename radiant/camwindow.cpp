@@ -2129,7 +2129,8 @@ void CamWnd::Cam_Draw(){
 		globalstate |= RENDER_FILL
 		            | RENDER_LIGHTING
 		            | RENDER_SMOOTH
-		            | RENDER_SCALED;
+		            | RENDER_SCALED
+		            | RENDER_OFFSETFILL;
 		break;
 	case cd_texture:
 	case cd_texture_plus_wire:
@@ -2138,7 +2139,8 @@ void CamWnd::Cam_Draw(){
 		            | RENDER_TEXTURE
 		            | RENDER_SMOOTH
 		            | RENDER_SCALED
-		            | RENDER_PROGRAM;
+		            | RENDER_PROGRAM
+		            | RENDER_OFFSETFILL;
 		break;
 	case cd_lighting:
 		globalstate |= RENDER_FILL
@@ -2148,7 +2150,8 @@ void CamWnd::Cam_Draw(){
 		            | RENDER_SCALED
 		            | RENDER_BUMP
 		            | RENDER_PROGRAM
-		            | RENDER_SCREEN;
+		            | RENDER_SCREEN
+		            | RENDER_OFFSETFILL;
 		break;
 	default:
 		globalstate = 0;
