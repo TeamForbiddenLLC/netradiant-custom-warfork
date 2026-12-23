@@ -922,6 +922,16 @@ static bool contextMenu_hasSingleSelectedPrefab(){
 	return count == 1;
 }
 
+static bool contextMenu_hasSelectedPatchVertex(){
+	bool found = false;
+	Scene_forEachSelectedPatch( [&]( PatchInstance& patch ){
+		if ( patch.selectedVertices() ) {
+			found = true;
+		}
+	} );
+	return found;
+}
+
 static bool contextMenu_hasSingleSelectedShader(){
 	CopiedString found;
 	bool has = false;
@@ -1003,15 +1013,28 @@ void XYWnd::constructContextMenu(){
 		}
 	} );
 
+	QAction* patchVertexCommandsSeparator = m_mnuDrop->addSeparator();
+	QAction* selectPatchRow = contextMenu_addAction( m_mnuDrop, "Select vertex row", [](){
+		Scene_forEachSelectedPatch( []( PatchInstance& patch ){
+			patch.selectVertexRows();
+		} );
+	} );
+	QAction* selectPatchColumn = contextMenu_addAction( m_mnuDrop, "Select vertex column", [](){
+		Scene_forEachSelectedPatch( []( PatchInstance& patch ){
+			patch.selectVertexColumns();
+		} );
+	} );
+
 	QAction* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
 	QAction* openPrefabMap = contextMenu_addCommand( m_mnuDrop, "Open Prefab Map", "OpenPrefabMap" );
 	QAction* brushCommandsSeparator = m_mnuDrop->addSeparator();
 	QMenu* moveToLayerMenu = LayersBrowser_createMoveSelectionMenu( m_mnuDrop );
 	m_mnuDrop->addMenu( moveToLayerMenu );
-	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, convertPrefab, openPrefabMap, brushCommandsSeparator, moveToLayerMenu](){
+	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, patchVertexCommandsSeparator, selectPatchRow, selectPatchColumn, convertPrefab, openPrefabMap, brushCommandsSeparator, moveToLayerMenu](){
 		const bool hasBrush = contextMenu_hasSelectedBrush();
 		const bool hasShaderTarget = contextMenu_hasShaderTarget();
 		const bool hasSingleShader = contextMenu_hasSingleSelectedShader();
+		const bool hasPatchVertex = contextMenu_hasSelectedPatchVertex();
 		const bool hasPrefab = contextMenu_hasSelectedPrefab();
 		const bool hasSinglePrefab = contextMenu_hasSingleSelectedPrefab();
 		makeDetail->setVisible( hasBrush );
@@ -1020,9 +1043,12 @@ void XYWnd::constructContextMenu(){
 		copyTexture->setVisible( hasShaderTarget );
 		pasteTexture->setVisible( hasShaderTarget );
 		openShader->setVisible( hasSingleShader );
+		patchVertexCommandsSeparator->setVisible( hasPatchVertex );
+		selectPatchRow->setVisible( hasPatchVertex );
+		selectPatchColumn->setVisible( hasPatchVertex );
 		convertPrefab->setVisible( hasPrefab );
 		openPrefabMap->setVisible( hasSinglePrefab );
-		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPrefab );
+		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPatchVertex || hasPrefab );
 		moveToLayerMenu->menuAction()->setVisible( GlobalSelectionSystem().countSelected() != 0 );
 	} );
 
