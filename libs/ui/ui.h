@@ -201,6 +201,10 @@ public:
 	bool keyboardClaimed() const {
 		return m_keyboardClaimed || m_keyboardClaimedBefore;
 	}
+	/// \brief A key was pressed after the mouse was moved or clicked.
+	bool keyboardUsedLast() const {
+		return m_keyboardUsedLast;
+	}
 	/// \brief The mouse is over a popup or dialog, not over the main interface.
 	bool popupOpen() const {
 		return !m_popups.empty();
@@ -318,6 +322,7 @@ private:
 	int m_width{}, m_height{};
 	float m_scale{};
 	bool m_redraw{ true };
+	bool m_keyboardUsedLast{};
 	bool m_building{};
 
 	std::vector<Event> m_queue, m_events;

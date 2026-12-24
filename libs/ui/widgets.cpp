@@ -623,6 +623,11 @@ void endMenuBar( Ui& ui ){
 	ui.menuBar.active = false;
 }
 
+/// \brief A resting mouse doesn't undo what the keyboard does in menus.
+static bool movedOver( Ui& ui, Rect rect ){
+	return over( ui, rect ) && !ui.keyboardUsedLast();
+}
+
 /// \brief Row in a popup. \return rectangle for the text
 static Rect popupRow( Ui& ui, Id id, std::string_view text, int extraWidth, bool enabled, bool highlighted, Rect& full ){
 	row( ui, { -1 }, ui.px( 24 ) );
@@ -660,7 +665,7 @@ bool beginMenu( Ui& ui, std::string_view text ){
 		Rect rect;
 		const Rect place = popupRow( ui, id, text, ui.px( 24 ), true, open, rect );
 		ui.drawIcon( { place.x + place.w - ui.px( 10 ), rect.y, ui.px( 14 ), rect.h }, ":right", ui.px( 14 ), ui.theme().text );
-		if ( !open && over( ui, rect ) ) {
+		if ( !open && ( movedOver( ui, rect ) || ui.pressed( id ) ) ) {
 			ui.openPopup( id, rect, true );
 		}
 	}
@@ -685,7 +690,7 @@ bool menuItem( Ui& ui, std::string_view text, const ItemOptions& options ){
 	else if ( options.icon != nullptr ) {
 		ui.drawIcon( icon, options.icon, ui.px( 16 ) );
 	}
-	if ( over( ui, rect ) ) {
+	if ( movedOver( ui, rect ) ) {
 		ui.closeSubPopups();
 	}
 	if ( options.enabled && ui.pressed( id ) ) {
@@ -899,6 +904,9 @@ ViewInput viewport( Ui& ui, std::string_view name, Rect rect, TextureId texture 
 	const Id id = ui.id( name );
 	const bool captured = ui.mu().focus == id;
 	mu_update_control( &ui.mu(), id, rect, 0 );
+	if ( captured && ui.mu().focus == 0 && ui.mu().mouse_down != 0 ) { // another button was pressed outside
+		mu_set_focus( &ui.mu(), id );
+	}
 	ViewInput input;
 	input.rect = rect;
 	input.hovered = over( ui, rect ) && !ui.popupOpen();

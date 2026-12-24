@@ -315,6 +315,16 @@ static void testPopups( Page& page ){
 	CHECK( page.visible( "Theme" ) && !page.visible( "Open..." ) );
 	page.key( "Esc" );
 	CHECK( !page.visible( "Theme" ) );
+
+	demo.status.clear(); // it shows the same name
+	page.click( "File" );
+	page.move( recent.x + 5, recent.y + 5 );
+	CHECK( page.visible( "bridge.map" ) );
+	page.key( "Esc" ); // the submenu stays closed until the mouse moves again
+	page.update();
+	CHECK( page.visible( "Open..." ) && !page.visible( "bridge.map" ) );
+	page.key( "Esc" );
+	CHECK( !page.visible( "Open..." ) );
 }
 
 static void testDialog( Page& page ){
@@ -401,6 +411,26 @@ static void testImages( Page& page ){
 	const auto pixels = page.capture( "view" );
 	const uint8_t* pixel = &pixels[( 180 * page.width + 950 ) * 4];
 	CHECK( pixel[0] == 200 || pixel[0] == 40 + 5 * 16 ); // the texture
+
+	// a second button outside of the view doesn't end the capture of the mouse
+	const int releases = demo.viewReleases;
+	const auto button = [&page]( Event::Type type, int x, int y, int button ){
+		Event event;
+		event.type = type;
+		event.x = x;
+		event.y = y;
+		event.button = button;
+		event.clicks = 1;
+		page.ui.push( event );
+		page.update();
+	};
+	page.move( 950, 200 );
+	button( Event::MouseDown, 950, 200, MouseLeft );
+	page.move( 300, 700 );
+	button( Event::MouseDown, 300, 700, MouseRight );
+	button( Event::MouseUp, 300, 700, MouseRight );
+	button( Event::MouseUp, 300, 700, MouseLeft );
+	CHECK( demo.viewReleases == releases + 2 );
 }
 
 static void testEditor( Page& page ){

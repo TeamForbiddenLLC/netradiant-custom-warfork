@@ -28,6 +28,7 @@ struct Demo
 	std::vector<ui::TextureId> textures;
 	int answer = -2;
 	bool dialog{};
+	int viewReleases{}; ///< of mouse buttons in the view
 
 	Demo( ui::Ui& ui, ui::Renderer& renderer );
 	void build();

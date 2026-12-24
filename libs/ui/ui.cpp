@@ -187,6 +187,12 @@ bool Ui::takeInput(){
 		}
 		++taken;
 		m_modifiers = event.key.mods;
+		if ( event.type == Event::KeyDown ) {
+			m_keyboardUsedLast = true;
+		}
+		else if ( event.type == Event::MouseMove || event.type == Event::MouseDown ) {
+			m_keyboardUsedLast = false;
+		}
 		switch ( event.type )
 		{
 		case Event::MouseDown:

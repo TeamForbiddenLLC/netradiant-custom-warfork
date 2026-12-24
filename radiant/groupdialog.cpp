@@ -99,7 +99,7 @@ struct Page
 std::vector<Page> g_pages;
 int g_current;
 bool g_shown;
-FloatingWindow g_window( "!groupDialog", { 480, 60, 444, 777 } );
+FloatingWindow g_window( "!groupDialog", { 900, 60, 444, 777 } );
 }
 
 Panel* GroupDialog_addPage( const char* tabLabel, Panel* panel, const StringExportCallback& title ){

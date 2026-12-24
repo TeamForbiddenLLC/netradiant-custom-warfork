@@ -196,6 +196,9 @@ void Demo::build(){
 		if ( event.type == Event::MouseDown ) {
 			status = "View clicked at " + std::to_string( event.x ) + ", " + std::to_string( event.y );
 		}
+		else if ( event.type == Event::MouseUp ) {
+			++viewReleases;
+		}
 	if ( dropTarget( ui, right.first, "texture", dropped ) ) {
 		status = "Dropped " + dropped;
 		tile = atoi( dropped.c_str() + 5 );

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs scripts/*.txt in the editor and collects the screenshots and maps they write.
 # SCRIPTS is another directory of scripts. Without WARFORK_DATA there are no textures.
+# RADIANT_ARGS are more arguments, for example settings: RADIANT_ARGS="-warfork.game-QE4StyleWindows 2" for the layout with 4 views.
 # Usage: WARFORK_DATA=/path/to/basewf run.sh <directory of the radiant executable> <output directory> [script name...]
 # A script that takes longer than TIME_LIMIT seconds (60) fails. Uses a temporary home, so your settings are neither read nor changed.
 set -eu
@@ -21,7 +22,7 @@ pids=
 for name; do
 	mkdir -p "$output/$name" "$work/$name"
 	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" exec perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
-		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" \
+		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" ${RADIANT_ARGS:-} \
 		-script "$SCRIPTS/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 ) &
 	pids="$pids $!:$name"
 done

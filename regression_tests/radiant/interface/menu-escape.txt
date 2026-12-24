@@ -1,0 +1,10 @@
+# Escape closes one level of a menu, also while the mouse rests on the item of the submenu
+window 1200 800
+press Help
+press General
+expect Manual
+key Escape
+expect-not Manual
+expect Bug report
+key Escape
+expect-not Bug report

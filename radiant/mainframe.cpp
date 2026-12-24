@@ -1647,17 +1647,22 @@ void MainFrame::BuildViews( ui::Ui& ui, const ViewArea& area ){
 		rect = split.first;
 	}
 
-	float hSplit = mirrored ? 1 - g_hSplit : g_hSplit;
+	static float s_crossRatios[3] = { .5f, .5f, .5f }; // the layout with 4 views always starts with equal sizes
+	float* const regularRatios[3] = { &g_hSplit, &g_vSplit, &g_vSplit2 };
+	const auto ratio = [&]( int index ) -> float& {
+		return CurrentStyle() == eSplit ? s_crossRatios[index] : *regularRatios[index];
+	};
+	float hSplit = mirrored ? 1 - ratio( 0 ) : ratio( 0 );
 	const ui::Split columns = g_maximized ? ui::Split{ rect, rect } : ui::splitter( ui, "!columns", rect, true, hSplit );
 	if ( !g_maximized ) {
-		g_hSplit = mirrored ? 1 - hSplit : hSplit;
+		ratio( 0 ) = mirrored ? 1 - hSplit : hSplit;
 	}
-	const auto column = [&]( const std::vector<ViewPart>& parts, const ui::Rect& place, const char* name, float& ratio ){
+	const auto column = [&]( const std::vector<ViewPart>& parts, const ui::Rect& place, const char* name, float& size ){
 		if ( parts.size() == 1 ) {
 			parts[0].build( place );
 			return;
 		}
-		const ui::Split split = ui::splitter( ui, name, place, false, ratio );
+		const ui::Split split = ui::splitter( ui, name, place, false, size );
 		parts[0].build( split.first );
 		parts[1].build( split.second );
 	};
@@ -1665,15 +1670,15 @@ void MainFrame::BuildViews( ui::Ui& ui, const ViewArea& area ){
 		if ( g_maximizedView == 0 ) { // the part below the mouse, by its place in the normal layout
 			const bool inFirst = ui.mouseX() < rect.x + rect.w * hSplit;
 			const bool inLeft = inFirst != mirrored;
-			const bool upper = ui.mouseY() < rect.y + rect.h * ( inLeft ? g_vSplit : g_vSplit2 );
+			const bool upper = ui.mouseY() < rect.y + rect.h * ( inLeft ? ratio( 1 ) : ratio( 2 ) );
 			g_maximizedView = 1 + ( inLeft ? 0 : 2 ) + ( upper ? 0 : 1 );
 		}
 		const std::vector<ViewPart>& parts = g_maximizedView <= 2 ? left : right;
 		parts[std::min<size_t>( ( g_maximizedView - 1 ) % 2, parts.size() - 1 )].build( rect );
 		return;
 	}
-	column( left, mirrored ? columns.second : columns.first, "!left", g_vSplit );
-	column( right, mirrored ? columns.first : columns.second, "!right", g_vSplit2 );
+	column( left, mirrored ? columns.second : columns.first, "!left", ratio( 1 ) );
+	column( right, mirrored ? columns.first : columns.second, "!right", ratio( 2 ) );
 }
 
 void MainFrame::BuildStatusBar( ui::Ui& ui, const ViewArea& area ){
