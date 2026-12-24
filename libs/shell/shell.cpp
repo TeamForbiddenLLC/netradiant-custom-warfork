@@ -508,23 +508,28 @@ void Shell::runTimers(){
 	const uint64_t now = SDL_GetTicks();
 	std::vector<int> due;
 	for ( const Timer& timer : m_timers )
-		if ( timer.due <= now ) {
+		if ( timer.due <= now && !timer.running ) {
 			due.push_back( timer.id );
 		}
 	for ( int id : due )
 	{
 		const auto timer = std::find_if( m_timers.begin(), m_timers.end(), [id]( const Timer& timer ){ return timer.id == id; } );
-		if ( timer == m_timers.end() ) { // removed by another one
+		if ( timer == m_timers.end() || timer->running ) { // removed by another one
 			continue;
 		}
 		const std::function<void()> callback = timer->callback;
 		if ( timer->repeat ) {
 			timer->due = now + std::max( timer->interval, 1u );
+			timer->running = true;
 		}
 		else{
 			m_timers.erase( timer );
 		}
 		callback();
+		for ( Timer& timer : m_timers )
+			if ( timer.id == id ) {
+				timer.running = false;
+			}
 	}
 }
 
@@ -534,6 +539,9 @@ int Shell::waitTime() const {
 	const uint64_t now = SDL_GetTicks();
 	for ( const Timer& timer : m_timers )
 	{
+		if ( timer.running ) {
+			continue;
+		}
 		const int left = timer.due > now ? int( timer.due - now ) : 0;
 		time = time < 0 ? left : std::min( time, left );
 	}
@@ -633,68 +641,77 @@ Shell& globalShell(){
 	return shell;
 }
 
-std::vector<std::string> Shell::fileDialog( FileDialog type, const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
+Shell::FileAnswer Shell::fileDialog( FileDialog type, const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
 	if ( m_offscreen ) {
+		if ( onFileDialog ) {
+			return onFileDialog( title, path, filters );
+		}
 		globalErrorStream() << "shell: there are no file dialogs without a window\n";
 		return {};
 	}
 	struct State
 	{
-		std::vector<std::string> files;
+		FileAnswer answer;
 		bool done{};
 		SDL_Mutex* mutex{ SDL_CreateMutex() }; // the callback may run in any thread
 	} state;
 	std::vector<SDL_DialogFileFilter> sdlFilters;
 	for ( const FileFilter& filter : filters )
 		sdlFilters.push_back( { filter.name, filter.extensions } );
-	const SDL_DialogFileCallback callback = []( void* userdata, const char* const* files, int ){
+	const SDL_DialogFileCallback callback = []( void* userdata, const char* const* files, int filter ){
 		State& state = *static_cast<State*>( userdata );
 		SDL_LockMutex( state.mutex );
-		for ( ; files != nullptr && *files != nullptr; ++files )
-			state.files.push_back( *files );
 		if ( files == nullptr ) {
 			globalErrorStream() << "shell: file dialog: " << SDL_GetError() << '\n';
 		}
+		for ( ; files != nullptr && *files != nullptr; ++files )
+			state.answer.files.push_back( *files );
+		state.answer.filter = filter;
 		state.done = true;
 		SDL_UnlockMutex( state.mutex );
 		SDL_Event wake{};
 		wake.type = SDL_EVENT_USER;
 		SDL_PushEvent( &wake );
 	};
-	const char* location = path.empty() ? nullptr : path.c_str();
-	switch ( type )
-	{
-	case FileDialog::Open:
-		SDL_ShowOpenFileDialog( callback, &state, m_window, sdlFilters.data(), int( sdlFilters.size() ), location, multiple );
-		break;
-	case FileDialog::Save:
-		SDL_ShowSaveFileDialog( callback, &state, m_window, sdlFilters.data(), int( sdlFilters.size() ), location );
-		break;
-	case FileDialog::Folder:
-		SDL_ShowOpenFolderDialog( callback, &state, m_window, location, false );
-		break;
+	const SDL_PropertiesID options = SDL_CreateProperties();
+	SDL_SetPointerProperty( options, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, m_window );
+	if ( !title.empty() ) {
+		SDL_SetStringProperty( options, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str() );
 	}
+	if ( !path.empty() ) {
+		SDL_SetStringProperty( options, SDL_PROP_FILE_DIALOG_LOCATION_STRING, path.c_str() );
+	}
+	if ( !sdlFilters.empty() ) {
+		SDL_SetPointerProperty( options, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, sdlFilters.data() );
+		SDL_SetNumberProperty( options, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, Sint64( sdlFilters.size() ) );
+	}
+	SDL_SetBooleanProperty( options, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, multiple );
+	SDL_ShowFileDialogWithProperties( type == FileDialog::Open ? SDL_FILEDIALOG_OPENFILE : type == FileDialog::Save ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFOLDER, callback, &state, options );
 	m_ui.runModal( [&]{ // blocks the interface meanwhile
 		SDL_LockMutex( state.mutex );
 		const bool done = state.done;
 		SDL_UnlockMutex( state.mutex );
 		return !done;
 	} );
+	SDL_DestroyProperties( options );
 	SDL_DestroyMutex( state.mutex );
-	return state.files;
+	return state.answer;
 }
 
-std::vector<std::string> Shell::openFiles( const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
-	return fileDialog( FileDialog::Open, path, filters, multiple );
+std::vector<std::string> Shell::openFiles( const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
+	return fileDialog( FileDialog::Open, title, path, filters, multiple ).files;
 }
 
-std::string Shell::saveFile( const std::string& path, const std::vector<FileFilter>& filters ){
-	const std::vector<std::string> files = fileDialog( FileDialog::Save, path, filters, false );
-	return files.empty() ? std::string() : files[0];
+std::string Shell::saveFile( const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, int* chosenFilter ){
+	const FileAnswer answer = fileDialog( FileDialog::Save, title, path, filters, false );
+	if ( chosenFilter != nullptr ) {
+		*chosenFilter = answer.filter;
+	}
+	return answer.files.empty() ? std::string() : answer.files[0];
 }
 
-std::string Shell::chooseFolder( const std::string& path ){
-	const std::vector<std::string> files = fileDialog( FileDialog::Folder, path, {}, false );
+std::string Shell::chooseFolder( const std::string& title, const std::string& path ){
+	const std::vector<std::string> files = fileDialog( FileDialog::Folder, title, path, {}, false ).files;
 	return files.empty() ? std::string() : files[0];
 }
 }
