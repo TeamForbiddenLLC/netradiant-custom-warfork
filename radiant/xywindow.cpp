@@ -411,8 +411,9 @@ class XYViewWidget final : public ViewWidget
 {
 	XYWnd& m_xywnd;
 	DeferredMotion m_deferred_motion;
+	static inline int s_count; // several views may be in the same window: each one needs its own name to get only its own input
 public:
-	XYViewWidget( XYWnd& xywnd ) : ViewWidget( "!xy", false ), m_xywnd( xywnd ),
+	XYViewWidget( XYWnd& xywnd ) : ViewWidget( StringStream<16>( "!xy", s_count++ ), false ), m_xywnd( xywnd ),
 		m_deferred_motion( [this]( const MouseEvent& event ){
 				if ( m_xywnd.chaseMouseMotion( event.x(), event.y() ) ) {
 					return;
@@ -966,6 +967,7 @@ void XYWnd::OnContextMenu(){
 }
 
 static FreezePointer g_xywnd_freezePointer;
+static int g_dragMove[2]; // pixels that are not scrolled yet
 
 unsigned int Move_buttons(){
 	return RAD_RBUTTON;
@@ -976,10 +978,22 @@ void XYWnd::Move_Begin(){
 		Move_End();
 	}
 	m_move_started = true;
+	g_dragMove[0] = g_dragMove[1] = 0;
 	g_xywnd_freezePointer.freeze_pointer( m_widget.get(),
 		[this]( int x, int y, const MouseEvent& event ){
+			if ( x == 0 && y == 0 ) {
+				return;
+			}
 			EntityCreate_MouseMove( x, y );
-			Scroll( -x, y );
+			// motion counts in units of the interface, not in pixels
+			const float scale = m_widget->scale();
+			int units[2];
+			for ( int i = 0; i < 2; ++i ) {
+				g_dragMove[i] += i == 0 ? x : y;
+				units[i] = int( g_dragMove[i] / scale );
+				g_dragMove[i] -= float_to_integer( units[i] * scale );
+			}
+			Scroll( -units[0], units[1] );
 		},
 		[this](){
 			Move_End();
@@ -1011,7 +1025,7 @@ void XYWnd::Zoom_Begin( int x, int y ){
 		[this]( int x, int y, const MouseEvent& event ){
 			if ( y != 0 ) {
 				g_dragZoom += y;
-				const int threshold = 16;
+				const int threshold = float_to_integer( 16 * m_widget->scale() ); // motion counts in units of the interface
 				while ( abs( g_dragZoom ) > threshold )
 				{
 					if ( g_dragZoom > 0 ) {
@@ -1487,6 +1501,10 @@ void XYWnd::XY_DrawGrid( gfx::DrawContext& context ) {
 			context.drawText( Vector3( x, offx, 0 ), text );
 		}
 		for ( y = yb - fmod( yb, stepy ); y <= ye; y += stepy ) {
+			const float top = ( m_vOrigin[nDim2] + h - y ) * m_fScale;
+			if ( g_xywindow_globals_private.show_axis && m_widget->scale() > 1 && top > 20 && top < 48 + 2 * GlobalDraw().fontHeight() ) {
+				continue; // large text would overlap the names of XY_DrawAxis()
+			}
 			sprintf( text, "%g", y );
 			context.drawText( Vector3( offy, y - fontDescent, 0 ), text );
 		}
