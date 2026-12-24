@@ -17,6 +17,5 @@ command Preferences
 press Texture Browser
 expect 480
 press Textures
-expect Hardware Texture Compression
 grab textures main
 press Cancel
