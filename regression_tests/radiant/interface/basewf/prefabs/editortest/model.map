@@ -1,0 +1,8 @@
+{
+"classname" "worldspawn"
+}
+{
+"classname" "misc_model"
+"origin" "128 0 0"
+"model" "models/editortest/steps.obj"
+}

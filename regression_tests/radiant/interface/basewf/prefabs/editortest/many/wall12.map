@@ -1,0 +1,11 @@
+{
+"classname" "worldspawn"
+{
+( 0 0 0 ) ( 0 16 0 ) ( 0 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 384 0 0 ) ( 384 0 64 ) ( 384 16 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 0 0 64 ) ( 384 0 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 16 0 ) ( 384 16 0 ) ( 0 16 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 384 0 0 ) ( 0 16 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 64 ) ( 0 16 64 ) ( 384 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+}

@@ -256,9 +256,13 @@ private:
 
 			if( mesh->HasNormals() )
 				m_vertices[i].normal = { mesh->mNormals[i].x, mesh->mNormals[i].y, mesh->mNormals[i].z };
+			else
+				m_vertices[i].normal = { 0, 0, 0 };
 
 			if( mesh->HasTextureCoords( 0 ) )
 				m_vertices[i].texcoord = { mesh->mTextureCoords[0][i].x, mesh->mTextureCoords[0][i].y };
+			else
+				m_vertices[i].texcoord = { 0, 0 };
 #if 0
 			if( mesh->HasTangentsAndBitangents() ){
 				m_vertices[i].tangent = { mesh->mTangents[i].x, mesh->mTangents[i].y, mesh->mTangents[i].z };
