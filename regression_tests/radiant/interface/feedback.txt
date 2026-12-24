@@ -1,0 +1,55 @@
+# debug window of q3map2: a build command sends what the compiler would report
+window 1200 800
+view XY 0 0 0 1
+answer-file basewf/maps/layers.map
+command OpenMap
+command BuildMenuCustomize
+press Run Game
+press double [RunGame]
+type python3 "[EnginePath]basewf/feedback.py" [MonitorAddress]
+key Return
+press OK
+expect-not Build Menu
+press Build
+press Run Game
+wait 1000
+expect Q3Map debug window
+expect Entity 0, Brush 1: test of a brush
+expect test of a point
+expect test of a winding
+expect Map leaked
+wait 200
+grab messages main
+grab none xy
+press test of a point
+wait 100
+grab point xy
+press test of a winding
+wait 100
+grab winding xy
+command NextView
+wait 100
+grab winding-side xy
+command NextView
+command NextView
+key Up
+wait 100
+grab point-by-key xy
+# selects the brush
+press test of a brush
+wait 100
+grab brush main
+command DeleteSelection
+save deleted.map
+expect-file deleted.map 5 // brush
+expect-file deleted.map 0 ( -128 0 0 )
+command Undo
+# another message removes the mark, the next build all messages
+close Q3Map debug window
+expect-not test of a point
+press Build
+press Run Game
+wait 1000
+expect test of a point
+key Escape
+expect-not test of a point
