@@ -285,7 +285,15 @@ void GroupDialog_build( ui::Ui& ui, const ui::Rect& rect ){
 	for ( const Page& page : g_pages )
 		labels.push_back( page.label.c_str() );
 	mu_layout_set_next( &ui.mu(), ui::cutBottom( area, ui.rowHeight() ), 0 );
-	ui::tabs( ui, "!pages", labels, g_current );
+	int page = g_current;
+	ui::tabs( ui, "!pages", labels, page );
+	if ( page != g_current ) { // text fields of the old page still have to notice that they are left
+		ui.post( [page]{
+			if ( page < int( g_pages.size() ) ) {
+				g_current = page;
+			}
+		} );
+	}
 	mu_push_id( &ui.mu(), labels[g_current], int( strlen( labels[g_current] ) ) );
 	g_pages[g_current].panel->build( ui, area );
 	mu_pop_id( &ui.mu() );
