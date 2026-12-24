@@ -120,6 +120,7 @@ struct SpinnerOptions
 	double min{}, max{};
 	int decimals{};
 	bool wrap{}; ///< steps go on at the other end
+	double step{}; ///< 0: depends on the value
 };
 /// \brief Spin box at the next place of the layout, whose steps depend on the value.
 /// \param label place of its name, which can be dragged to change the value
