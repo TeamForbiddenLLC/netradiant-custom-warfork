@@ -112,6 +112,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 	Vector2 m_center{ 0.5f, 0.5f };
 	Vector2 m_origin{ 0.0f, 0.0f }; // UV transformation origin, tile space
 	Vector2 m_originGrab{ 0.0f, 0.0f };
+	const Face* m_originFace = nullptr; // face whose UVs the auto-placed origin follows
 	float m_zoom = 1.0f;
 	bool m_glInitialized = false;
 	bool m_panning = false;
@@ -122,6 +123,8 @@ class SurfaceTextureView final : public QOpenGLWidget
 	int m_height = 0;
 	float m_scaleX = 0.0f;
 	float m_scaleY = 0.0f;
+	float m_textureWidth = 0.0f;
+	float m_textureHeight = 0.0f;
 
 	QPointF OriginScreenPos() const {
 		return QPointF( m_width * 0.5 + ( m_origin.x() - m_center.x() ) * m_scaleX,
@@ -147,6 +150,62 @@ class SurfaceTextureView final : public QOpenGLWidget
 			result.y() = nearestY;
 		}
 		return result;
+	}
+	// read-only UV overlay: the selected brush faces' planar projection in tile space.
+	// Empty when there are no selected face instances, the selection includes a patch,
+	// or the selected faces do not all share the previewed texture.
+	bool GetSelectedFacePolygons( std::vector<std::vector<Vector2>>& polygons ) const {
+		polygons.clear();
+		if ( g_SelectedFaceInstances.empty() || m_shaderName.empty() ) {
+			return false;
+		}
+		bool sameShader = true;
+		g_SelectedFaceInstances.foreach( [&]( FaceInstance& faceInstance ){
+			const Face& face = faceInstance.getFace();
+			if ( !shader_equal( face.GetShader(), m_shaderName.c_str() ) ) {
+				sameShader = false;
+				return;
+			}
+			const Winding& winding = face.getWinding();
+			if ( winding.numpoints < 3 ) {
+				return;
+			}
+			std::vector<Vector2> polygon;
+			polygon.reserve( winding.numpoints );
+			for ( const WindingVertex& vertex : winding ) {
+				polygon.push_back( vertex.texcoord );
+			}
+			polygons.push_back( std::move( polygon ) );
+		} );
+		if ( !sameShader ) {
+			polygons.clear();
+			return false;
+		}
+		return !polygons.empty();
+	}
+	// center and zoom the view so the given tile-space rectangle fits with a 10% margin
+	void FitViewToBounds( float minU, float minV, float maxU, float maxV, float textureWidth, float textureHeight ){
+		if ( m_width <= 0 || m_height <= 0 || textureWidth <= 0.0f || textureHeight <= 0.0f ) {
+			return;
+		}
+		const float basePxPerTexel = std::min(
+			static_cast<float>( m_width ) / textureWidth,
+			static_cast<float>( m_height ) / textureHeight ) * 0.9f;
+		const float baseScaleX = textureWidth * basePxPerTexel;
+		const float baseScaleY = textureHeight * basePxPerTexel;
+		const float spanU = maxU - minU;
+		const float spanV = maxV - minV;
+		float fitZoom = 1e30f;
+		if ( spanU > 1e-6f ) {
+			fitZoom = std::min( fitZoom, 0.9f * static_cast<float>( m_width ) / ( spanU * baseScaleX ) );
+		}
+		if ( spanV > 1e-6f ) {
+			fitZoom = std::min( fitZoom, 0.9f * static_cast<float>( m_height ) / ( spanV * baseScaleY ) );
+		}
+		if ( fitZoom < 1e29f ) {
+			m_center = Vector2( ( minU + maxU ) * 0.5f, ( minV + maxV ) * 0.5f );
+			m_zoom = std::clamp( fitZoom, kMinZoom, kMaxZoom );
+		}
 	}
 	bool OriginHit( const QPointF& devicePos ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
@@ -174,6 +233,7 @@ public:
 			m_shaderName = name;
 			m_center = Vector2( 0.5f, 0.5f );
 			m_origin = Vector2( 0.0f, 0.0f );
+			m_originFace = nullptr;
 			m_zoom = 1.0f;
 			m_panning = false;
 			m_draggingOrigin = false;
@@ -246,6 +306,34 @@ protected:
 			}
 		}
 
+		m_textureWidth = textureWidth;
+		m_textureHeight = textureHeight;
+
+		std::vector<std::vector<Vector2>> overlayPolygons;
+		const bool hasOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
+		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
+			// on a new surface, place the transformation origin next to the UV figure
+			// and fit the view to the UV projection (same framing as double-click)
+			const Face* face = &g_SelectedFaceInstances.last().getFace();
+			if ( face != m_originFace ) {
+				m_originFace = face;
+				float minU = 1e30f, minV = 1e30f, maxU = -1e30f, maxV = -1e30f;
+				for ( const auto& polygon : overlayPolygons ) {
+					for ( const Vector2& p : polygon ) {
+						minU = std::min( minU, p.x() );
+						maxU = std::max( maxU, p.x() );
+						minV = std::min( minV, p.y() );
+						maxV = std::max( maxV, p.y() );
+					}
+				}
+				m_origin = Vector2( std::round( minU ), std::round( minV ) );
+				FitViewToBounds( minU, minV, maxU, maxV, textureWidth, textureHeight );
+			}
+		}
+		else {
+			m_originFace = nullptr;
+		}
+
 		if ( textureNumber != 0 && m_width > 0 && m_height > 0 ) {
 			const float pxPerTexel = std::min(
 				static_cast<float>( m_width ) / textureWidth,
@@ -303,6 +391,34 @@ protected:
 			gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
 			gl().glLineWidth( 1.0f );
 			gl().glDisable( GL_BLEND );
+
+			// read-only UV overlay of the selected brush faces (tile space = winding UV)
+			if ( hasOverlay ) {
+				gl().glEnable( GL_BLEND );
+				gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+				const auto toScreenX = [&]( float u ){ return halfWidth + ( u - m_center.x() ) * m_scaleX; };
+				const auto toScreenY = [&]( float v ){ return halfHeight + ( v - m_center.y() ) * m_scaleY; };
+				gl().glColor4f( 1.0f, 0.85f, 0.2f, 0.16f );
+				for ( const auto& polygon : overlayPolygons ) {
+					gl().glBegin( GL_TRIANGLE_FAN );
+					for ( const Vector2& p : polygon ) {
+						gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+					}
+					gl().glEnd();
+				}
+				gl().glColor4f( 1.0f, 0.9f, 0.25f, 0.95f );
+				gl().glLineWidth( 1.0f );
+				for ( const auto& polygon : overlayPolygons ) {
+					gl().glBegin( GL_LINE_LOOP );
+					for ( const Vector2& p : polygon ) {
+						gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+					}
+					gl().glEnd();
+				}
+				gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
+				gl().glLineWidth( 1.0f );
+				gl().glDisable( GL_BLEND );
+			}
 
 			// transformation origin: two short axis arms (red = U, green = V) like the UV
 			// Tool's pivot, independent of the tile grid (which only moves with the
@@ -419,6 +535,39 @@ protected:
 			return;
 		}
 		QOpenGLWidget::mouseReleaseEvent( event );
+	}
+	void mouseDoubleClickEvent( QMouseEvent *event ) override {
+		if ( event->button() != Qt::LeftButton || m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			QOpenGLWidget::mouseDoubleClickEvent( event );
+			return;
+		}
+		// fit the view to the selected surface's UV projection; with no overlay,
+		// reset to one centered texture tile
+		const float oldZoom = m_zoom;
+		std::vector<std::vector<Vector2>> polygons;
+		if ( GetSelectedFacePolygons( polygons ) ) {
+			float minU = 1e30f, minV = 1e30f, maxU = -1e30f, maxV = -1e30f;
+			for ( const auto& polygon : polygons ) {
+				for ( const Vector2& p : polygon ) {
+					minU = std::min( minU, p.x() );
+					maxU = std::max( maxU, p.x() );
+					minV = std::min( minV, p.y() );
+					maxV = std::max( maxV, p.y() );
+				}
+			}
+			FitViewToBounds( minU, minV, maxU, maxV, m_textureWidth, m_textureHeight );
+		}
+		else {
+			m_center = Vector2( 0.5f, 0.5f );
+			m_zoom = 1.0f;
+		}
+		if ( oldZoom > 0.0f ) {
+			const float ratio = m_zoom / oldZoom;
+			m_scaleX *= ratio;
+			m_scaleY *= ratio;
+		}
+		update();
+		event->accept();
 	}
 	void wheelEvent( QWheelEvent *event ) override {
 		const int delta = event->angleDelta().y();
