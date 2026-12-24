@@ -18,16 +18,18 @@ mkdir -p "$work/engine/basewf/maps" "$work/engine/basewf/scripts"
 for pk3 in "${WARFORK_DATA:-/nonexistent}"/*.pk3; do [ ! -e "$pk3" ] || ln -s "$pk3" "$work/engine/basewf/"; done
 cp "$here/reference.map" "$work/engine/basewf/maps/"
 echo common > "$work/engine/basewf/scripts/shaderlist.txt"
-pids=
+count=0
 for name; do
 	mkdir -p "$output/$name" "$work/$name"
-	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" exec perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
+	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
 		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" ${RADIANT_ARGS:-} \
-		-script "$SCRIPTS/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 ) &
-	pids="$pids $!:$name"
+		-script "$SCRIPTS/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 && touch "$work/$name.ok" ) &
+	count=$((count + 1))
+	[ $((count % ${JOBS:-6})) -ne 0 ] || wait # some scripts measure motion, which needs an idle processor
 done
+wait
 status=0
-for entry in $pids; do
-	if wait "${entry%%:*}"; then echo "ok ${entry#*:}"; else echo "FAILED ${entry#*:}, see $output/${entry#*:}/log.txt"; grep "script: failed" "$output/${entry#*:}/log.txt" | sort -u; status=1; fi
+for name; do
+	if [ -e "$work/$name.ok" ]; then echo "ok $name"; else echo "FAILED $name, see $output/$name/log.txt"; grep "script: failed" "$output/$name/log.txt" | sort -u; status=1; fi
 done
 exit $status
