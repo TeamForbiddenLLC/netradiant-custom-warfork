@@ -1,0 +1,61 @@
+# toolbar of filters: the right button sets the next common texture, and starts again after the mouse was elsewhere
+window 1200 800
+view XY 0 0 0 1
+click -40 -40 shift
+press right f-clip.png
+save clip.map
+expect-file clip.map 6 common/clip 
+press right f-clip.png
+save weapclip.map
+expect-file weapclip.map 0 common/clip 
+expect-file weapclip.map 6 common/weapclip 
+press right f-clip.png
+save again.map
+expect-file again.map 6 common/clip 
+press right f-liquids.png
+save water.map
+expect-file water.map 6 common/watercaulk 
+press right f-liquids.png
+save lava.map
+expect-file lava.map 6 common/lavacaulk 
+cam move 0.5 0.5
+press right f-liquids.png
+save entered.map
+expect-file entered.map 6 common/watercaulk 
+command Undo
+save undone.map
+expect-file undone.map 6 common/lavacaulk 
+press right f-hide.png
+command UnSelectSelection
+# filters, by button, shortcut and menu
+press f-world.png
+grab world main
+command InvertSelection
+command DeleteSelection
+save world.map
+expect-file world.map 4 // brush
+command Undo
+command UnSelectSelection
+key Alt+1
+key Alt+2
+press View
+press Filter
+expect World
+expect Entities
+grab menu main
+key Escape
+key Escape
+key Escape
+command InvertSelection
+command DeleteSelection
+save entities.map
+expect-file entities.map 1 "classname" "info_player_deathmatch"
+expect-file entities.map 0 // brush
+command Undo
+command UnSelectSelection
+press f-reset.png
+command InvertSelection
+command DeleteSelection
+save reset.map
+expect-file reset.map 0 // brush
+expect-file reset.map 0 "classname" "info_player_deathmatch"
