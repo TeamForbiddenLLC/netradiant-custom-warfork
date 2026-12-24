@@ -601,7 +601,13 @@ static void testLight(){
 		}
 		square( context, 40, Vector3( 0, 1, 0 ) );
 		context.setLight( Vector3( 0, 0, 1 ), Colour( 0, 0, 0 ), Colour( .5f, .5f, .5f ) );
+		rectangle( context, 55, 0, 60, 10 ); // the last normal
+		{
+			const std::vector<Vertex2> corners = { { 60, 0 }, { 64, 0 }, { 64, 10 }, { 60, 10 } };
+			context.draw( Primitive::Quads, arrays2( corners ), 0, 4 ); // no normals: +z
+		}
 		context.modelview[0] = context.modelview[5] = context.modelview[10] = .5f;
+		context.modelview[13] = 24;
 		square( context, 100, Vector3( 0, 0, 1 ) ); // uniform scale does not matter
 		// clamped, before it is interpolated; flat
 		context.modelview = g_matrix4_identity;
@@ -630,7 +636,9 @@ static void testLight(){
 	CHECK_COLOUR( image.at( 25, 15 ), 0x333333, 1 );
 	CHECK_COLOUR( image.at( 25, 25 ), 0xb3b3b3, 1 );
 	CHECK_COLOUR( image.at( 45, 15 ), 0xb3b3b3, 1 );
-	CHECK_COLOUR( image.at( 52, 12 ), 0xb3b3b3, 1 );
+	CHECK_COLOUR( image.at( 52, 26 ), 0xb3b3b3, 1 );
+	CHECK_COLOUR( image.at( 57, 15 ), 0x333333, 1 );
+	CHECK_COLOUR( image.at( 62, 15 ), 0xb3b3b3, 1 );
 	CHECK_COLOUR( image.at( 0, 32 ), 0xfcfcfc, 3 );
 	CHECK_COLOUR( image.at( 16, 32 ), 0x969696, 4 );
 	CHECK_COLOUR( image.at( 34, 34 ), 0x333333, 1 );
@@ -736,6 +744,12 @@ static void testTextures(){
 					CHECK( colour == ( y < 39 ? c_red : c_blue ) );
 				}
 	CHECK( perspective.count( c_red, 0, 0, 30 ) > 20 && perspective.count( c_blue, 0, 0, 30 ) > 10 && perspective.count( c_blue, 32 ) > 50 );
+
+	const Image missing = render( "texture-coordinates-missing", [&]( DrawContext& context ){
+		context.state.texture = quarters;
+		rectangle( context, 0, 0, 64, 64 ); // ( 0, 0 )
+	} );
+	CHECK( missing.count( c_red ) == 64 * 64 );
 
 	// setFilter() and destroyTexture() during recording apply to what follows
 	const TextureId temporary = texture( 1, 1, solid( 1, 1, c_blue ) );
@@ -1200,9 +1214,17 @@ static void testOcclusionPoints(){
 			context.colour = Colour( 0, 0, 1 );
 			rectangle( context, 0, 0, 30, 64, 0 );
 			context.state.pointSize = 6;
-			const double positions[][3] = { { 10, 10, 50 }, { 10, 30, -50 }, { 30, 10, -50 }, { 50, 10, -50 }, { 30, 30, 50 }, { 27, 45, -50 }, { 26, 60, -50 } };
+			const double positions[][3] = { { 10, 10, 50 }, { 10, 30, -50 }, { 30, 10, -50 }, { 50, 10, -50 }, { 30, 30, 50 }, { 27, 45, -50 } };
 			context.drawOcclusionPoints( { positions, sizeof( positions[0] ), Attribute::Double3 }, 5, Colour( 0, 1, 0 ), Colour( 1, 0, 0 ) );
-			context.drawOcclusionPoints( { positions[5], sizeof( positions[0] ), Attribute::Double3 }, 2, Colour( 1, 1, 0 ), Colour( 1, 0, 1 ) );
+			context.drawOcclusionPoints( { positions[5], sizeof( positions[0] ), Attribute::Double3 }, 1, Colour( 1, 1, 0 ), Colour( 1, 0, 1 ) );
+			context.state.depthTest = false; // something without depth in between
+			context.colour = Colour( 0, 1, 1 );
+			rectangle( context, 50, 60, 60, 64, 0 );
+			context.colour = Colour( 0, 0, 1 );
+			context.state.depthTest = true;
+			context.modelview[13] = 15; // other matrices
+			context.drawOcclusionPoints( { positions[5], sizeof( positions[0] ), Attribute::Double3 }, 1, Colour( 1, 1, 0 ), Colour( 1, 0, 1 ) );
+			context.modelview[13] = 0;
 			// drawing goes on, with the depth from before
 			rectangle( context, 40, 40, 60, 60, -10 );
 			context.colour = Colour( 1, 1, 1 );
@@ -1216,7 +1238,8 @@ static void testOcclusionPoints(){
 		CHECK( circle( 50, 10 ) == c_green );
 		CHECK( circle( 30, 30 ) == c_green );
 		CHECK( circle( 27, 45 ) == 0xff00ff ); // touches the edge, but is behind
-		CHECK( circle( 26, 60 ) == 0xff00ff );
+		CHECK( circle( 27, 60 ) == 0xff00ff );
+		CHECK( image.count( 0x00ffff ) == 40 );
 		CHECK( image.at( 45, 52 ) == c_blue && image.at( 35, 52 ) == c_white && image.at( 10, 52 ) == c_blue );
 		if ( samples == 1 ) {
 			CHECK( image.count( c_red ) == 36 );
@@ -1256,9 +1279,13 @@ static void testText(){
 			context.drawText( Vector3( 10, 65, 0 ), "outside" );
 			context.drawText( Vector3( 10, 10, 200 ), "outside" );
 			context.drawText( Vector3( 60, 0, 0 ), "W\xc3\xa4" );
+			context.state.colourWrite = false;
+			context.drawText( Vector3( 80, 0, 0 ), "H" );
+			context.state.colourWrite = true;
 			loop( context, 50.5f, 40.5f, 60.5f, 50.5f ); // the state is as before
 		}, samples, 128, 64 );
-		// H stands on the baseline, g and p go below
+		// the bottom of the line is at the position: g and p end there, H stands above
+		const int baseline = 20 + g_draw.fontDescent();
 		int lowest = 64, left = 128;
 		for ( int y = 0; y < 38; ++y )
 			for ( int x = 0; x < 60; ++x )
@@ -1266,19 +1293,20 @@ static void testText(){
 					lowest = std::min( lowest, y );
 					left = std::min( left, x );
 				}
-		CHECK( lowest < 20 && lowest >= 20 - g_draw.fontDescent() );
+		CHECK( lowest >= 20 && lowest < 20 + g_draw.fontDescent() );
 		CHECK( left >= 10 && left <= 13 );
-		CHECK( image.count( c_black, 10, 14, 10 + g_draw.textWidth( "H" ), 20 ) == 6 * g_draw.textWidth( "H" ) );
+		CHECK( image.count( c_black, 10, 10, 10 + g_draw.textWidth( "H" ), baseline ) == ( baseline - 10 ) * g_draw.textWidth( "H" ) );
 		int bright = 0;
 		for ( int x = 10; x < 20; ++x )
-			bright += ( image.at( x, 20 ) >> 16 ) > 100;
+			bright += ( image.at( x, baseline ) >> 16 ) > 100;
 		CHECK( bright >= 2 );
 		// the same pixels, two whole pixels away
-		for ( int y = 0; y < 14; ++y )
+		for ( int y = 0; y < 16; ++y )
 			for ( int x = 10; x < 10 + g_draw.textWidth( "H" ); ++x )
 				CHECK( image.at( x, 20 + y ) >> 16 == ( image.at( x, 40 + y ) >> 8 & 255 ) );
 		CHECK( image.count( c_black, 0, 0, 10 ) == 640 );
 		CHECK( image.count( c_black, 60, 0, 70, 10 ) < 100 );
+		CHECK( image.count( c_black, 80, 0, 90, 10 ) < 100 );
 	}
 	const Image black = render( "text-blended", []( DrawContext& context ){
 		context.colour = Colour( 1, 1, 1 );
@@ -1340,7 +1368,9 @@ static void testViews(){
 		CHECK( image.count( c_black ) == 1200 );
 		image = render( name + "-cleared", view, []( DrawContext& context ){
 			const Colour colour( 1, 0, 0, .5f );
+			context.state.colourWrite = context.state.depthWrite = false; // don't apply
 			context.clear( &colour, true );
+			context.state = State();
 			context.pixelMatrices();
 			context.state.depthTest = context.state.depthWrite = true;
 			context.colour = Colour( 0, 1, 0 );
@@ -1604,8 +1634,31 @@ static void testTime(){
 			context.draw( Primitive::Polygon, arrays, 0, 4 );
 		}
 	};
+	const auto drawChanges = [&]( DrawContext& context ){ // 10000 polygons, each with another texture and matrix than the last one
+		const float texcoords[] = { 0, 0, 1, 0, 1, 1, 0, 1 };
+		Arrays arrays;
+		arrays.position = { nullptr, 12, Attribute::Float3 };
+		arrays.texcoord = { texcoords, 8, Attribute::Float2 };
+		for ( int i = 0; i < 10000; ++i )
+		{
+			context.state.texture = i % 2 ? id : second;
+			context.modelview[12] = i % 3 * .1f;
+			arrays.position.data = &loops[size_t( i ) * 12];
+			context.draw( Primitive::Polygon, arrays, 0, 4 );
+		}
+	};
+	const auto drawPoints = [&]( DrawContext& context ){ // the 8 corners of 10000 brushes, half of them are hidden
+		context.state.depthTest = context.state.depthWrite = true;
+		context.colour = Colour( 0, 0, .5f );
+		rectangle( context, 0, 0, 960, 1080, 10 );
+		context.state.pointSize = 4;
+		for ( int i = 0; i < 10000; ++i )
+			context.drawOcclusionPoints( { &loops[size_t( i ) * 24], 12, Attribute::Float3 }, 8, Colour( 0, 1, 0 ), Colour( 1, 0, 0 ) );
+	};
 	for ( const int samples : { 1, 4 } )
 	{
+		measure( "changes", samples, drawChanges );
+		measure( "occlusion-points", samples, drawPoints );
 		measure( "loops", samples, drawLoops );
 		measure( "loops-coloured", samples, drawColouredLoops );
 		measure( "outlines-culled", samples, drawOutlines );

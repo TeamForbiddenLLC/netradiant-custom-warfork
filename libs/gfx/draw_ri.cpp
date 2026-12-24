@@ -654,6 +654,8 @@ private:
 	Record m_record{};
 	uint32_t m_recordSize{};
 	Range m_recordRange;
+	bool m_occlusionRecord{}; // it has the colour of occluded points
+	float m_recordOccluded[4]{}, m_occluded[4]{};
 	Matrix4 m_transform; // projection * modelview
 	bool m_inverseValid{};
 	double m_inverse[16];
@@ -1145,7 +1147,7 @@ BatchState RIDrawContext::makeState( Kind kind, uint8_t attributes ){
 		setTexture( 0, state.textures[0], true, m_device.blackCube );
 	}
 	else{
-		setTexture( 0, state.textures[0] != 0 ? state.textures[0] : state.texture, false, m_device.black );
+		setTexture( 0, state.program == Program::DepthFill && state.texture != 0 ? state.texture : state.textures[0], false, m_device.black );
 	}
 	if ( !fixed ) {
 		for ( int i = 1; i < c_programTextures; ++i )
@@ -1215,8 +1217,10 @@ void RIDrawContext::prepare( Kind kind, const Arrays& arrays ){
 		}
 	}
 	const uint32_t recordSize = state.program == Program::Bump ? sizeof( Record ) : c_recordSize;
+	const bool occlusion = kind == Kind::OcclusionPoints;
 	const bool matrices = !m_recordValid || differ( &m_modelview, &modelview, sizeof( Matrix4 ) ) || differ( &m_projection, &projection, sizeof( Matrix4 ) );
-	if ( matrices || recordSize > m_recordSize || differ( &m_colour, &colour, sizeof( Colour ) ) ) {
+	if ( matrices || recordSize > m_recordSize || differ( &m_colour, &colour, sizeof( Colour ) )
+	  || occlusion != m_occlusionRecord || ( occlusion && differ( m_recordOccluded, m_occluded, sizeof( m_occluded ) ) ) ) {
 		if ( matrices ) {
 			writeRecord();
 		}
@@ -1228,6 +1232,11 @@ void RIDrawContext::prepare( Kind kind, const Arrays& arrays ){
 		m_recordSize = recordSize;
 		m_recordRange = m_device.records.allocate( m_device.ri(), recordSize, 16 );
 		memcpy( m_recordRange.data, &m_record, recordSize );
+		m_occlusionRecord = occlusion;
+		if ( occlusion ) {
+			std::copy_n( m_occluded, 4, m_recordOccluded );
+			memcpy( static_cast<Record*>( m_recordRange.data )->extra, m_occluded, sizeof( m_occluded ) );
+		}
 	}
 }
 
@@ -1586,13 +1595,10 @@ void RIDrawContext::drawOcclusionPoints( const Attribute& position, std::size_t 
 	colour = visible;
 	Arrays arrays;
 	arrays.position = position;
-	m_recordValid = false;
-	writeRecord();
-	m_record.extra[0] = occluded.r;
-	m_record.extra[1] = occluded.g;
-	m_record.extra[2] = occluded.b;
-	m_record.extra[3] = occluded.a;
-	m_recordSize = 0; // stored by prepare()
+	m_occluded[0] = occluded.r;
+	m_occluded[1] = occluded.g;
+	m_occluded[2] = occluded.b;
+	m_occluded[3] = occluded.a;
 	prepare( Kind::OcclusionPoints, arrays );
 	Range vertices;
 	uint32_t base;
@@ -1600,7 +1606,6 @@ void RIDrawContext::drawOcclusionPoints( const Attribute& position, std::size_t 
 	const auto source = []( uint32_t i ){ return i; };
 	writeVertices( arrays, m_layout, m_recordRange.offset / 16, out, uint32_t( count ), source, source );
 	append( vertices.chunk, nullptr, base, uint32_t( count ) );
-	m_recordValid = false;
 	state = savedState;
 	colour = savedColour;
 }
@@ -1610,17 +1615,21 @@ void RIDrawContext::drawText( const Vector3& position, const char* text ){
 	float clip[4];
 	for ( int i = 0; i < 4; ++i )
 		clip[i] = transform[i] * position[0] + transform[4 + i] * position[1] + transform[8 + i] * position[2] + transform[12 + i];
-	if ( clip[3] <= 0 || std::fabs( clip[0] ) > clip[3] || std::fabs( clip[1] ) > clip[3] || std::fabs( clip[2] ) > clip[3] ) {
+	const float limit = clip[3] * 1.00001f; // positions at the border are visible
+	if ( clip[3] <= 0 || std::fabs( clip[0] ) > limit || std::fabs( clip[1] ) > limit || std::fabs( clip[2] ) > limit ) {
 		return;
 	}
-	float pen = std::round( ( clip[0] / clip[3] * .5f + .5f ) * m_target->width );
-	const float top = std::round( ( clip[1] / clip[3] * .5f + .5f ) * m_target->height ) + m_device.font->ascent();
+	const auto pixel = [&]( int axis, uint32_t size ){ // the first one whose centre is not before the position
+		return std::ceil( ( clip[axis] / clip[3] * .5f + .5f ) * size - .501f );
+	};
+	// The callers expect the bottom of the line, not the baseline, at the position, like with the display lists of GLFont.
+	float pen = pixel( 0, m_target->width );
+	const float top = pixel( 1, m_target->height ) + m_device.font->height();
 
 	const MatrixScope matrices( *this );
 	const State savedState = state;
 	pixelMatrices();
 	state = State();
-	state.colourWrite = savedState.colourWrite;
 	state.blend = true;
 	state.texture = m_device.atlasTexture;
 
@@ -1815,7 +1824,7 @@ void RIDrawDevice::Impl::run( RICmd& cmd, View::Target& target, bool overlay ){
 		if ( state.pipeline.shader == ShaderOcclusionPoint || state.pipeline.shader == ShaderOcclusionPointMS ) {
 			beginOcclusion();
 		}
-		else{
+		else if ( pass != Occlusion || state.pipeline.depthTest ) { // passes are expensive, so stay in it while the depth is not needed
 			beginMain();
 		}
 
