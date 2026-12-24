@@ -11,6 +11,15 @@
 ///   drag X0 Y0 X1 Y1 [BUTTON] [MODIFIER...]    in the 2D view: left right middle, shift ctrl alt
 ///   click X Y [BUTTON] [MODIFIER...]
 ///   camclick X Y [BUTTON] [MODIFIER...]        in the camera view, as a fraction of its size
+///   cam ACTION                        one event at a time, for input in the camera view. ACTION is one of
+///       move|down|up X Y [BUTTON] [MODIFIER...]    place as in camclick
+///       look DX DY [MODIFIER...]      motion of the frozen pointer, in units of the interface
+///       wheel DX DY [MODIFIER...]     notches; positive is right and up
+///       keydown|keyup KEYS
+///       focus-lost                    of the window
+///       expect X Y Z PITCH YAW [TOLERANCE]
+///       expect-moved X Y Z DISTANCE TOLERANCE      distance of the camera from a place
+///       expect-idle MILLISECONDS      fails if anything asks for a frame meanwhile
 ///   key KEYS                          to the main window, e.g. Ctrl+Z
 ///   press [double] [left|middle|right] [ctrl] [shift] [alt] TEXT
 ///                                     mouse button on the last shown text or icon that is TEXT, or contains it
@@ -254,6 +263,99 @@ bool run( const std::string& line ){
 		for ( const auto type : { ui::Event::MouseMove, ui::Event::MouseDown, ui::Event::MouseUp } )
 			mouse( view, type, x * view.width(), y * view.height(), button, modifiers );
 		return true;
+	}
+	if ( word == "cam" ) {
+		const ViewWidget& view = *findView( "camera" );
+		const Vector3& origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
+		in >> word;
+		int button = 0;
+		ui::Event event;
+		if ( word == "move" || word == "down" || word == "up" ) {
+			float x, y;
+			in >> x >> y;
+			if ( in.fail() ) {
+				return false;
+			}
+			readButton( in, button, event.key.mods );
+			mouse( view, word == "move" ? ui::Event::MouseMove : word == "down" ? ui::Event::MouseDown : ui::Event::MouseUp,
+			       x * view.width(), y * view.height(), button, event.key.mods );
+			return true;
+		}
+		if ( word == "look" || word == "wheel" ) {
+			float x, y;
+			in >> x >> y;
+			if ( in.fail() ) {
+				return false;
+			}
+			readButton( in, button, event.key.mods );
+			if ( word == "look" ) {
+				event.type = ui::Event::MouseMove;
+				event.relative = true;
+				event.x = int( x );
+				event.y = int( y );
+			}
+			else{
+				event.type = ui::Event::Wheel;
+				event.x = shell().ui().mouseX();
+				event.y = shell().ui().mouseY();
+				event.wheelX = x;
+				event.wheel = y;
+			}
+			if ( event.relative && !shell().mouseCaptured() ) {
+				return false;
+			}
+			shell().ui().push( event );
+			processEvents( 10 );
+			return true;
+		}
+		if ( word == "keydown" || word == "keyup" ) {
+			event.type = word == "keydown" ? ui::Event::KeyDown : ui::Event::KeyUp;
+			in >> word;
+			event.key = ui::Key::fromString( word );
+			shell().ui().push( event );
+			processEvents( 0 );
+			return event.key.valid();
+		}
+		if ( word == "focus-lost" ) { // as the shell does it
+			event.type = ui::Event::FocusLost;
+			shell().ui().post( shell().onFocusLost );
+			shell().ui().push( event );
+			processEvents( 0 );
+			return true;
+		}
+		if ( word == "expect" || word == "expect-moved" ) {
+			const Vector3& angles = Camera_getAngles( *g_pParentWnd->GetCamWnd() );
+			Vector3 place;
+			float a, b, tolerance = .1f;
+			in >> place[0] >> place[1] >> place[2] >> a >> b;
+			if ( in.fail() ) {
+				return false;
+			}
+			in >> tolerance;
+			const float distance = vector3_length( origin - place );
+			const float turn = std::remainder( angles[CAMERA_YAW] - b, 360.f );
+			fprintf( stderr, "script: camera %g %g %g %g %g\n", origin[0], origin[1], origin[2], angles[CAMERA_PITCH], angles[CAMERA_YAW] );
+			return word == "expect" ? distance <= tolerance && std::fabs( angles[CAMERA_PITCH] - a ) <= tolerance && std::fabs( turn ) <= tolerance
+			                        : std::fabs( distance - a ) <= b;
+		}
+		if ( word == "expect-idle" ) {
+			int milliseconds, frames = 0;
+			in >> milliseconds;
+			if ( in.fail() ) {
+				return false;
+			}
+			processEvents( 100 );
+			const auto render = shell().onRender;
+			shell().onRender = [&]( RICmd& cmd ){
+				++frames;
+				render( cmd );
+			};
+			processEvents( milliseconds );
+			shell().onRender = render;
+			fprintf( stderr, "script: %i frames while idle\n", frames );
+			return frames == 0;
+		}
+		return false;
 	}
 	if ( word == "press" ) {
 		int button = ui::MouseLeft, clicks = 1;

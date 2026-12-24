@@ -1,0 +1,44 @@
+# everything that takes the focus from the camera ends freelook and releases the keys
+window 1200 800
+wait 100
+camera 0 0 100 0 90
+camclick 0.3 0.4 right
+cam keydown W
+wait 50
+cam focus-lost
+wait 20
+camera 0 0 100 0 90
+wait 100
+cam expect 0 0 100 0 90
+key Up
+cam expect 0 32 100 0 90
+
+camclick 0.3 0.4 right
+cam keydown W
+wait 50
+command Preferences
+expect NetRadiant Preferences
+camera 0 0 100 0 90
+wait 100
+cam expect 0 0 100 0 90
+cam keyup W
+press Cancel
+wait 50
+key Up
+cam expect 0 32 100 0 90
+
+# a button that is released in a dialog
+camera -300 -420 260 -25 50
+key Escape
+cam move 0.02 0.02
+cam down 0.02 0.02 right shift
+cam move 0.3 0.3 shift
+grab rectangle camera
+command Preferences
+expect NetRadiant Preferences
+press Cancel
+wait 50
+cam move 0.9 0.9 shift
+wait 50
+grab rectangle-ended camera
+cam expect-idle 300

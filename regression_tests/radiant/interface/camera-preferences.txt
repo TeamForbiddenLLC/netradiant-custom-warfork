@@ -1,0 +1,47 @@
+# preferences that change the camera view at run time
+window 1200 800
+views 1388 920 926 1398
+camera -300 -420 260 -25 50
+wait 300
+command Preferences
+press Camera
+press 100
+key Ctrl+A
+type 60
+key Return
+press Discrete movement
+press OK
+expect-not NetRadiant Preferences
+grab field-of-view camera
+camera 0 0 100 0 90
+cam keydown Up
+wait 200
+cam keyup Up
+cam expect-moved 0 0 100 60 50
+camera -300 -420 260 -25 50
+wait 100
+cam expect -300 -420 260 -25 50
+command Preferences
+press Camera
+press 8
+press 0
+press Textured
+press Flatshade
+press OK
+grab no-msaa camera
+command Preferences
+press Camera
+expect Flatshade
+press 0
+press 2
+press Flatshade
+press Textured+Wire
+press OK
+grab msaa-2 camera
+command Preferences
+press Camera
+press 2
+press 32
+press OK
+grab msaa-32 camera
+cam expect-idle 1000
