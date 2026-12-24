@@ -21,6 +21,8 @@
 
 #pragma once
 
+#include <map>
+
 #include "selection_.h"
 
 typedef std::multimap<SelectionIntersection, Selectable*> SelectableSortedSet;

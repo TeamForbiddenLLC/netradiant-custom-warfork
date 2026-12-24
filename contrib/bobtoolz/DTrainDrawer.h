@@ -64,7 +64,7 @@ public:
 	DTrainDrawer();
 	~DTrainDrawer();
 
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override;
 	void renderWireframe( Renderer& renderer, const VolumeTest& volume ) const override;
 

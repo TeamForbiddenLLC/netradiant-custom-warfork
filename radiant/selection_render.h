@@ -39,10 +39,8 @@ struct RenderablePoint : public OpenGLRenderable
 	RenderablePoint():
 		m_point( vertex3f_identity ) {
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_point.colour );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_point.vertex );
-		gl().glDrawArrays( GL_POINTS, 0, 1 );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( gfx::Primitive::Points, pointvertex_arrays( &m_point ), 0, 1 );
 	}
 	void setColour( const Colour4b & colour ) {
 		m_point.colour = colour;
@@ -55,10 +53,8 @@ struct RenderableLine : public OpenGLRenderable
 
 	RenderableLine() {
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_line[0].colour );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_line[0].vertex );
-		gl().glDrawArrays( GL_LINES, 0, 2 );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( gfx::Primitive::Lines, pointvertex_arrays( m_line ), 0, 2 );
 	}
 	void setColour( const Colour4b& colour ) {
 		m_line[0].colour = colour;
@@ -69,10 +65,8 @@ struct RenderableLine : public OpenGLRenderable
 struct RenderableQuad : public OpenGLRenderable
 {
 	PointVertex m_quad[4];
-	void render( RenderStateFlags state ) const override {
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_quad[0].colour );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_quad[0].vertex );
-		gl().glDrawArrays( GL_LINE_LOOP, 0, 4 );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( gfx::Primitive::LineLoop, pointvertex_arrays( m_quad ), 0, 4 );
 	}
 	void setColour( const Colour4b& colour ){
 		m_quad[0].colour = colour;
@@ -82,25 +76,23 @@ struct RenderableQuad : public OpenGLRenderable
 	}
 };
 
-template<GLenum MODE>
+template<gfx::Primitive MODE>
 struct RenderableCircle___ : public OpenGLRenderable
 {
 	Array<PointVertex> m_vertices;
 
 	RenderableCircle___( std::size_t size ) : m_vertices( size ){
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_vertices.data()->colour );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_vertices.data()->vertex );
-		gl().glDrawArrays( MODE, 0, GLsizei( m_vertices.size() ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( MODE, pointvertex_arrays( m_vertices.data() ), 0, m_vertices.size() );
 	}
 	void setColour( const Colour4b& colour ){
 		for ( auto& v : m_vertices )
 			v.colour = colour;
 	}
 };
-using RenderableCircle = RenderableCircle___<GL_LINE_LOOP>;
-using RenderableSemiCircle = RenderableCircle___<GL_LINE_STRIP>;
+using RenderableCircle = RenderableCircle___<gfx::Primitive::LineLoop>;
+using RenderableSemiCircle = RenderableCircle___<gfx::Primitive::LineStrip>;
 
 
 struct FlatShadedVertex
@@ -117,11 +109,12 @@ struct RenderableArrowHead : public OpenGLRenderable
 	RenderableArrowHead( std::size_t size )
 		: m_vertices( size ) {
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( FlatShadedVertex ), &m_vertices.data()->colour );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( FlatShadedVertex ), &m_vertices.data()->vertex );
-		gl().glNormalPointer( GL_FLOAT, sizeof( FlatShadedVertex ), &m_vertices.data()->normal );
-		gl().glDrawArrays( GL_TRIANGLES, 0, GLsizei( m_vertices.size() ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		gfx::Arrays arrays;
+		arrays.position = { &m_vertices.data()->vertex, sizeof( FlatShadedVertex ), gfx::Attribute::Float3 };
+		arrays.colour = { &m_vertices.data()->colour, sizeof( FlatShadedVertex ), gfx::Attribute::UByte4 };
+		arrays.normal = { &m_vertices.data()->normal, sizeof( FlatShadedVertex ), gfx::Attribute::Float3 };
+		context.draw( gfx::Primitive::Triangles, arrays, 0, m_vertices.size() );
 	}
 	void setColour( const Colour4b& colour ) {
 		for ( auto& v : m_vertices )

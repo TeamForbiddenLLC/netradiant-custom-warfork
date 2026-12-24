@@ -197,7 +197,8 @@ public:
 	/// The points themselves are drawn without depth test. Size is State::pointSize, colours are RGBA bytes.
 	virtual void drawOcclusionPoints( const Attribute& position, std::size_t count, const Colour& visible, const Colour& occluded ) = 0;
 
-	/// \brief Direction to the light in eye coordinates of the current modelview, like GL_LIGHT0 with w = 0.
+	/// \brief Direction to the light. It is transformed by the current modelview matrix when this is called,
+	/// like GL_POSITION of GL_LIGHT0 with w = 0, and does not depend on later matrices.
 	virtual void setLight( const Vector3& direction, const Colour& ambient, const Colour& diffuse ) = 0;
 	virtual void setProgramParameters( const ProgramParameters& parameters ) = 0;
 
@@ -225,6 +226,7 @@ public:
 
 	// Immediate mode, for small amounts of vertices. Use draw() for the rest.
 	// Attributes set before a vertex apply to it and all later ones, up to end().
+	// If lighting is enabled, vertices without a normal get the last one that was set, or +z.
 	void begin( Primitive primitive ){
 		m_primitive = primitive;
 		m_vertices.clear();
@@ -264,7 +266,7 @@ public:
 		if ( m_texcoords ) {
 			arrays.texcoord = { first.texcoord, sizeof( Vertex ), Attribute::Float2 };
 		}
-		if ( m_normals ) {
+		if ( m_normals || state.lighting ) {
 			arrays.normal = { first.normal, sizeof( Vertex ), Attribute::Float3 };
 		}
 		const bool colourArray = state.colourArray;
@@ -320,6 +322,15 @@ enum class Filter : uint8_t
 	LinearMipmapLinear,
 };
 
+enum class Compression : uint8_t
+{
+	None,
+	Generic, // chosen by the driver
+	DXT1,
+	DXT3,
+	DXT5,
+};
+
 struct TextureDesc
 {
 	uint32_t width{}, height{};
@@ -330,6 +341,7 @@ struct TextureDesc
 	Filter filter = Filter::Linear;
 	bool anisotropic = false;
 	bool clamp = false; // to edge; false: repeat
+	Compression compression = Compression::None; // a hint; has to be supported, see DrawDevice::supportsCompression()
 };
 
 /// \brief Textures and fonts, which are shared by all contexts.
@@ -341,6 +353,9 @@ public:
 	virtual void destroyTexture( TextureId texture ) = 0;
 	virtual void setFilter( TextureId texture, Filter filter, bool anisotropic ) = 0;
 	virtual uint32_t maxTextureSize() const = 0;
+	virtual bool supportsCompression( Compression compression ) const {
+		return compression == Compression::None;
+	}
 
 	// the font of DrawContext::drawText(), in pixels
 	virtual int fontHeight() const = 0;
@@ -348,7 +363,8 @@ public:
 	virtual int fontDescent() const = 0;
 	virtual int textWidth( const char* text ) const = 0;
 
-	/// \brief Renders a label to a texture with three variants side by side: normal, child selected and selected.
+	/// \brief Renders a label to a texture with three variants side by side: normal in \p colour,
+	/// selected in yellow ( 255 255 0 ) and child selected in orange ( 255 128 0 ), each with a black shadow.
 	/// \param width,height size of one variant in pixels
 	virtual TextureId createLabel( const char* text, const Colour& colour, unsigned int& width, unsigned int& height ) = 0;
 

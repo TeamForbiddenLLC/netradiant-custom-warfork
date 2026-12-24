@@ -77,7 +77,7 @@ public:
 	void ui_show();
 	void ui_leaf_show( int leafnum );
 
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override;
 	void renderWireframe( Renderer& renderer, const VolumeTest& volume ) const override;
 private:

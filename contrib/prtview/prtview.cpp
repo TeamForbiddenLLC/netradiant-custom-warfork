@@ -27,6 +27,7 @@
 #include "qerplugin.h"
 #include "iscenegraph.h"
 #include "iglrender.h"
+#include "idraw.h"
 #include "iplugin.h"
 #include "stream/stringstream.h"
 
@@ -255,7 +256,7 @@ class PrtViewPluginDependencies :
 	public GlobalSceneGraphModuleRef,
 	public GlobalRadiantModuleRef,
 	public GlobalShaderCacheModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalOpenGLStateLibraryModuleRef
 {
 };

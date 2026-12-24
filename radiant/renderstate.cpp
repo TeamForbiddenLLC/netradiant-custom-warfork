@@ -26,7 +26,6 @@
 #include "ishaders.h"
 #include "irender.h"
 #include "itextures.h"
-#include "igl.h"
 #include "iglrender.h"
 #include "renderable.h"
 #include "qerplugin.h"
@@ -45,48 +44,13 @@
 #include "container/cache.h"
 #include "generic/reference.h"
 #include "moduleobservers.h"
-#include "stream/filestream.h"
 #include "stream/stringstream.h"
-#include "os/file.h"
 #include "preferences.h"
 
 #include "xywindow.h"
 #include "camwindow.h"
 
 
-
-#define DEBUG_RENDER 0
-
-inline void debug_string( const char* string ){
-#if ( DEBUG_RENDER )
-	globalOutputStream() << string << '\n';
-#endif
-}
-
-inline void debug_int( const char* comment, int i ){
-#if ( DEBUG_RENDER )
-	globalOutputStream() << comment << ' ' << i << '\n';
-#endif
-}
-
-inline void debug_colour( const char* comment ){
-#if ( DEBUG_RENDER )
-	Vector4 v;
-	gl().glGetFloatv( GL_CURRENT_COLOR, reinterpret_cast<float*>( &v ) );
-	globalOutputStream() << comment << " colour: "
-	                     << v[0] << ' '
-	                     << v[1] << ' '
-	                     << v[2] << ' '
-	                     << v[3];
-	if ( gl().glIsEnabled( GL_COLOR_ARRAY ) ) {
-		globalOutputStream() << " ARRAY";
-	}
-	if ( gl().glIsEnabled( GL_COLOR_MATERIAL ) ) {
-		globalOutputStream() << " MATERIAL";
-	}
-	globalOutputStream() << '\n';
-#endif
-}
 
 #include "timer.h"
 
@@ -125,326 +89,6 @@ const char* Renderer_GetStats( int frame2frame ){
 	);
 }
 
-
-void printShaderLog( GLuint shader ){
-	GLint log_length = 0;
-	gl().glGetShaderiv( shader, GL_INFO_LOG_LENGTH, &log_length );
-
-	Array<char> log( log_length );
-	gl().glGetShaderInfoLog( shader, log_length, &log_length, log.data() );
-
-	globalErrorStream() << StringRange( log.begin(), log_length ) << '\n';
-}
-
-void printProgramLog( GLuint program ){
-	GLint log_length = 0;
-	gl().glGetProgramiv( program, GL_INFO_LOG_LENGTH, &log_length );
-
-	Array<char> log( log_length );
-	gl().glGetProgramInfoLog( program, log_length, &log_length, log.data() );
-
-	globalErrorStream() << StringRange( log.begin(), log_length ) << '\n';
-}
-
-void createShader( GLuint program, const char* filename, GLenum type ){
-	GLuint shader = gl().glCreateShader( type );
-	GlobalOpenGL_debugAssertNoErrors();
-
-	// load shader
-	{
-		std::size_t size = file_size( filename );
-		FileInputStream file( filename );
-		ASSERT_MESSAGE( !file.failed(), "failed to open " << Quoted( filename ) );
-		Array<GLchar> buffer( size );
-		size = file.read( reinterpret_cast<StreamBase::byte_type*>( buffer.data() ), size );
-
-		const GLchar* string = buffer.data();
-		GLint length = GLint( size );
-		gl().glShaderSource( shader, 1, &string, &length );
-	}
-
-	// compile shader
-	{
-		gl().glCompileShader( shader );
-
-		GLint compiled = 0;
-		gl().glGetShaderiv( shader, GL_COMPILE_STATUS, &compiled );
-
-		if ( !compiled ) {
-			printShaderLog( shader );
-		}
-
-		ASSERT_MESSAGE( compiled, "shader compile failed: " << Quoted( filename ) );
-	}
-
-	// attach shader
-	gl().glAttachShader( program, shader );
-
-	gl().glDeleteShader( shader );
-
-	GlobalOpenGL_debugAssertNoErrors();
-}
-
-void GLSLProgram_link( GLuint program ){
-	gl().glLinkProgram( program );
-
-	GLint linked = false;
-	gl().glGetProgramiv( program, GL_LINK_STATUS, &linked );
-
-	if ( !linked ) {
-		printProgramLog( program );
-	}
-
-	ASSERT_MESSAGE( linked, "program link failed" );
-}
-
-void GLSLProgram_validate( GLuint program ){
-	gl().glValidateProgram( program );
-
-	GLint validated = false;
-	gl().glGetProgramiv( program, GL_VALIDATE_STATUS, &validated );
-
-	if ( !validated ) {
-		printProgramLog( program );
-	}
-
-#ifndef __APPLE__ // OS X fails validation when no framebuffer is bound yet, which is the case during creation
-	ASSERT_MESSAGE( validated, "program validation failed" );
-#endif
-}
-
-bool g_bumpGLSLPass_enabled = false;
-bool g_depthfillPass_enabled = false;
-
-class GLSLBumpProgram : public GLProgram
-{
-public:
-	GLuint m_program;
-	qtexture_t* m_light_attenuation_xy;
-	qtexture_t* m_light_attenuation_z;
-	GLint u_view_origin;
-	GLint u_light_origin;
-	GLint u_light_color;
-	GLint u_bump_scale;
-	GLint u_specular_exponent;
-
-	GLSLBumpProgram() : m_program( 0 ), m_light_attenuation_xy( 0 ), m_light_attenuation_z( 0 ){
-	}
-
-	void create(){
-		// create program
-		m_program = gl().glCreateProgram();
-
-		// create shader
-		{
-			StringOutputStream filename( 256 );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/lighting_DBS_omni_vp.glsl" ), GL_VERTEX_SHADER );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/lighting_DBS_omni_fp.glsl" ), GL_FRAGMENT_SHADER );
-		}
-
-		GLSLProgram_link( m_program );
-		GLSLProgram_validate( m_program );
-
-		gl().glUseProgram( m_program );
-
-		gl().glBindAttribLocation( m_program, c_attr_TexCoord0, "attr_TexCoord0" );
-		gl().glBindAttribLocation( m_program, c_attr_Tangent, "attr_Tangent" );
-		gl().glBindAttribLocation( m_program, c_attr_Binormal, "attr_Binormal" );
-
-		gl().glUniform1i( gl().glGetUniformLocation( m_program, "u_diffusemap" ), 0 );
-		gl().glUniform1i( gl().glGetUniformLocation( m_program, "u_bumpmap" ), 1 );
-		gl().glUniform1i( gl().glGetUniformLocation( m_program, "u_specularmap" ), 2 );
-		gl().glUniform1i( gl().glGetUniformLocation( m_program, "u_attenuationmap_xy" ), 3 );
-		gl().glUniform1i( gl().glGetUniformLocation( m_program, "u_attenuationmap_z" ), 4 );
-
-		u_view_origin = gl().glGetUniformLocation( m_program, "u_view_origin" );
-		u_light_origin = gl().glGetUniformLocation( m_program, "u_light_origin" );
-		u_light_color = gl().glGetUniformLocation( m_program, "u_light_color" );
-		u_bump_scale = gl().glGetUniformLocation( m_program, "u_bump_scale" );
-		u_specular_exponent = gl().glGetUniformLocation( m_program, "u_specular_exponent" );
-
-		gl().glUseProgram( 0 );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	void destroy(){
-		gl().glDeleteProgram( m_program );
-		m_program = 0;
-	}
-
-	void enable() override {
-		gl().glUseProgram( m_program );
-
-		gl().glEnableVertexAttribArray( c_attr_TexCoord0 );
-		gl().glEnableVertexAttribArray( c_attr_Tangent );
-		gl().glEnableVertexAttribArray( c_attr_Binormal );
-
-		GlobalOpenGL_debugAssertNoErrors();
-
-		debug_string( "enable bump" );
-		g_bumpGLSLPass_enabled = true;
-	}
-
-	void disable() override {
-		gl().glUseProgram( 0 );
-
-		gl().glDisableVertexAttribArray( c_attr_TexCoord0 );
-		gl().glDisableVertexAttribArray( c_attr_Tangent );
-		gl().glDisableVertexAttribArray( c_attr_Binormal );
-
-		GlobalOpenGL_debugAssertNoErrors();
-
-		debug_string( "disable bump" );
-		g_bumpGLSLPass_enabled = false;
-	}
-
-	void setParameters( const Vector3& viewer, const Matrix4& localToWorld, const Vector3& origin, const Vector3& colour, const Matrix4& world2light ) override {
-		Matrix4 world2local( localToWorld );
-		matrix4_affine_invert( world2local );
-
-		Vector3 localLight( origin );
-		matrix4_transform_point( world2local, localLight );
-
-		Vector3 localViewer( viewer );
-		matrix4_transform_point( world2local, localViewer );
-
-		Matrix4 local2light( world2light );
-		matrix4_multiply_by_matrix4( local2light, localToWorld ); // local->world->light
-
-		gl().glUniform3f( u_view_origin, localViewer.x(), localViewer.y(), localViewer.z() );
-		gl().glUniform3f( u_light_origin, localLight.x(), localLight.y(), localLight.z() );
-		gl().glUniform3f( u_light_color, colour.x(), colour.y(), colour.z() );
-		gl().glUniform1f( u_bump_scale, 1.f );
-		gl().glUniform1f( u_specular_exponent, 32.f );
-
-		gl().glActiveTexture( GL_TEXTURE3 );
-		gl().glClientActiveTexture( GL_TEXTURE3 );
-
-		gl().glMatrixMode( GL_TEXTURE );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &local2light ) );
-		gl().glMatrixMode( GL_MODELVIEW );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-};
-
-GLSLBumpProgram g_bumpGLSL;
-
-
-class GLSLDepthFillProgram : public GLProgram
-{
-public:
-	GLuint m_program;
-
-	void create(){
-		// create program
-		m_program = gl().glCreateProgram();
-
-		// create shader
-		{
-			StringOutputStream filename( 256 );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/zfill_vp.glsl" ), GL_VERTEX_SHADER );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/zfill_fp.glsl" ), GL_FRAGMENT_SHADER );
-		}
-
-		GLSLProgram_link( m_program );
-		GLSLProgram_validate( m_program );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	void destroy(){
-		gl().glDeleteProgram( m_program );
-		m_program = 0;
-	}
-	void enable() override {
-		gl().glUseProgram( m_program );
-		GlobalOpenGL_debugAssertNoErrors();
-		debug_string( "enable depthfill" );
-		g_depthfillPass_enabled = true;
-	}
-	void disable() override {
-		gl().glUseProgram( 0 );
-		GlobalOpenGL_debugAssertNoErrors();
-		debug_string( "disable depthfill" );
-		g_depthfillPass_enabled = false;
-	}
-	void setParameters( const Vector3& viewer, const Matrix4& localToWorld, const Vector3& origin, const Vector3& colour, const Matrix4& world2light ) override {
-	}
-};
-
-GLSLDepthFillProgram g_depthFillGLSL;
-
-
-class GLSLSkyboxProgram : public GLProgram
-{
-public:
-	GLuint m_program;
-	GLint u_view_origin;
-
-	GLSLSkyboxProgram() : m_program( 0 ){
-	}
-
-	void create(){
-		// create program
-		m_program = gl().glCreateProgram();
-
-		// create shader
-		{
-			StringOutputStream filename( 256 );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/skybox_vp.glsl" ), GL_VERTEX_SHADER );
-			createShader( m_program, filename( GlobalRadiant().getAppPath(), "gl/skybox_fp.glsl" ), GL_FRAGMENT_SHADER );
-		}
-
-		GLSLProgram_link( m_program );
-		GLSLProgram_validate( m_program );
-
-		gl().glUseProgram( m_program );
-
-		u_view_origin = gl().glGetUniformLocation( m_program, "u_view_origin" );
-
-		gl().glUseProgram( 0 );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	void destroy(){
-		gl().glDeleteProgram( m_program );
-		m_program = 0;
-	}
-
-	void enable() override {
-		gl().glUseProgram( m_program );
-
-		GlobalOpenGL_debugAssertNoErrors();
-
-		debug_string( "enable skybox" );
-	}
-
-	void disable() override {
-		gl().glUseProgram( 0 );
-
-		GlobalOpenGL_debugAssertNoErrors();
-
-		debug_string( "disable skybox" );
-	}
-
-	void setParameters( const Vector3& viewer, const Matrix4& localToWorld, const Vector3& origin, const Vector3& colour, const Matrix4& world2light ) override {
-		gl().glUniform3f( u_view_origin, viewer.x(), viewer.y(), viewer.z() );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-};
-
-GLSLSkyboxProgram g_skyboxGLSL;
-
-
-
-bool g_vertexArray_enabled = false;
-bool g_normalArray_enabled = false;
-bool g_texcoordArray_enabled = false;
-bool g_colorArray_enabled = false;
 
 inline bool OpenGLState_less( const OpenGLState& self, const OpenGLState& other ){
 	//! Sort by sort-order override.
@@ -505,12 +149,12 @@ void OpenGLState_constructDefault( OpenGLState& state ){
 	state.m_colour[2] = 1;
 	state.m_colour[3] = 1;
 
-	state.m_depthfunc = GL_LESS;
+	state.m_depthfunc = gfx::Compare::Less;
 
-	state.m_blend_src = GL_SRC_ALPHA;
-	state.m_blend_dst = GL_ONE_MINUS_SRC_ALPHA;
+	state.m_blend_src = gfx::Blend::SrcAlpha;
+	state.m_blend_dst = gfx::Blend::OneMinusSrcAlpha;
 
-	state.m_alphafunc = GL_ALWAYS;
+	state.m_alphafunc = gfx::Compare::Always;
 	state.m_alpharef = 0;
 
 	state.m_linewidth = 1;
@@ -519,7 +163,7 @@ void OpenGLState_constructDefault( OpenGLState& state ){
 	state.m_linestipple_factor = 1;
 	state.m_linestipple_pattern = 0xaaaa;
 
-	state.m_fog = OpenGLFogState();
+	state.m_fog = gfx::Fog();
 }
 
 
@@ -559,7 +203,7 @@ public:
 		return m_state;
 	}
 
-	void render( OpenGLState& current, unsigned int globalstate, const Vector3& viewer );
+	void render( gfx::DrawContext& context, unsigned int globalstate, const Vector3& viewer );
 };
 
 #define LIGHT_SHADER_DEBUG 0
@@ -806,22 +450,12 @@ public:
 	}
 };
 
-inline void setFogState( const OpenGLFogState& state ){
-	gl().glFogi( GL_FOG_MODE, state.mode );
-	gl().glFogf( GL_FOG_DENSITY, state.density );
-	gl().glFogf( GL_FOG_START, state.start );
-	gl().glFogf( GL_FOG_END, state.end );
-	gl().glFogi( GL_FOG_INDEX, state.index );
-	gl().glFogfv( GL_FOG_COLOR, vector4_to_array( state.colour ) );
-}
-
-const GLfloat c_polygonOffsetDefaultFactor = -1;
-const GLfloat c_polygonOffsetDefaultUnits = 1;
-const GLfloat c_polygonOffsetDecalFactor = -1;
-const GLfloat c_polygonOffsetDecalUnits = -2;
+const float c_polygonOffsetDefaultFactor = -1;
+const float c_polygonOffsetDefaultUnits = 1;
+const float c_polygonOffsetDecalFactor = -1;
+const float c_polygonOffsetDecalUnits = -2;
 
 #define DEBUG_SHADERS 0
-void OpenGLState_apply( const OpenGLState& self, OpenGLState& current, unsigned int globalstate );
 
 class OpenGLShaderCache final : public ShaderCache, public TexturesCacheObserver, public ModuleObserver
 {
@@ -885,125 +519,23 @@ public:
 #endif
 		m_shaders.release( name );
 	}
-	void render( RenderStateFlags globalstate, const Matrix4& modelview, const Matrix4& projection, const Vector3& viewer ) override {
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &projection ) );
-#if 0
-		//qglGetFloatv( GL_PROJECTION_MATRIX, reinterpret_cast<float*>( &projection ) );
-#endif
-
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &modelview ) );
-#if 0
-		//qglGetFloatv( GL_MODELVIEW_MATRIX, reinterpret_cast<float*>( &modelview ) );
-#endif
-
+	void render( gfx::DrawContext& context, RenderStateFlags globalstate, const Matrix4& modelview, const Matrix4& projection, const Vector3& viewer ) override {
 		ASSERT_MESSAGE( realised(), "render states are not realised" );
 
-		// global settings that are not set in renderstates
-		gl().glFrontFace( GL_CW );
-		gl().glCullFace( GL_BACK );
-		gl().glPolygonOffset( c_polygonOffsetDefaultFactor, c_polygonOffsetDefaultUnits );
-		{
-			const GLubyte pattern[132] = {
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55,
-				0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0x55
-			};
-			gl().glPolygonStipple( pattern );
-		}
-		gl().glEnableClientState( GL_VERTEX_ARRAY );
-		g_vertexArray_enabled = true;
-		gl().glColorMaterial( GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE );
+		context.projection = projection;
+		context.modelview = modelview;
+		context.state = gfx::State();
 
-		gl().glActiveTexture( GL_TEXTURE0 );
-		gl().glClientActiveTexture( GL_TEXTURE0 );
-
-		gl().glUseProgram( 0 );
-		gl().glDisableVertexAttribArray( c_attr_TexCoord0 );
-		gl().glDisableVertexAttribArray( c_attr_Tangent );
-		gl().glDisableVertexAttribArray( c_attr_Binormal );
-
-		if ( globalstate & RENDER_TEXTURE ) {
-			gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
-			gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
-		}
-
-		OpenGLState current;
-		OpenGLState_constructDefault( current );
-		current.m_sort = OpenGLState::eSortFirst;
-
-		// default renderstate settings
-		gl().glLineStipple( current.m_linestipple_factor, current.m_linestipple_pattern );
-		gl().glPolygonMode( GL_FRONT_AND_BACK, GL_LINE );
-		gl().glDisable( GL_LIGHTING );
-		gl().glDisable( GL_TEXTURE_2D );
-		gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-		g_texcoordArray_enabled = false;
-		gl().glDisableClientState( GL_COLOR_ARRAY );
-		g_colorArray_enabled = false;
-		gl().glDisableClientState( GL_NORMAL_ARRAY );
-		g_normalArray_enabled = false;
-		gl().glDisable( GL_BLEND );
-		gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-		gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		gl().glDisable( GL_CULL_FACE );
-		gl().glShadeModel( GL_FLAT );
-		gl().glDisable( GL_DEPTH_TEST );
-		gl().glDepthMask( GL_FALSE );
-		gl().glDisable( GL_ALPHA_TEST );
-		gl().glDisable( GL_LINE_STIPPLE );
-		gl().glDisable( GL_POLYGON_STIPPLE );
-		gl().glDisable( GL_POLYGON_OFFSET_FILL );
-		gl().glDisable( GL_POLYGON_OFFSET_LINE );
-
-		gl().glBindTexture( GL_TEXTURE_2D, 0 );
-		gl().glColor4f( 1, 1, 1, 1 );
-		gl().glDepthFunc( GL_LESS );
-		gl().glAlphaFunc( GL_ALWAYS, 0 );
-		gl().glLineWidth( 1 );
-		gl().glPointSize( 1 );
-
-		gl().glHint( GL_FOG_HINT, GL_NICEST );
-		gl().glDisable( GL_FOG );
-		setFogState( OpenGLFogState() );
-
-		GlobalOpenGL_debugAssertNoErrors();
-
-		debug_string( "begin rendering" );
 		for ( auto& [ state, bucket ] : g_state_sorted )
 		{
-			bucket->render( current, globalstate, viewer );
+			bucket->render( context, globalstate, viewer );
 		}
-		debug_string( "end rendering" );
 
-		OpenGLState reset = current; /* reset some states */
-		reset.m_state = current.m_state & ~RENDER_TEXT; /* popmatrix after RENDER_TEXT */
-		reset.m_program = nullptr; /* disable shader */
-		OpenGLState_apply( reset, current, globalstate );
+		context.state = gfx::State();
+		context.colour = gfx::Colour();
 	}
 	void realise() override {
 		if ( --m_unrealised == 0 ) {
-			if ( lightingEnabled() ) {
-				g_bumpGLSL.create();
-				g_depthFillGLSL.create();
-			}
-
-			g_skyboxGLSL.create();
-
 			for ( auto& shader : m_shaders )
 			{
 				if ( !shader.value.empty() ) {
@@ -1020,12 +552,6 @@ public:
 					shader.value->unrealise();
 				}
 			}
-			if ( GlobalOpenGL().contextValid && lightingEnabled() ) {
-				g_bumpGLSL.destroy();
-				g_depthFillGLSL.destroy();
-			}
-			if( GlobalOpenGL().contextValid )
-				g_skyboxGLSL.destroy();
 		}
 	}
 	bool realised(){
@@ -1196,41 +722,9 @@ ShaderCache* GetShaderCache(){
 	return g_ShaderCache;
 }
 
-inline void setTextureState( GLint& current, const GLint& texture, GLenum textureUnit ){
-	if ( texture != current ) {
-		gl().glActiveTexture( textureUnit );
-		gl().glClientActiveTexture( textureUnit );
-		gl().glBindTexture( GL_TEXTURE_2D, texture );
-		GlobalOpenGL_debugAssertNoErrors();
-		current = texture;
-	}
-}
-
-inline void setTextureState( GLint& current, const GLint& texture ){
-	if ( texture != current ) {
-		gl().glBindTexture( GL_TEXTURE_2D, texture );
-		GlobalOpenGL_debugAssertNoErrors();
-		current = texture;
-	}
-}
-
-inline void setState( unsigned int state, unsigned int delta, unsigned int flag, GLenum glflag ){
-	if ( delta & state & flag ) {
-		gl().glEnable( glflag );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & flag ) {
-		gl().glDisable( glflag );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-}
-
-void OpenGLState_apply( const OpenGLState& self, OpenGLState& current, unsigned int globalstate ){
-	debug_int( "sort", int( self.m_sort ) );
-	debug_int( "texture", self.m_texture );
-	debug_int( "state", self.m_state );
-	debug_int( "address", int( std::size_t( &self ) ) );
-
+/// \brief Sets the state of \p context to \p self, as far as \p globalstate allows.
+/// \return the flags of \p self that are in effect.
+unsigned int OpenGLState_apply( const OpenGLState& self, gfx::DrawContext& context, unsigned int globalstate ){
 	count_state();
 
 	if ( self.m_state & RENDER_OVERRIDE ) {
@@ -1241,372 +735,111 @@ void OpenGLState_apply( const OpenGLState& self, OpenGLState& current, unsigned 
 	}
 
 	const unsigned int state = self.m_state & globalstate;
-	const unsigned int delta = state ^ current.m_state;
+	const auto enabled = [state]( unsigned int flag ){
+		return ( state & flag ) != 0;
+	};
+	gfx::State& s = context.state;
 
-	GlobalOpenGL_debugAssertNoErrors();
+	s.program = enabled( RENDER_PROGRAM ) ? self.m_program : gfx::Program::Fixed;
 
-	if ( delta & state & RENDER_TEXT ) {
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glPushMatrix();
-		gl().glLoadIdentity();
-		GLint viewprt[4];
-		gl().glGetIntegerv( GL_VIEWPORT, viewprt );
-		//globalOutputStream() << viewprt[2] << ' ' << viewprt[3] << '\n';
-		gl().glOrtho( 0, viewprt[2], 0, viewprt[3], -100, 100 );
-		gl().glTranslated( double( viewprt[2] ) / 2.0, double( viewprt[3] ) / 2.0, 0 );
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glPushMatrix();
-		gl().glLoadIdentity();
+	s.fill = enabled( RENDER_FILL );
 
-		GlobalOpenGL_debugAssertNoErrors();
+	s.offsetFill = enabled( RENDER_OFFSETFILL );
+	s.offsetFactor = s.offsetFill ? c_polygonOffsetDecalFactor : c_polygonOffsetDefaultFactor;
+	s.offsetUnits = s.offsetFill ? c_polygonOffsetDecalUnits : c_polygonOffsetDefaultUnits;
+	s.offsetLine = enabled( RENDER_OFFSETLINE );
+
+	s.lighting = enabled( RENDER_LIGHTING );
+	s.normalize = enabled( RENDER_SCALED );
+	s.smooth = enabled( RENDER_SMOOTH );
+	s.cull = enabled( RENDER_CULLFACE );
+	s.colourArray = enabled( RENDER_COLOURARRAY );
+	s.colourWrite = enabled( RENDER_COLOURWRITE );
+
+	s.blend = enabled( RENDER_BLEND );
+	s.blendSrc = self.m_blend_src;
+	s.blendDst = self.m_blend_dst;
+
+	s.depthTest = enabled( RENDER_DEPTHTEST );
+	s.depthWrite = enabled( RENDER_DEPTHWRITE );
+	s.depthCompare = self.m_depthfunc;
+
+	s.alphaTest = enabled( RENDER_ALPHATEST );
+	s.alphaCompare = self.m_alphafunc;
+	s.alphaReference = self.m_alpharef;
+
+	s.lineStipple = enabled( RENDER_LINESTIPPLE ) ? self.m_linestipple_pattern : 0xFFFF;
+	s.lineStippleFactor = self.m_linestipple_factor;
+	s.polygonStipple = enabled( RENDER_POLYGONSTIPPLE );
+
+	s.fog = enabled( RENDER_FOG );
+	s.fogParameters = self.m_fog;
+
+	s.texture = enabled( RENDER_TEXTURE ) ? self.m_texture : 0;
+	if ( s.program == gfx::Program::Skybox ) {
+		s.textures[0] = self.m_textureSkyBox;
 	}
-	else if ( delta & ~state & RENDER_TEXT ) {
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glPopMatrix();
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glPopMatrix();
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	GLProgram* program = ( state & RENDER_PROGRAM ) != 0 ? self.m_program : 0;
-
-	if ( program != current.m_program ) {
-		if ( current.m_program != 0 ) {
-			current.m_program->disable();
-//why?			gl().glColor4fv( vector4_to_array( current.m_colour ) );
-			debug_colour( "cleaning program" );
-		}
-
-		current.m_program = program;
-
-		if ( current.m_program != 0 ) {
-			current.m_program->enable();
-		}
-	}
-
-	if ( delta & state & RENDER_FILL ) {
-		//qglPolygonMode ( GL_BACK, GL_LINE );
-		//qglPolygonMode ( GL_FRONT, GL_FILL );
-		gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_FILL ) {
-		gl().glPolygonMode( GL_FRONT_AND_BACK, GL_LINE );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	if ( delta & state & RENDER_OFFSETFILL ) {
-		gl().glPolygonOffset( c_polygonOffsetDecalFactor, c_polygonOffsetDecalUnits );
-		gl().glEnable( GL_POLYGON_OFFSET_FILL );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_OFFSETFILL ) {
-		gl().glDisable( GL_POLYGON_OFFSET_FILL );
-		gl().glPolygonOffset( c_polygonOffsetDefaultFactor, c_polygonOffsetDefaultUnits );
-		GlobalOpenGL_debugAssertNoErrors();
+	else{
+		s.textures[0] = self.m_texture;
+		s.textures[1] = self.m_texture1;
+		s.textures[2] = self.m_texture2;
+		s.textures[3] = self.m_texture3;
+		s.textures[4] = self.m_texture4;
+		s.textures[5] = self.m_texture5;
+		s.textures[6] = self.m_texture6;
+		s.textures[7] = self.m_texture7;
 	}
 
-	setState( state, delta, RENDER_OFFSETLINE, GL_POLYGON_OFFSET_LINE );
-
-	if ( delta & state & RENDER_LIGHTING ) {
-		gl().glEnable( GL_LIGHTING );
-		gl().glEnable( GL_COLOR_MATERIAL );
-		gl().glEnable( GL_RESCALE_NORMAL );
-		gl().glEnableClientState( GL_NORMAL_ARRAY );
-		GlobalOpenGL_debugAssertNoErrors();
-		g_normalArray_enabled = true;
-	}
-	else if ( delta & ~state & RENDER_LIGHTING ) {
-		gl().glDisable( GL_LIGHTING );
-		gl().glDisable( GL_COLOR_MATERIAL );
-		gl().glDisable( GL_RESCALE_NORMAL );
-		gl().glDisableClientState( GL_NORMAL_ARRAY );
-		GlobalOpenGL_debugAssertNoErrors();
-		g_normalArray_enabled = false;
+	// filled states keep the sizes of the previous one
+	if ( !s.fill ) {
+		s.lineWidth = self.m_linewidth;
+		s.pointSize = self.m_pointsize;
 	}
 
-	if ( delta & state & RENDER_TEXTURE ) {
-		GlobalOpenGL_debugAssertNoErrors();
+	context.colour = enabled( RENDER_TEXTURE )
+		? gfx::Colour( 1, 1, 1, self.m_colour[3] )
+		: gfx::Colour( self.m_colour );
 
-		gl().glActiveTexture( GL_TEXTURE0 );
-		gl().glClientActiveTexture( GL_TEXTURE0 );
-
-		gl().glEnable( GL_TEXTURE_2D );
-
-		gl().glColor4f( 1, 1, 1, self.m_colour[3] );
-		debug_colour( "setting texture" );
-
-		gl().glEnableClientState( GL_TEXTURE_COORD_ARRAY );
-		GlobalOpenGL_debugAssertNoErrors();
-		g_texcoordArray_enabled = true;
-	}
-	else if ( delta & ~state & RENDER_TEXTURE ) {
-		gl().glActiveTexture( GL_TEXTURE0 );
-		gl().glClientActiveTexture( GL_TEXTURE0 );
-
-		gl().glDisable( GL_TEXTURE_2D );
-		gl().glBindTexture( GL_TEXTURE_2D, 0 );
-		gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-
-		GlobalOpenGL_debugAssertNoErrors();
-		g_texcoordArray_enabled = false;
-	}
-
-	if ( delta & state & RENDER_BLEND ) {
-// FIXME: some .TGA are buggy, have a completely empty alpha channel
-// if such brushes are rendered in this loop they would be totally transparent with GL_MODULATE
-// so I decided using GL_DECAL instead
-// if an empty-alpha-channel or nearly-empty texture is used. It will be blank-transparent.
-// this could get better if you can get glTexEnviv (GL_TEXTURE_ENV, to work .. patches are welcome
-
-		gl().glEnable( GL_BLEND );
-		gl().glActiveTexture( GL_TEXTURE0 );
-//		gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_DECAL );
-//		gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE ); //uses actual alpha channel, = invis, if qer_trans + empty alpha channel
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_BLEND ) {
-		gl().glDisable( GL_BLEND );
-		gl().glActiveTexture( GL_TEXTURE0 );
-//		gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	setState( state, delta, RENDER_CULLFACE, GL_CULL_FACE );
-
-	if ( delta & state & RENDER_SMOOTH ) {
-		gl().glShadeModel( GL_SMOOTH );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_SMOOTH ) {
-		gl().glShadeModel( GL_FLAT );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	setState( state, delta, RENDER_SCALED, GL_NORMALIZE ); // not GL_RESCALE_NORMAL
-
-	setState( state, delta, RENDER_DEPTHTEST, GL_DEPTH_TEST );
-
-	if ( delta & state & RENDER_DEPTHWRITE ) {
-		gl().glDepthMask( GL_TRUE );
-
-#if DEBUG_RENDER
-		GLboolean depthEnabled;
-		gl().glGetBooleanv( GL_DEPTH_WRITEMASK, &depthEnabled );
-		ASSERT_MESSAGE( depthEnabled, "failed to set depth buffer mask bit" );
-#endif
-		debug_string( "enabled depth-buffer writing" );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_DEPTHWRITE ) {
-		gl().glDepthMask( GL_FALSE );
-
-#if DEBUG_RENDER
-		GLboolean depthEnabled;
-		gl().glGetBooleanv( GL_DEPTH_WRITEMASK, &depthEnabled );
-		ASSERT_MESSAGE( !depthEnabled, "failed to set depth buffer mask bit" );
-#endif
-		debug_string( "disabled depth-buffer writing" );
-
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	if ( delta & state & RENDER_COLOURWRITE ) {
-		gl().glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	else if ( delta & ~state & RENDER_COLOURWRITE ) {
-		gl().glColorMask( GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	setState( state, delta, RENDER_ALPHATEST, GL_ALPHA_TEST );
-
-	if ( delta & state & RENDER_COLOURARRAY ) {
-		gl().glEnableClientState( GL_COLOR_ARRAY );
-		GlobalOpenGL_debugAssertNoErrors();
-		debug_colour( "enabling color_array" );
-		g_colorArray_enabled = true;
-	}
-	else if ( delta & ~state & RENDER_COLOURARRAY ) {
-		gl().glDisableClientState( GL_COLOR_ARRAY );
-		gl().glColor4fv( vector4_to_array( self.m_colour ) );
-		debug_colour( "cleaning color_array" );
-		GlobalOpenGL_debugAssertNoErrors();
-		g_colorArray_enabled = false;
-	}
-
-	if ( delta & ~state & RENDER_COLOURCHANGE ) {
-		gl().glColor4fv( vector4_to_array( self.m_colour ) );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	setState( state, delta, RENDER_LINESTIPPLE, GL_LINE_STIPPLE );
-
-	setState( state, delta, RENDER_POLYGONSTIPPLE, GL_POLYGON_STIPPLE );
-
-	setState( state, delta, RENDER_FOG, GL_FOG );
-
-	if ( ( state & RENDER_FOG ) != 0 ) {
-		setFogState( self.m_fog );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_fog = self.m_fog;
-	}
-
-	if ( state & RENDER_DEPTHTEST && self.m_depthfunc != current.m_depthfunc ) {
-		gl().glDepthFunc( self.m_depthfunc );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_depthfunc = self.m_depthfunc;
-	}
-
-	if ( state & RENDER_LINESTIPPLE
-	     && ( self.m_linestipple_factor != current.m_linestipple_factor
-	          || self.m_linestipple_pattern != current.m_linestipple_pattern ) ) {
-		gl().glLineStipple( self.m_linestipple_factor, self.m_linestipple_pattern );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_linestipple_factor = self.m_linestipple_factor;
-		current.m_linestipple_pattern = self.m_linestipple_pattern;
-	}
-
-
-	if ( state & RENDER_ALPHATEST
-	     && ( self.m_alphafunc != current.m_alphafunc
-	          || self.m_alpharef != current.m_alpharef ) ) {
-		gl().glAlphaFunc( self.m_alphafunc, self.m_alpharef );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_alphafunc = self.m_alphafunc;
-		current.m_alpharef = self.m_alpharef;
-	}
-
-	{
-		GLint texture0 = 0;
-		GLint texture1 = 0;
-		GLint texture2 = 0;
-		GLint texture3 = 0;
-		GLint texture4 = 0;
-		GLint texture5 = 0;
-		GLint texture6 = 0;
-		GLint texture7 = 0;
-		//if( state & RENDER_TEXTURE ) != 0)
-		{
-			texture0 = self.m_texture;
-			texture1 = self.m_texture1;
-			texture2 = self.m_texture2;
-			texture3 = self.m_texture3;
-			texture4 = self.m_texture4;
-			texture5 = self.m_texture5;
-			texture6 = self.m_texture6;
-			texture7 = self.m_texture7;
-		}
-
-		{
-			setTextureState( current.m_texture, texture0, GL_TEXTURE0 );
-			setTextureState( current.m_texture1, texture1, GL_TEXTURE1 );
-			setTextureState( current.m_texture2, texture2, GL_TEXTURE2 );
-			setTextureState( current.m_texture3, texture3, GL_TEXTURE3 );
-			setTextureState( current.m_texture4, texture4, GL_TEXTURE4 );
-			setTextureState( current.m_texture5, texture5, GL_TEXTURE5 );
-			setTextureState( current.m_texture6, texture6, GL_TEXTURE6 );
-			setTextureState( current.m_texture7, texture7, GL_TEXTURE7 );
-		}
-	}
-
-
-	if( current.m_textureSkyBox != self.m_textureSkyBox ){
-		gl().glActiveTexture( GL_TEXTURE0 );
-		gl().glClientActiveTexture( GL_TEXTURE0 );
-		gl().glBindTexture( GL_TEXTURE_CUBE_MAP, self.m_textureSkyBox );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_textureSkyBox = self.m_textureSkyBox;
-	}
-
-	if ( state & RENDER_TEXTURE && self.m_colour[3] != current.m_colour[3] ) {
-		debug_colour( "setting alpha" );
-		gl().glColor4f( 1, 1, 1, self.m_colour[3] );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-
-	if ( !( state & RENDER_TEXTURE )
-	     && self.m_colour != current.m_colour ) {
-		gl().glColor4fv( vector4_to_array( self.m_colour ) );
-		debug_colour( "setting non-texture" );
-		GlobalOpenGL_debugAssertNoErrors();
-	}
-	current.m_colour = self.m_colour;
-
-	if ( state & RENDER_BLEND
-	     && ( self.m_blend_src != current.m_blend_src || self.m_blend_dst != current.m_blend_dst ) ) {
-		gl().glBlendFunc( self.m_blend_src, self.m_blend_dst );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_blend_src = self.m_blend_src;
-		current.m_blend_dst = self.m_blend_dst;
-	}
-
-	if ( !( state & RENDER_FILL )
-	     && self.m_linewidth != current.m_linewidth ) {
-		gl().glLineWidth( self.m_linewidth );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_linewidth = self.m_linewidth;
-	}
-
-	if ( !( state & RENDER_FILL )
-	     && self.m_pointsize != current.m_pointsize ) {
-		gl().glPointSize( self.m_pointsize );
-		GlobalOpenGL_debugAssertNoErrors();
-		current.m_pointsize = self.m_pointsize;
-	}
-
-	current.m_state = state;
-
-	GlobalOpenGL_debugAssertNoErrors();
+	return state;
 }
 
-void Renderables_flush( OpenGLStateBucket::Renderables& renderables, OpenGLState& current, unsigned int globalstate, const Vector3& viewer ){
+void Renderables_flush( OpenGLStateBucket::Renderables& renderables, const OpenGLState& self, gfx::DrawContext& context, unsigned int state, unsigned int globalstate, const Vector3& viewer ){
 	const Matrix4* transform = 0;
-	const bool textured = ( globalstate & current.m_state & RENDER_TEXTURE ) != 0;
+	const bool textured = ( globalstate & state & RENDER_TEXTURE ) != 0;
 	Vector3 lastColour( -1, -1, -1 );
-	gl().glPushMatrix();
 
-	if ( current.m_program != 0 && current.m_textureSkyBox != 0 && globalstate & RENDER_PROGRAM ) {
-		current.m_program->setParameters( viewer, g_matrix4_identity, g_vector3_identity, g_vector3_identity, g_matrix4_identity );
+	const gfx::MatrixScope matrixScope( context );
+	if ( state & RENDER_TEXT ) { // pixels, starting at the center
+		context.ortho( 0, context.width(), 0, context.height(), -100, 100 );
+		matrix4_translate_by_vec3( context.projection, Vector3( context.width() / 2.f, context.height() / 2.f, 0 ) );
+		context.modelview = g_matrix4_identity;
+	}
+	const Matrix4 modelview = context.modelview;
+
+	if ( context.state.program == gfx::Program::Skybox ) {
+		gfx::ProgramParameters parameters;
+		parameters.viewer = viewer;
+		context.setProgramParameters( parameters );
 	}
 
 	for ( const auto& rend : renderables )
 	{
-		//qglLoadMatrixf( i->m_transform );
 		if ( !transform || ( transform != rend.m_transform && !matrix4_affine_equal( *transform, *rend.m_transform ) ) ) {
 			count_transform();
 			transform = rend.m_transform;
-			gl().glPopMatrix();
-			gl().glPushMatrix();
-			gl().glMultMatrixf( reinterpret_cast<const float*>( transform ) );
-			gl().glFrontFace( ( ( current.m_state & RENDER_CULLFACE ) != 0 && matrix4_handedness( *transform ) == MATRIX4_RIGHTHANDED ) ? GL_CW : GL_CCW );
+			context.modelview = matrix4_multiplied_by_matrix4( modelview, *transform );
+			context.state.frontClockwise = context.state.cull && matrix4_handedness( *transform ) == MATRIX4_RIGHTHANDED;
 		}
 
 		count_prim();
 
-		if ( current.m_program != 0 && rend.m_light != 0 ) {
+		if ( context.state.program != gfx::Program::Fixed && rend.m_light != 0 ) {
 			const IShader& lightShader = static_cast<OpenGLShader*>( rend.m_light->getShader() )->getShader();
 			if ( lightShader.firstLayer() != 0 ) {
-				GLuint attenuation_xy = lightShader.firstLayer()->texture()->texture_number;
-				GLuint attenuation_z = lightShader.lightFalloffImage() != 0
-				                       ? lightShader.lightFalloffImage()->texture_number
-				                       : static_cast<OpenGLShader*>( g_defaultPointLight )->getShader().lightFalloffImage()->texture_number;
-
-				setTextureState( current.m_texture3, attenuation_xy, GL_TEXTURE3 );
-				gl().glActiveTexture( GL_TEXTURE3 );
-				gl().glBindTexture( GL_TEXTURE_2D, attenuation_xy );
-				gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER );
-				gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER );
-
-				setTextureState( current.m_texture4, attenuation_z, GL_TEXTURE4 );
-				gl().glActiveTexture( GL_TEXTURE4 );
-				gl().glBindTexture( GL_TEXTURE_2D, attenuation_z );
-				gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER );
-				gl().glTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-
+				context.state.textures[3] = lightShader.firstLayer()->texture()->texture_number;
+				context.state.textures[4] = lightShader.lightFalloffImage() != 0
+				                            ? lightShader.lightFalloffImage()->texture_number
+				                            : static_cast<OpenGLShader*>( g_defaultPointLight )->getShader().lightFalloffImage()->texture_number;
 
 				AABB lightBounds( rend.m_light->aabb() );
 
@@ -1625,59 +858,46 @@ void Renderables_flush( OpenGLStateBucket::Renderables& renderables, OpenGLState
 					matrix4_translate_by_vec3( world2light, vector3_negated( lightBounds.origin ) ); // world->lightBounds
 				}
 
-				current.m_program->setParameters( viewer, *rend.m_transform, lightBounds.origin + rend.m_light->offset(), rend.m_light->colour(), world2light );
-				debug_string( "set lightBounds parameters" );
+				context.setProgramParameters( { viewer, *rend.m_transform, lightBounds.origin + rend.m_light->offset(), rend.m_light->colour(), world2light } );
 			}
 		}
 
 		Vector3 colour = textured
 			? Vector3( 1, 1, 1 )
-			: Vector3( current.m_colour[0], current.m_colour[1], current.m_colour[2] );
+			: self.m_colour.vec3();
 		if ( rend.m_tinted ) {
 			colour[0] *= rend.m_tint[0];
 			colour[1] *= rend.m_tint[1];
 			colour[2] *= rend.m_tint[2];
 		}
 		if ( colour != lastColour ) {
-			gl().glColor4f( colour[0], colour[1], colour[2], current.m_colour[3] );
+			context.colour = gfx::Colour( colour, self.m_colour[3] );
 			lastColour = colour;
 		}
 
-		rend.m_renderable->render( current.m_state );
+		rend.m_renderable->render( context, state );
 	}
-	gl().glPopMatrix();
 	renderables.clear();
 }
 
-void OpenGLStateBucket::render( OpenGLState& current, unsigned int globalstate, const Vector3& viewer ){
+void OpenGLStateBucket::render( gfx::DrawContext& context, unsigned int globalstate, const Vector3& viewer ){
 	if ( ( globalstate & m_state.m_state & RENDER_SCREEN ) != 0 ) {
-		OpenGLState_apply( m_state, current, globalstate );
-		debug_colour( "screen fill" );
+		OpenGLState_apply( m_state, context, globalstate );
 
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glPushMatrix();
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &g_matrix4_identity ) );
+		const gfx::MatrixScope matrixScope( context );
+		context.projection = g_matrix4_identity;
+		context.modelview = g_matrix4_identity;
 
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glPushMatrix();
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &g_matrix4_identity ) );
-
-		gl().glBegin( GL_QUADS );
-		gl().glVertex3f( -1, -1, 0 );
-		gl().glVertex3f( 1, -1, 0 );
-		gl().glVertex3f( 1, 1, 0 );
-		gl().glVertex3f( -1, 1, 0 );
-		gl().glEnd();
-
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glPopMatrix();
-
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glPopMatrix();
+		context.begin( gfx::Primitive::Quads );
+		context.vertex( -1, -1 );
+		context.vertex( 1, -1 );
+		context.vertex( 1, 1 );
+		context.vertex( -1, 1 );
+		context.end();
 	}
 	else if ( !m_renderables.empty() ) {
-		OpenGLState_apply( m_state, current, globalstate );
-		Renderables_flush( m_renderables, current, globalstate, viewer );
+		const unsigned int state = OpenGLState_apply( m_state, context, globalstate );
+		Renderables_flush( m_renderables, m_state, context, state, globalstate, viewer );
 	}
 }
 
@@ -1719,33 +939,33 @@ public:
 
 OpenGLStateMap* g_openglStates = 0;
 
-inline GLenum convertBlendFactor( BlendFactor factor ){
+inline gfx::Blend convertBlendFactor( BlendFactor factor ){
 	switch ( factor )
 	{
 	case BLEND_ZERO:
-		return GL_ZERO;
+		return gfx::Blend::Zero;
 	case BLEND_ONE:
-		return GL_ONE;
+		return gfx::Blend::One;
 	case BLEND_SRC_COLOUR:
-		return GL_SRC_COLOR;
+		return gfx::Blend::SrcColour;
 	case BLEND_ONE_MINUS_SRC_COLOUR:
-		return GL_ONE_MINUS_SRC_COLOR;
+		return gfx::Blend::OneMinusSrcColour;
 	case BLEND_SRC_ALPHA:
-		return GL_SRC_ALPHA;
+		return gfx::Blend::SrcAlpha;
 	case BLEND_ONE_MINUS_SRC_ALPHA:
-		return GL_ONE_MINUS_SRC_ALPHA;
+		return gfx::Blend::OneMinusSrcAlpha;
 	case BLEND_DST_COLOUR:
-		return GL_DST_COLOR;
+		return gfx::Blend::DstColour;
 	case BLEND_ONE_MINUS_DST_COLOUR:
-		return GL_ONE_MINUS_DST_COLOR;
+		return gfx::Blend::OneMinusDstColour;
 	case BLEND_DST_ALPHA:
-		return GL_DST_ALPHA;
+		return gfx::Blend::DstAlpha;
 	case BLEND_ONE_MINUS_DST_ALPHA:
-		return GL_ONE_MINUS_DST_ALPHA;
+		return gfx::Blend::OneMinusDstAlpha;
 	case BLEND_SRC_ALPHA_SATURATE:
-		return GL_SRC_ALPHA_SATURATE;
+		return gfx::Blend::SrcAlphaSaturate;
 	}
-	return GL_ZERO;
+	return gfx::Blend::Zero;
 }
 
 /// \todo Define special-case shaders in a data file.
@@ -1757,12 +977,12 @@ void OpenGLShader::construct( const char* name ){
 		sscanf( name, "{%g %g %g}", &state.m_colour[0], &state.m_colour[1], &state.m_colour[2] );
 		state.m_colour[3] = 1;
 		state.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_BLEND | RENDER_FILL | RENDER_COLOURWRITE /*| RENDER_DEPTHWRITE */| RENDER_LIGHTING;
-		state.m_blend_src = GL_ONE;
-		state.m_blend_dst = GL_ONE;
-//		state.m_blend_src = GL_DST_COLOR;
-//		state.m_blend_dst = GL_SRC_COLOR;
-//		state.m_blend_src = GL_DST_COLOR;
-//		state.m_blend_dst = GL_ONE;
+		state.m_blend_src = gfx::Blend::One;
+		state.m_blend_dst = gfx::Blend::One;
+//		state.m_blend_src = gfx::Blend::DstColour;
+//		state.m_blend_dst = gfx::Blend::SrcColour;
+//		state.m_blend_src = gfx::Blend::DstColour;
+//		state.m_blend_dst = gfx::Blend::One;
 		state.m_sort = OpenGLState::eSortTranslucent;
 		break;
 
@@ -1785,7 +1005,7 @@ void OpenGLShader::construct( const char* name ){
 		state.m_colour[3] = 1;
 		state.m_state = RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 		state.m_sort = OpenGLState::eSortFullbright;
-		state.m_depthfunc = GL_LESS;
+		state.m_depthfunc = gfx::Compare::Less;
 		state.m_linewidth = 1;
 		state.m_pointsize = 1;
 		break;
@@ -1811,12 +1031,6 @@ void OpenGLShader::construct( const char* name ){
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortControlFirst;
 			state.m_pointsize = 6;
-
-			OpenGLState& hiddenLine = appendDefaultPass(); // glBeginQuery glEndQuery
-			hiddenLine.m_state = RENDER_DEPTHTEST;
-			hiddenLine.m_sort = OpenGLState::eSortControlFirst - 1;
-			hiddenLine.m_pointsize = 6;
-			hiddenLine.m_depthfunc = GL_LEQUAL;
 		}
 		else if ( string_equal( name + 1, "SELPOINT" ) ) {
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
@@ -1832,13 +1046,13 @@ void OpenGLShader::construct( const char* name ){
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHTEST | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortGUI1;
 			state.m_linewidth = 2;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHTEST | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
 			hiddenLine.m_linewidth = 2;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 		}
 		else if ( string_equal( name + 1, "BLENDLINE" ) ) {
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_BLEND;
@@ -1866,7 +1080,7 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( g_camwindow_globals.color_selbrushes3d, 0.3f );
 			state.m_state = RENDER_FILL | RENDER_DEPTHTEST | RENDER_CULLFACE | RENDER_BLEND | RENDER_COLOURWRITE/* | RENDER_DEPTHWRITE*/;
 			state.m_sort = OpenGLState::eSortHighlight;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 		}
 		else if ( string_equal( name + 1, "CAM_OVERLAY" ) ) {
 #if 0
@@ -1875,13 +1089,13 @@ void OpenGLShader::construct( const char* name ){
 #else
 			state.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_OFFSETLINE;
 			state.m_sort = OpenGLState::eSortOverlayFirst + 1;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_colour = Vector4( 0.75, 0.75, 0.75, 1 );
 			hiddenLine.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_OFFSETLINE | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortOverlayFirst;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 			hiddenLine.m_linestipple_factor = 2;
 #endif
 		}
@@ -1890,25 +1104,25 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( 0.75, 0.75, 0.75, 1 );
 			state.m_linewidth = 0.5;
 			state.m_sort = OpenGLState::eSortOverlayFirst + 1;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 		}
 		else if ( string_equal( name + 1, "CAM_FACEWIRE" ) ) {
 			state.m_colour = Vector4( g_camwindow_globals.color_selbrushes3d, 1 );
 			state.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_OFFSETLINE;
 			state.m_sort = OpenGLState::eSortOverlayFirst + 2;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_colour = Vector4( g_camwindow_globals.color_selbrushes3d, 1 );
 			hiddenLine.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_OFFSETLINE | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortOverlayFirst + 1;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 			hiddenLine.m_linestipple_factor = 2;
 		}
 		else if ( string_equal( name + 1, "CAM_WORKZONE" ) ) {
 			state.m_state = RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_BLEND | RENDER_COLOURARRAY | RENDER_OFFSETLINE | RENDER_SMOOTH;
 			state.m_sort = OpenGLState::eSortOverlayFirst + 3;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 		}
 		else if ( string_equal( name + 1, "XY_OVERLAY" ) ) {
 			state.m_colour = Vector4( g_xywindow_globals.color_selbrushes, 1 );
@@ -1931,15 +1145,15 @@ void OpenGLShader::construct( const char* name ){
 		else if ( string_equal( name + 1, "LIGHT_SPHERE" ) ) {
 			state.m_colour = Vector4( .15f * .95f, .15f * .95f, .15f * .95f, 1 );
 			state.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_BLEND | RENDER_FILL | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
-			state.m_blend_src = GL_ONE;
-			state.m_blend_dst = GL_ONE;
+			state.m_blend_src = gfx::Blend::One;
+			state.m_blend_dst = gfx::Blend::One;
 			state.m_sort = OpenGLState::eSortTranslucent;
 		}
 		else if ( string_equal( name + 1, "Q3MAP2_LIGHT_SPHERE" ) ) {
 			state.m_colour = Vector4( .05f, .05f, .05f, 1 );
 			state.m_state = RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_BLEND | RENDER_FILL;
-			state.m_blend_src = GL_ONE;
-			state.m_blend_dst = GL_ONE;
+			state.m_blend_src = gfx::Blend::One;
+			state.m_blend_dst = gfx::Blend::One;
 			state.m_sort = OpenGLState::eSortTranslucent;
 		}
 #endif // 0
@@ -1947,14 +1161,14 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( 1, 1, 0, 1 );
 			state.m_state = RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_OFFSETLINE;
 			state.m_sort = OpenGLState::eSortGUI1;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 			state.m_linewidth = 2;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_colour = state.m_colour;
 			hiddenLine.m_state = RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 			hiddenLine.m_linestipple_factor = 2;
 		}
 		else if ( string_equal( name + 1, "MANIP_PLANE_WIRE_OPAQUE" ) ) {
@@ -1972,14 +1186,14 @@ void OpenGLShader::construct( const char* name ){
 #else
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST;
 			state.m_sort = OpenGLState::eSortGUI1;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 			if( manipWire )
 				state.m_linewidth = 2;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_LINESTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 			if( manipWire )
 				hiddenLine.m_linewidth = 2;
 #endif
@@ -1992,12 +1206,12 @@ void OpenGLShader::construct( const char* name ){
 		else if ( string_equal( name + 1, "FLATSHADE_OVERLAY" ) ) {
 			state.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_OVERRIDE;
 			state.m_sort = OpenGLState::eSortGUI1;
-			state.m_depthfunc = GL_LEQUAL;
+			state.m_depthfunc = gfx::Compare::LessEqual;
 
 			OpenGLState& hiddenLine = appendDefaultPass();
 			hiddenLine.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_DEPTHTEST | RENDER_OVERRIDE | RENDER_POLYGONSTIPPLE;
 			hiddenLine.m_sort = OpenGLState::eSortGUI0;
-			hiddenLine.m_depthfunc = GL_GREATER;
+			hiddenLine.m_depthfunc = gfx::Compare::Greater;
 		}
 		else if ( string_equal( name + 1, "MANIP_FILL_OPAQUE" ) ) {
 			state.m_state = RENDER_CULLFACE | RENDER_LIGHTING | RENDER_SMOOTH | RENDER_SCALED | RENDER_COLOURARRAY | RENDER_FILL | RENDER_COLOURWRITE | RENDER_OVERRIDE;
@@ -2013,8 +1227,8 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( Vector3( lightScale * 0.5f ), 0.5 );
 			state.m_state = RENDER_FILL | RENDER_BLEND | RENDER_COLOURWRITE | RENDER_SCREEN;
 			state.m_sort = OpenGLState::eSortOverbrighten;
-			state.m_blend_src = GL_DST_COLOR;
-			state.m_blend_dst = GL_SRC_COLOR;
+			state.m_blend_src = gfx::Blend::DstColour;
+			state.m_blend_dst = gfx::Blend::SrcColour;
 		}
 		else
 		{
@@ -2034,7 +1248,7 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( 0, 0, 0, 1 );
 			state.m_sort = OpenGLState::eSortOpaque;
 
-			state.m_program = &g_depthFillGLSL;
+			state.m_program = gfx::Program::DepthFill;
 
 			OpenGLState& bumpPass = appendDefaultPass();
 			bumpPass.m_texture = m_shader->getDiffuse()->texture_number;
@@ -2043,12 +1257,12 @@ void OpenGLShader::construct( const char* name ){
 
 			bumpPass.m_state = RENDER_BLEND | RENDER_FILL | RENDER_CULLFACE | RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_SMOOTH | RENDER_BUMP | RENDER_PROGRAM | RENDER_LIGHTING;
 
-			bumpPass.m_program = &g_bumpGLSL;
+			bumpPass.m_program = gfx::Program::Bump;
 
-			bumpPass.m_depthfunc = GL_LEQUAL;
+			bumpPass.m_depthfunc = gfx::Compare::LessEqual;
 			bumpPass.m_sort = OpenGLState::eSortMultiFirst;
-			bumpPass.m_blend_src = GL_ONE;
-			bumpPass.m_blend_dst = GL_ONE;
+			bumpPass.m_blend_src = gfx::Blend::One;
+			bumpPass.m_blend_dst = gfx::Blend::One;
 		}
 		else if( m_shader->getSkyBox() != nullptr && m_shader->getSkyBox()->texture_number != 0 )
 		{
@@ -2059,7 +1273,7 @@ void OpenGLShader::construct( const char* name ){
 			state.m_colour = Vector4( m_shader->getTexture()->color, 1 );
 			state.m_sort = OpenGLState::eSortFullbright;
 
-			state.m_program = &g_skyboxGLSL;
+			state.m_program = gfx::Program::Skybox;
 		}
 		else
 		{
@@ -2082,22 +1296,22 @@ void OpenGLShader::construct( const char* name ){
 				switch ( alphafunc )
 				{
 				case IShader::eAlways:
-					state.m_alphafunc = GL_ALWAYS;
+					state.m_alphafunc = gfx::Compare::Always;
 					break;
 				case IShader::eEqual:
-					state.m_alphafunc = GL_EQUAL;
+					state.m_alphafunc = gfx::Compare::Equal;
 					break;
 				case IShader::eLess:
-					state.m_alphafunc = GL_LESS;
+					state.m_alphafunc = gfx::Compare::Less;
 					break;
 				case IShader::eGreater:
-					state.m_alphafunc = GL_GREATER;
+					state.m_alphafunc = gfx::Compare::Greater;
 					break;
 				case IShader::eLEqual:
-					state.m_alphafunc = GL_LEQUAL;
+					state.m_alphafunc = gfx::Compare::LessEqual;
 					break;
 				case IShader::eGEqual:
-					state.m_alphafunc = GL_GEQUAL;
+					state.m_alphafunc = gfx::Compare::GreaterEqual;
 					break;
 				}
 			}
@@ -2114,8 +1328,8 @@ void OpenGLShader::construct( const char* name ){
 				BlendFunc blendFunc = m_shader->getBlendFunc();
 				state.m_blend_src = convertBlendFactor( blendFunc.m_src );
 				state.m_blend_dst = convertBlendFactor( blendFunc.m_dst );
-				state.m_depthfunc = GL_LEQUAL;
-//				if ( state.m_blend_src == GL_SRC_ALPHA || state.m_blend_dst == GL_SRC_ALPHA ) {
+				state.m_depthfunc = gfx::Compare::LessEqual;
+//				if ( state.m_blend_src == gfx::Blend::SrcAlpha || state.m_blend_dst == gfx::Blend::SrcAlpha ) {
 //					state.m_state |= RENDER_DEPTHWRITE;
 //				}
 			}

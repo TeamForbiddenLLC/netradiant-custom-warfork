@@ -40,7 +40,7 @@
 #include "version.h"
 #include "aboutmsg.h"
 
-#include "igl.h"
+#include "draw_gl.h"
 #include "iscenegraph.h"
 
 #include <QDialog>
@@ -377,20 +377,21 @@ void DoAbout(){
 		}
 		{
 			{
+				const DrawGLInfo info = DrawGL_getInfo();
 				auto *frame = new QGroupBox( "OpenGL Properties" );
 				vbox->addWidget( frame );
 				{
 					auto *form = new QFormLayout( frame );
-					form->addRow( "Vendor:", new QLabel( reinterpret_cast<const char*>( gl().glGetString( GL_VENDOR ) ) ) );
-					form->addRow( "Version:", new QLabel( reinterpret_cast<const char*>( gl().glGetString( GL_VERSION ) ) ) );
-					form->addRow( "Renderer:", new QLabel( reinterpret_cast<const char*>( gl().glGetString( GL_RENDERER ) ) ) );
+					form->addRow( "Vendor:", new QLabel( info.vendor ) );
+					form->addRow( "Version:", new QLabel( info.version ) );
+					form->addRow( "Renderer:", new QLabel( info.renderer ) );
 				}
 			}
 			{
 				auto *frame = new QGroupBox( "OpenGL Extensions" );
 				vbox->addWidget( frame );
 				{
-					auto *textView = new QPlainTextEdit( reinterpret_cast<const char*>( gl().glGetString( GL_EXTENSIONS ) ) );
+					auto *textView = new QPlainTextEdit( DrawGL_getInfo().extensions );
 					textView->setReadOnly( true );
 					auto *box = new QVBoxLayout( frame );
 					box->addWidget( textView );

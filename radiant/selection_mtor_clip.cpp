@@ -39,14 +39,12 @@ class ClipManipulatorImpl final : public ClipManipulator, public ManipulatorSele
 		ClipperPoint():
 			m_p( vertex3f_identity ), m_set( false ) {
 		}
-		void render( RenderStateFlags state ) const override {
-			gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_p.colour );
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_p.vertex );
-			gl().glDrawArrays( GL_POINTS, 0, 1 );
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+			context.draw( gfx::Primitive::Points, pointvertex_arrays( &m_p ), 0, 1 );
 
-			gl().glColor4ub( m_p.colour.r, m_p.colour.g, m_p.colour.b, m_p.colour.a ); ///?
-			gl().glRasterPos3f( m_namePos.x(), m_namePos.y(), m_namePos.z() );
-			GlobalOpenGL().drawChar( m_name );
+			context.colour = gfx::Colour::bytes( &m_p.colour.r, m_p.colour.a ); ///?
+			const char name[] = { m_name, '\0' };
+			context.drawText( m_namePos, name );
 		}
 		void setColour( const Colour4b& colour ) {
 			m_p.colour = colour;

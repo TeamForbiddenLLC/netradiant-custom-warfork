@@ -27,7 +27,8 @@
 #include "ifilesystem.h"
 #include "iarchive.h"
 #include "imodel.h"
-#include "igl.h"
+#include "draw_gl.h"
+#include "idraw.h"
 #include "irender.h"
 #include "renderable.h"
 #include "renderer.h"
@@ -489,7 +490,7 @@ class CellPos
 public:
 	CellPos( int width, int cellSize, int fontHeight ) :
 		m_cellSize( cellSize ), m_fontHeight( fontHeight ),
-		m_fontDescent( GlobalOpenGL().m_font->getPixelDescent() ),
+		m_fontDescent( GlobalDraw().fontDescent() ),
 		m_plusWidth( 8 ),
 		m_plusHeight( 0 ),
 		m_cellsInRow( std::max( 1, ( width - m_plusWidth ) / ( m_cellSize * 2 + m_plusWidth ) ) ){
@@ -559,7 +560,7 @@ public:
 	int m_currentModelId = -1; // selected model index in m_modelInstances, m_currentFolder->m_files; these must be in sync!
 
 	CellPos constructCellPos() const {
-		return CellPos( m_width, m_cellSize, GlobalOpenGL().m_font->getPixelHeight() );
+		return CellPos( m_width, m_cellSize, GlobalDraw().fontHeight() );
 	}
 	void testSelect( int x, int z ){
 		m_currentModelId = constructCellPos().testSelect( x, z - m_originZ );
@@ -739,8 +740,8 @@ public:
 		m_state_stack.back().m_state->addRenderable( renderable, localToWorld );
 	}
 
-	void render( const Matrix4& modelview, const Matrix4& projection ){
-		GlobalShaderCache().render( m_globalstate, modelview, projection );
+	void render( gfx::DrawContext& context, const Matrix4& modelview, const Matrix4& projection ){
+		GlobalShaderCache().render( context, m_globalstate, modelview, projection );
 	}
 private:
 	std::vector<state_type> m_state_stack;
@@ -755,21 +756,13 @@ origin -----> +x
       |  --
       \/ -z
 */
-void ModelBrowser_render(){
+void ModelBrowser_render( gfx::DrawContext& context ){
 	g_ModelBrowser.validate();
 
 	const int W = g_ModelBrowser.m_width;
 	const int H = g_ModelBrowser.m_height;
-	gl().glViewport( 0, 0, W, H );
-
-	// enable depth buffer writes
-	gl().glDepthMask( GL_TRUE );
-	gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-
-	gl().glClearColor( g_ModelBrowser.m_background_color[0],
-	                   g_ModelBrowser.m_background_color[1],
-	                   g_ModelBrowser.m_background_color[2], 0 );
-	gl().glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+	const gfx::Colour background( g_ModelBrowser.m_background_color, 0 );
+	context.clear( &background, true );
 
 	const unsigned int globalstate = RENDER_DEPTHTEST
 	                               | RENDER_COLOURWRITE
@@ -835,76 +828,33 @@ void ModelBrowser_render(){
 	m_view.Construct( m_projection, m_modelview, W, H );
 
 
-	gl().glMatrixMode( GL_PROJECTION );
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_projection ) );
-
-	gl().glMatrixMode( GL_MODELVIEW );
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_modelview ) );
+	context.projection = m_projection;
+	context.modelview = m_modelview;
 
 
 	if( g_ModelBrowser.m_currentFolder != nullptr ){
-		{	// prepare for 2d stuff
-			gl().glDisable( GL_BLEND );
-
-			gl().glClientActiveTexture( GL_TEXTURE0 );
-			gl().glActiveTexture( GL_TEXTURE0 );
-
-			gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-			gl().glDisableClientState( GL_NORMAL_ARRAY );
-			gl().glDisableClientState( GL_COLOR_ARRAY );
-
-			gl().glDisable( GL_TEXTURE_2D );
-			gl().glDisable( GL_LIGHTING );
-			gl().glDisable( GL_COLOR_MATERIAL );
-			gl().glDisable( GL_DEPTH_TEST );
-		}
-
 		{	// brighter background squares
-			gl().glColor4f( g_ModelBrowser.m_background_color[0] + .05f,
-			                g_ModelBrowser.m_background_color[1] + .05f,
-			                g_ModelBrowser.m_background_color[2] + .05f, 1.f );
-			gl().glDepthMask( GL_FALSE );
-			gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-			gl().glDisable( GL_CULL_FACE );
+			context.colour = gfx::Colour( g_ModelBrowser.m_background_color + Vector3( .05f ) );
 
 			CellPos cellPos = g_ModelBrowser.constructCellPos();
-			gl().glBegin( GL_QUADS );
+			context.begin( gfx::Primitive::Quads );
 			for( std::size_t i = g_ModelBrowser.m_currentFolder->m_files.size(); i != 0; --i ){
 				const Vector3 origin = cellPos.getOrigin();
 				const float minx = origin.x() - cellPos.getCellSize();
 				const float maxx = origin.x() + cellPos.getCellSize();
 				const float minz = origin.z() - cellPos.getCellSize();
 				const float maxz = origin.z() + cellPos.getCellSize();
-				gl().glVertex3f( minx, 0, maxz );
-				gl().glVertex3f( minx, 0, minz );
-				gl().glVertex3f( maxx, 0, minz );
-				gl().glVertex3f( maxx, 0, maxz );
+				context.vertex( minx, 0, maxz );
+				context.vertex( minx, 0, minz );
+				context.vertex( maxx, 0, minz );
+				context.vertex( maxx, 0, maxz );
 				++cellPos;
 			}
-			gl().glEnd();
+			context.end();
 		}
 
 		// one directional light source directly behind the viewer
-		{
-			GLfloat inverse_cam_dir[4], ambient[4], diffuse[4];
-
-			ambient[0] = ambient[1] = ambient[2] = 0.4f;
-			ambient[3] = 1;
-			diffuse[0] = diffuse[1] = diffuse[2] = 0.4f;
-			diffuse[3] = 1;
-
-			inverse_cam_dir[0] = -m_view.getViewDir()[0];
-			inverse_cam_dir[1] = -m_view.getViewDir()[1];
-			inverse_cam_dir[2] = -m_view.getViewDir()[2];
-			inverse_cam_dir[3] = 0;
-
-			gl().glLightfv( GL_LIGHT0, GL_POSITION, inverse_cam_dir );
-
-			gl().glLightfv( GL_LIGHT0, GL_AMBIENT, ambient );
-			gl().glLightfv( GL_LIGHT0, GL_DIFFUSE, diffuse );
-
-			gl().glEnable( GL_LIGHT0 );
-		}
+		context.setLight( vector3_negated( m_view.getViewDir() ), gfx::Colour( .4f, .4f, .4f ), gfx::Colour( .4f, .4f, .4f ) );
 
 		{
 			ModelRenderer renderer( globalstate );
@@ -914,42 +864,20 @@ void ModelBrowser_render(){
 					renderable->renderSolid( renderer, m_view );
 			} );
 
-			renderer.render( m_modelview, m_projection );
+			renderer.render( context, m_modelview, m_projection );
 		}
 
-		{	// prepare for 2d stuff
-			gl().glColor4f( 1, 1, 1, 1 );
-			gl().glDisable( GL_BLEND );
-
-			gl().glClientActiveTexture( GL_TEXTURE0 );
-			gl().glActiveTexture( GL_TEXTURE0 );
-
-			gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-			gl().glDisableClientState( GL_NORMAL_ARRAY );
-			gl().glDisableClientState( GL_COLOR_ARRAY );
-
-			gl().glDisable( GL_TEXTURE_2D );
-			gl().glDisable( GL_LIGHTING );
-			gl().glDisable( GL_COLOR_MATERIAL );
-			gl().glDisable( GL_DEPTH_TEST );
-			gl().glLineWidth( 1 );
-		}
 		{	// render model file names
 			CellPos cellPos = g_ModelBrowser.constructCellPos();
 			for( const CopiedString& string : g_ModelBrowser.m_currentFolder->m_files ){
 				const Vector3 pos = cellPos.getTextPos();
 				if( m_view.TestPoint( pos ) ){
-					gl().glRasterPos3f( pos.x(), pos.y(), pos.z() );
-					GlobalOpenGL().drawString( string.c_str() );
+					context.drawText( pos, string.c_str() );
 				}
 				++cellPos;
 			}
 		}
 	}
-
-	// bind back to the default texture so that we don't have problems
-	// elsewhere using/modifying texture maps between contexts
-	gl().glBindTexture( GL_TEXTURE_2D, 0 );
 }
 
 
@@ -987,9 +915,8 @@ protected:
 	void paintGL() override
 	{
 		if( ScreenUpdates_Enabled() && m_fbo->bind() ){
-			GlobalOpenGL_debugAssertNoErrors();
-			ModelBrowser_render();
-			GlobalOpenGL_debugAssertNoErrors();
+			GLDrawContext context( m_modBro.m_width, m_modBro.m_height );
+			ModelBrowser_render( context );
 			m_fbo->blit();
 			m_fbo->release();
 		}

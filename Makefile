@@ -981,6 +981,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/console.o \
 	radiant/csg.o \
 	radiant/dialog.o \
+	radiant/draw_gl.o \
 	radiant/eclass_def.o \
 	radiant/eclass_doom3.o \
 	radiant/eclass_fgd.o \

@@ -32,7 +32,7 @@ typedef unsigned char byte;
 #include "iselection.h"
 #include "iimage.h"
 #include "imodel.h"
-#include "igl.h"
+#include "idraw.h"
 #include "ifilesystem.h"
 #include "iundo.h"
 #include "ifiletypes.h"
@@ -220,7 +220,7 @@ public:
 
 class ModelPicoDependencies :
 	public GlobalFileSystemModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalUndoModuleRef,
 	public GlobalSceneGraphModuleRef,
 	public GlobalShaderCacheModuleRef,

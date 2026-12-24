@@ -209,25 +209,21 @@ class RenderablePatchWireframe : public OpenGLRenderable
 public:
 	RenderablePatchWireframe( PatchTesselation& tess ) : m_tess( tess ){
 	}
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		gfx::Arrays arrays;
 		{
-#if NV_DRIVER_BUG
-			gl().glVertexPointer( 3, GL_FLOAT, 0, 0 );
-			gl().glDrawArrays( GL_TRIANGLE_FAN, 0, 0 );
-#endif
-
 			std::size_t n = 0;
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->vertex );
+			arrays.position = { &m_tess.m_vertices.data()->vertex, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
 			for ( std::size_t i = 0; i <= m_tess.m_curveTreeV.size(); ++i )
 			{
-				gl().glDrawArrays( GL_LINE_STRIP, GLint( n ), GLsizei( m_tess.m_nArrayWidth ) );
+				context.draw( gfx::Primitive::LineStrip, arrays, n, m_tess.m_nArrayWidth );
 
 				if ( i == m_tess.m_curveTreeV.size() ) {
 					break;
 				}
 
 				if ( !BezierCurveTree_isLeaf( m_tess.m_curveTreeV[i] ) ) {
-					gl().glDrawArrays( GL_LINE_STRIP, GLint( m_tess.m_curveTreeV[i]->index ), GLsizei( m_tess.m_nArrayWidth ) );
+					context.draw( gfx::Primitive::LineStrip, arrays, m_tess.m_curveTreeV[i]->index, m_tess.m_nArrayWidth );
 				}
 
 				n += ( m_tess.m_arrayHeight[i] * m_tess.m_nArrayWidth );
@@ -236,19 +232,19 @@ public:
 
 		{
 			const ArbitraryMeshVertex* p = m_tess.m_vertices.data();
-			std::size_t n = m_tess.m_nArrayWidth * sizeof( ArbitraryMeshVertex );
+			arrays.position.stride = m_tess.m_nArrayWidth * sizeof( ArbitraryMeshVertex );
 			for ( std::size_t i = 0; i <= m_tess.m_curveTreeU.size(); ++i )
 			{
-				gl().glVertexPointer( 3, GL_FLOAT, GLsizei( n ), &p->vertex );
-				gl().glDrawArrays( GL_LINE_STRIP, 0, GLsizei( m_tess.m_nArrayHeight ) );
+				arrays.position.data = &p->vertex;
+				context.draw( gfx::Primitive::LineStrip, arrays, 0, m_tess.m_nArrayHeight );
 
 				if ( i == m_tess.m_curveTreeU.size() ) {
 					break;
 				}
 
 				if ( !BezierCurveTree_isLeaf( m_tess.m_curveTreeU[i] ) ) {
-					gl().glVertexPointer( 3, GL_FLOAT, GLsizei( n ), &( m_tess.m_vertices.data() + ( m_tess.m_curveTreeU[i]->index ) )->vertex );
-					gl().glDrawArrays( GL_LINE_STRIP, 0, GLsizei( m_tess.m_nArrayHeight ) );
+					arrays.position.data = &( m_tess.m_vertices.data() + ( m_tess.m_curveTreeU[i]->index ) )->vertex;
+					context.draw( gfx::Primitive::LineStrip, arrays, 0, m_tess.m_nArrayHeight );
 				}
 
 				p += m_tess.m_arrayWidth[i];
@@ -263,12 +259,13 @@ class RenderablePatchFixedWireframe : public OpenGLRenderable
 public:
 	RenderablePatchFixedWireframe( PatchTesselation& tess ) : m_tess( tess ){
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->vertex );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		gfx::Arrays arrays;
+		arrays.position = { &m_tess.m_vertices.data()->vertex, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
 		const RenderIndex* strip_indices = m_tess.m_indices.data();
 		for ( std::size_t i = 0; i < m_tess.m_numStrips; ++i, strip_indices += m_tess.m_lenStrips )
 		{
-			gl().glDrawElements( GL_QUAD_STRIP, GLsizei( m_tess.m_lenStrips ), RenderIndexTypeID, strip_indices );
+			context.drawIndexed( gfx::Primitive::QuadStrip, arrays, strip_indices, m_tess.m_lenStrips );
 		}
 	}
 };
@@ -279,36 +276,17 @@ class RenderablePatchSolid : public OpenGLRenderable
 public:
 	RenderablePatchSolid( PatchTesselation& tess ) : m_tess( tess ){
 	}
-	void RenderNormals() const;
-	void render( RenderStateFlags state ) const override {
-#if 0
-		if ( ( state & RENDER_FILL ) == 0 ) {
-			RenderablePatchWireframe( m_tess ).render( state );
-		}
-		else
-#endif
+	void RenderNormals( gfx::DrawContext& context ) const;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		const gfx::Arrays arrays = arbitrarymeshvertex_arrays( m_tess.m_vertices.data() );
+		const RenderIndex* strip_indices = m_tess.m_indices.data();
+		for ( std::size_t i = 0; i < m_tess.m_numStrips; ++i, strip_indices += m_tess.m_lenStrips )
 		{
-			if ( ( state & RENDER_BUMP ) != 0 ) {
-				gl().glNormalPointer( GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->normal );
-				gl().glVertexAttribPointer( c_attr_TexCoord0, 2, GL_FLOAT, 0, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->texcoord );
-				gl().glVertexAttribPointer( c_attr_Tangent, 3, GL_FLOAT, 0, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->tangent );
-				gl().glVertexAttribPointer( c_attr_Binormal, 3, GL_FLOAT, 0, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->bitangent );
-			}
-			else
-			{
-				gl().glNormalPointer( GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->normal );
-				gl().glTexCoordPointer( 2, GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->texcoord );
-			}
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( ArbitraryMeshVertex ), &m_tess.m_vertices.data()->vertex );
-			const RenderIndex* strip_indices = m_tess.m_indices.data();
-			for ( std::size_t i = 0; i < m_tess.m_numStrips; ++i, strip_indices += m_tess.m_lenStrips )
-			{
-				gl().glDrawElements( GL_QUAD_STRIP, GLsizei( m_tess.m_lenStrips ), RenderIndexTypeID, strip_indices );
-			}
+			context.drawIndexed( gfx::Primitive::QuadStrip, arrays, strip_indices, m_tess.m_lenStrips );
 		}
 
 #if defined( _DEBUG ) && !defined( _DEBUG_QUICKER )
-		RenderNormals();
+		RenderNormals( context );
 #endif
 	}
 };
@@ -470,8 +448,8 @@ public:
 		m_render_solid( m_tess ),
 		m_render_wireframe( m_tess ),
 		m_render_wireframe_fixed( m_tess ),
-		m_render_ctrl( GL_POINTS, m_ctrl_vertices ),
-		m_render_lattice( GL_LINES, m_lattice_indices, m_ctrl_vertices ),
+		m_render_ctrl( gfx::Primitive::Points, m_ctrl_vertices ),
+		m_render_lattice( gfx::Primitive::Lines, m_lattice_indices, m_ctrl_vertices ),
 		m_transformChanged( false ),
 		m_evaluateTransform( evaluateTransform ),
 		m_boundsChanged( boundsChanged ){
@@ -486,8 +464,8 @@ public:
 		m_render_solid( m_tess ),
 		m_render_wireframe( m_tess ),
 		m_render_wireframe_fixed( m_tess ),
-		m_render_ctrl( GL_POINTS, m_ctrl_vertices ),
-		m_render_lattice( GL_LINES, m_lattice_indices, m_ctrl_vertices ),
+		m_render_ctrl( gfx::Primitive::Points, m_ctrl_vertices ),
+		m_render_lattice( gfx::Primitive::Lines, m_lattice_indices, m_ctrl_vertices ),
 		m_transformChanged( false ),
 		m_evaluateTransform( evaluateTransform ),
 		m_boundsChanged( boundsChanged ){
@@ -518,8 +496,8 @@ public:
 		m_render_solid( m_tess ),
 		m_render_wireframe( m_tess ),
 		m_render_wireframe_fixed( m_tess ),
-		m_render_ctrl( GL_POINTS, m_ctrl_vertices ),
-		m_render_lattice( GL_LINES, m_lattice_indices, m_ctrl_vertices ),
+		m_render_ctrl( gfx::Primitive::Points, m_ctrl_vertices ),
+		m_render_lattice( gfx::Primitive::Lines, m_lattice_indices, m_ctrl_vertices ),
 		m_transformChanged( false ),
 		m_evaluateTransform( other.m_evaluateTransform ),
 		m_boundsChanged( other.m_boundsChanged ){
@@ -707,7 +685,7 @@ public:
 
 
 
-	void RenderDebug( RenderStateFlags state ) const;
+	void RenderDebug( gfx::DrawContext& context, RenderStateFlags state ) const;
 	void RenderNormals( RenderStateFlags state ) const;
 
 	void pushElement( const XMLElement& element ) override {
@@ -1353,7 +1331,7 @@ public:
 		m_patch( patch ),
 		m_selectable( SelectedChangedCaller( *this ) ),
 		m_dragPlanes( SelectedChangedComponentCaller( *this ) ),
-		m_render_selected( GL_POINTS ),
+		m_render_selected( gfx::Primitive::Points ),
 		m_transform( Patch::TransformChangedCaller( m_patch ), ApplyTransformCaller( *this ) ){
 		m_patch.instanceAttach( Instance::path() );
 		m_patch.attach( this );

@@ -30,7 +30,8 @@
 #include "debugging/debugging.h"
 
 #include "ientity.h"
-#include "igl.h"
+#include "draw_gl.h"
+#include "idraw.h"
 #include "iundo.h"
 #include "iimage.h"
 #include "ifilesystem.h"
@@ -361,79 +362,50 @@ bool XYWnd::chaseMouseMotion( const int x, const int y ){
 Shader* XYWnd::m_state_selected = 0;
 
 //outline camera crosshair rectangle
-void XYWnd::overlayDraw(){
-	gl().glViewport( 0, 0, m_nWidth, m_nHeight );
-
-	gl().glDisable( GL_LINE_STIPPLE );
-	gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-	gl().glDisableClientState( GL_NORMAL_ARRAY );
-	gl().glDisableClientState( GL_COLOR_ARRAY );
-	gl().glDisable( GL_TEXTURE_2D );
-	gl().glDisable( GL_LIGHTING );
-	gl().glDisable( GL_COLOR_MATERIAL );
-	gl().glDisable( GL_DEPTH_TEST );
-	gl().glDisable( GL_TEXTURE_1D );
-
-//	gl().glDisable( GL_BLEND );
-	gl().glLineWidth( 1 );
-
+void XYWnd::overlayDraw( gfx::DrawContext& context ){
 	if ( g_xywindow_globals_private.show_outline && Active() ) {
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadIdentity();
-		gl().glOrtho( 0, m_nWidth, 0, m_nHeight, 0, 1 );
-
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadIdentity();
+		context.ortho( 0, m_nWidth, 0, m_nHeight, 0, 1 );
+		context.modelview = g_matrix4_identity;
 
 		// four view mode doesn't colorize
-		( g_pParentWnd->CurrentStyle() == MainFrame::eSplit )
-			? gl().glColor3fv( vector3_to_array( g_xywindow_globals.color_viewname ) )
-			: gl().glColor3ubv( m_viewType == YZ? &g_colour_x.r
-			                  : m_viewType == XZ? &g_colour_y.r
-			                  :                   &g_colour_z.r );
-		gl().glBegin( GL_LINE_LOOP );
-		gl().glVertex2f( 0.5, 0.5 );
-		gl().glVertex2f( m_nWidth - 0.5, 0.5 );
-		gl().glVertex2f( m_nWidth - 0.5, m_nHeight - 0.5 );
-		gl().glVertex2f( 0.5, m_nHeight - 0.5 );
-		gl().glEnd();
+		context.colour = ( g_pParentWnd->CurrentStyle() == MainFrame::eSplit )
+			? gfx::Colour( g_xywindow_globals.color_viewname )
+			: gfx::Colour::bytes( m_viewType == YZ? &g_colour_x.r
+			                    : m_viewType == XZ? &g_colour_y.r
+			                    :                   &g_colour_z.r );
+		context.begin( gfx::Primitive::LineLoop );
+		context.vertex( 0.5, 0.5 );
+		context.vertex( m_nWidth - 0.5, 0.5 );
+		context.vertex( m_nWidth - 0.5, m_nHeight - 0.5 );
+		context.vertex( 0.5, m_nHeight - 0.5 );
+		context.end();
 	}
 
 	{
-		NDIM1NDIM2( m_viewType )
-
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_projection ) );
-
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadIdentity();
-		gl().glScalef( m_fScale, m_fScale, 1 );
-		gl().glTranslatef( -m_vOrigin[nDim1], -m_vOrigin[nDim2], 0 );
-		DrawCameraIcon( Camera_getOrigin( *g_pParentWnd->GetCamWnd() ), Camera_getAngles( *g_pParentWnd->GetCamWnd() ) );
+		context.projection = m_projection;
+		context.modelview = modelview2D();
+		DrawCameraIcon( context, Camera_getOrigin( *g_pParentWnd->GetCamWnd() ), Camera_getAngles( *g_pParentWnd->GetCamWnd() ) );
 	}
 
 	if ( g_bCrossHairs ) {
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_projection ) );
-
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_modelview ) );
+		context.projection = m_projection;
+		context.modelview = m_modelview;
 
 		NDIM1NDIM2( m_viewType )
 		Vector3 v( g_vector3_identity );
-		gl().glColor4f( 0.2f, 0.9f, 0.2f, 0.8f );
-		gl().glBegin( GL_LINES );
+		context.colour = gfx::Colour( 0.2f, 0.9f, 0.2f, 0.8f );
+		context.begin( gfx::Primitive::Lines );
 		for( int i = 0, dim1 = nDim1, dim2 = nDim2; i < 2; ++i, std::swap( dim1, dim2 ) ){
 			v[dim1] = m_mousePosition[dim1];
 			v[dim2] = 2.0f * -GetMaxGridCoord();
-			gl().glVertex3fv( vector3_to_array( v ) );
+			context.vertex( v );
 			v[dim2] = 2.0f * GetMaxGridCoord();
-			gl().glVertex3fv( vector3_to_array( v ) );
+			context.vertex( v );
 		}
-		gl().glEnd();
+		context.end();
 	}
 
-	m_XORRectangle.render( m_XORRect, Width(), Height() );
+	m_XORRectangle.render( context, m_XORRect );
 }
 
 void xy_update_xor_rectangle( XYWnd& self, rect_t area ){
@@ -491,16 +463,15 @@ protected:
 		}
 
 		if ( Map_Valid( g_map ) && ScreenUpdates_Enabled() && m_fbo->bind() ) {
-			GlobalOpenGL_debugAssertNoErrors();
 			if( m_xywnd.m_drawRequired ){
 				m_xywnd.m_drawRequired = false;
-				m_xywnd.XY_Draw();
-				GlobalOpenGL_debugAssertNoErrors();
+				GLDrawContext context( m_xywnd.Width(), m_xywnd.Height() );
+				m_xywnd.XY_Draw( context );
 			}
 			m_fbo->blit();
 			m_fbo->release();
-			m_xywnd.overlayDraw();
-			GlobalOpenGL_debugAssertNoErrors();
+			GLDrawContext context( m_xywnd.Width(), m_xywnd.Height() );
+			m_xywnd.overlayDraw( context );
 		}
 	}
 
@@ -1300,45 +1271,29 @@ Vector3 XYWnd::XY_ToPoint( int x, int y, bool snap /* = false */ ) const {
 }
 
 
-void BackgroundImage::render( const VIEWTYPE viewtype ){
+void BackgroundImage::render( gfx::DrawContext& context, const VIEWTYPE viewtype ){
 	if( viewtype == _viewtype && _tex > 0 ){
-//		gl().glPushAttrib( GL_ALL_ATTRIB_BITS ); //bug with intel
+		const gfx::State saved = context.state;
+		context.state.blend = true;
+		context.state.texture = _tex;
 
-		gl().glActiveTexture( GL_TEXTURE0 );
-		gl().glClientActiveTexture( GL_TEXTURE0 );
+		context.begin( gfx::Primitive::Quads );
 
-		gl().glEnable( GL_TEXTURE_2D );
-		gl().glEnable( GL_BLEND );
-		gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-//		gl().glPolygonMode( GL_FRONT, GL_FILL );
-		gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-		gl().glDisable( GL_CULL_FACE );
-		gl().glDisable( GL_DEPTH_TEST );
+		context.setColour( gfx::Colour( 1, 1, 1, _alpha ) );
+		context.setTexcoord( 0, 1 );
+		context.vertex( _xmin, _ymin );
 
-		gl().glBindTexture( GL_TEXTURE_2D, _tex );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+		context.setTexcoord( 1, 1 );
+		context.vertex( _xmax, _ymin );
 
-		gl().glBegin( GL_QUADS );
+		context.setTexcoord( 1, 0 );
+		context.vertex( _xmax, _ymax );
 
-		gl().glColor4f( 1, 1, 1, _alpha );
-		gl().glTexCoord2f( 0, 1 );
-		gl().glVertex2f( _xmin, _ymin );
+		context.setTexcoord( 0, 0 );
+		context.vertex( _xmin, _ymax );
 
-		gl().glTexCoord2f( 1, 1 );
-		gl().glVertex2f( _xmax, _ymin );
-
-		gl().glTexCoord2f( 1, 0 );
-		gl().glVertex2f( _xmax, _ymax );
-
-		gl().glTexCoord2f( 0, 0 );
-		gl().glVertex2f( _xmin, _ymax );
-
-		gl().glEnd();
-		gl().glBindTexture( GL_TEXTURE_2D, 0 );
-
-//		gl().glPopAttrib();
+		context.end();
+		context.state = saved;
 	}
 }
 
@@ -1366,13 +1321,13 @@ const char* BackgroundImage::background_image_dialog(){
 
 void BackgroundImage::free_tex(){
 	if( _tex > 0 ){
-		gl().glDeleteTextures( 1, &_tex );
+		GlobalDraw().destroyTexture( _tex );
 		_tex = 0;
 	}
 }
 
 #include "texturelib.h"
-void LoadTextureRGBA( qtexture_t* q, unsigned char* pPixels, int nWidth, int nHeight );
+void LoadTextureRGBA( qtexture_t* q, unsigned char* pPixels, int nWidth, int nHeight, bool clamp );
 
 void BackgroundImage::set( const VIEWTYPE viewtype ){
 	const AABB bounds = GlobalSelectionSystem().getBoundsSelected();
@@ -1392,7 +1347,7 @@ void BackgroundImage::set( const VIEWTYPE viewtype ){
 			}
 			else{
 				qtexture_t* qtex = (qtexture_t*)malloc( sizeof( qtexture_t ) ); /* srs hack :E */
-				LoadTextureRGBA( qtex, image->getRGBAPixels(), image->getWidth(), image->getHeight() );
+				LoadTextureRGBA( qtex, image->getRGBAPixels(), image->getWidth(), image->getHeight(), true );
 				if( qtex->texture_number > 0 ){
 					globalOutputStream() << "Loaded background texture " << filename << '\n';
 					_tex = qtex->texture_number;
@@ -1428,7 +1383,7 @@ void WXY_SetBackgroundImage(){
    ==============
  */
 
-void XYWnd::XY_DrawAxis(){
+void XYWnd::XY_DrawAxis( gfx::DrawContext& context ){
 	const char g_AxisName[3] = { 'X', 'Y', 'Z' };
 	NDIM1NDIM2( m_viewType )
 	const float w = ( m_nWidth / 2 / m_fScale );
@@ -1446,36 +1401,34 @@ void XYWnd::XY_DrawAxis(){
 #endif
 	// draw two lines with corresponding axis colors to highlight current view
 	// horizontal line: nDim1 color
-	gl().glLineWidth( 2 );
-	gl().glBegin( GL_LINES );
-	gl().glColor3ubv( &colourX.r );
-	gl().glVertex2f( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
-	gl().glVertex2f( m_vOrigin[nDim1] - w + 65 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
-	gl().glVertex2f( 0, 0 );
-	gl().glVertex2f( 32 / m_fScale, 0 );
-	gl().glColor3ubv( &colourY.r );
-	gl().glVertex2f( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
-	gl().glVertex2f( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 20 / m_fScale );
-	gl().glVertex2f( 0, 0 );
-	gl().glVertex2f( 0, 32 / m_fScale );
-	gl().glEnd();
-	gl().glLineWidth( 1 );
+	context.state.lineWidth = 2;
+	context.begin( gfx::Primitive::Lines );
+	context.setColour( gfx::Colour::bytes( &colourX.r ) );
+	context.vertex( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
+	context.vertex( m_vOrigin[nDim1] - w + 65 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
+	context.vertex( 0, 0 );
+	context.vertex( 32 / m_fScale, 0 );
+	context.setColour( gfx::Colour::bytes( &colourY.r ) );
+	context.vertex( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 45 / m_fScale );
+	context.vertex( m_vOrigin[nDim1] - w + 40 / m_fScale, m_vOrigin[nDim2] + h - 20 / m_fScale );
+	context.vertex( 0, 0 );
+	context.vertex( 0, 32 / m_fScale );
+	context.end();
+	context.state.lineWidth = 1;
 	// now print axis symbols
-	const int fontHeight = GlobalOpenGL().m_font->getPixelHeight();
+	const int fontHeight = GlobalDraw().fontHeight();
 	const float fontWidth = fontHeight * .55f;
-	gl().glColor3ubv( &colourX.r );
-	gl().glRasterPos2f( m_vOrigin[nDim1] - w + ( 65 - 3 - fontWidth ) / m_fScale, m_vOrigin[nDim2] + h - ( 45 + 3 + fontHeight ) / m_fScale );
-	GlobalOpenGL().drawChar( g_AxisName[nDim1] );
-	gl().glRasterPos2f( ( 32 - fontWidth / 2 ) / m_fScale, -( 0 + 3 + fontHeight ) / m_fScale );
-	GlobalOpenGL().drawChar( g_AxisName[nDim1] );
-	gl().glColor3ubv( &colourY.r );
-	gl().glRasterPos2f( m_vOrigin[nDim1] - w + ( 40 - 4 - fontWidth ) / m_fScale, m_vOrigin[nDim2] + h - ( 20 + 3 + fontHeight ) / m_fScale );
-	GlobalOpenGL().drawChar( g_AxisName[nDim2] );
-	gl().glRasterPos2f( ( 0 - 3 - fontWidth ) / m_fScale, ( 32 - fontHeight / 2 ) / m_fScale );
-	GlobalOpenGL().drawChar( g_AxisName[nDim2] );
+	const char name1[] = { g_AxisName[nDim1], '\0' };
+	const char name2[] = { g_AxisName[nDim2], '\0' };
+	context.colour = gfx::Colour::bytes( &colourX.r );
+	context.drawText( Vector3( m_vOrigin[nDim1] - w + ( 65 - 3 - fontWidth ) / m_fScale, m_vOrigin[nDim2] + h - ( 45 + 3 + fontHeight ) / m_fScale, 0 ), name1 );
+	context.drawText( Vector3( ( 32 - fontWidth / 2 ) / m_fScale, -( 0 + 3 + fontHeight ) / m_fScale, 0 ), name1 );
+	context.colour = gfx::Colour::bytes( &colourY.r );
+	context.drawText( Vector3( m_vOrigin[nDim1] - w + ( 40 - 4 - fontWidth ) / m_fScale, m_vOrigin[nDim2] + h - ( 20 + 3 + fontHeight ) / m_fScale, 0 ), name2 );
+	context.drawText( Vector3( ( 0 - 3 - fontWidth ) / m_fScale, ( 32 - fontHeight / 2 ) / m_fScale, 0 ), name2 );
 }
 
-void XYWnd::XY_DrawGrid() {
+void XYWnd::XY_DrawGrid( gfx::DrawContext& context ) {
 	float x, y;
 	char text[32];
 	float step, minor_step, stepx, stepy;
@@ -1502,12 +1455,6 @@ void XYWnd::XY_DrawGrid() {
 
 	const float a = ( ( GetSnapGridSize() > 0 ) ? 1.0f : 0.3f );
 
-	gl().glDisable( GL_TEXTURE_2D );
-	gl().glDisable( GL_TEXTURE_1D );
-	gl().glDisable( GL_DEPTH_TEST );
-	gl().glDisable( GL_BLEND );
-	gl().glLineWidth( 1 );
-
 	const float w = ( m_nWidth / 2 / m_fScale );
 	const float h = ( m_nHeight / 2 / m_fScale );
 
@@ -1522,48 +1469,48 @@ void XYWnd::XY_DrawGrid() {
 	// draw minor blocks
 	if ( g_xywindow_globals_private.d_showgrid /*|| a < 1.0f*/ ) {
 		if ( a < 1.0f ) {
-			gl().glEnable( GL_BLEND );
+			context.state.blend = true;
 		}
 
 		if ( g_xywindow_globals.color_gridminor != g_xywindow_globals.color_gridback ) {
-			gl().glColor4fv( vector4_to_array( Vector4( g_xywindow_globals.color_gridminor, a ) ) );
+			context.colour = gfx::Colour( Vector4( g_xywindow_globals.color_gridminor, a ) );
 
-			gl().glBegin( GL_LINES );
+			context.begin( gfx::Primitive::Lines );
 			int i = 0;
 			for ( x = xb; x < xe; x += minor_step, ++i ) {
 				if ( ( i & mask ) != 0 ) {
-					gl().glVertex2f( x, yb );
-					gl().glVertex2f( x, ye );
+					context.vertex( x, yb );
+					context.vertex( x, ye );
 				}
 			}
 			i = 0;
 			for ( y = yb; y < ye; y += minor_step, ++i ) {
 				if ( ( i & mask ) != 0 ) {
-					gl().glVertex2f( xb, y );
-					gl().glVertex2f( xe, y );
+					context.vertex( xb, y );
+					context.vertex( xe, y );
 				}
 			}
-			gl().glEnd();
+			context.end();
 		}
 
 		// draw major blocks
 		if ( g_xywindow_globals.color_gridmajor != g_xywindow_globals.color_gridminor ) {
-			gl().glColor4fv( vector4_to_array( Vector4( g_xywindow_globals.color_gridmajor, a ) ) );
+			context.colour = gfx::Colour( Vector4( g_xywindow_globals.color_gridmajor, a ) );
 
-			gl().glBegin( GL_LINES );
+			context.begin( gfx::Primitive::Lines );
 			for ( x = xb; x <= xe; x += step ) {
-				gl().glVertex2f( x, yb );
-				gl().glVertex2f( x, ye );
+				context.vertex( x, yb );
+				context.vertex( x, ye );
 			}
 			for ( y = yb; y <= ye; y += step ) {
-				gl().glVertex2f( xb, y );
-				gl().glVertex2f( xe, y );
+				context.vertex( xb, y );
+				context.vertex( xe, y );
 			}
-			gl().glEnd();
+			context.end();
 		}
 
 		if ( a < 1.0f ) {
-			gl().glDisable( GL_BLEND );
+			context.state.blend = false;
 		}
 
 		if( g_region_active ){
@@ -1572,89 +1519,86 @@ void XYWnd::XY_DrawGrid() {
 			const float yb_ = step * floor( std::max( m_vOrigin[nDim2] - h, -GetMaxGridCoord() ) / step );
 			const float ye_ = step * ceil( std::min( m_vOrigin[nDim2] + h, GetMaxGridCoord() ) / step );
 
-			gl().glEnable( GL_BLEND );
+			context.state.blend = true;
 			// draw minor blocks
 			if ( g_xywindow_globals.color_gridminor != g_xywindow_globals.color_gridback ) {
-				gl().glColor4fv( vector4_to_array( Vector4( g_xywindow_globals.color_gridminor, .5f ) ) );
+				context.colour = gfx::Colour( Vector4( g_xywindow_globals.color_gridminor, .5f ) );
 
-				gl().glBegin( GL_LINES );
+				context.begin( gfx::Primitive::Lines );
 				int i = 0;
 				for ( x = xb_; x < xe_; x += minor_step, ++i ) {
 					if ( ( i & mask ) != 0 ) {
-						gl().glVertex2f( x, yb_ );
-						gl().glVertex2f( x, ye_ );
+						context.vertex( x, yb_ );
+						context.vertex( x, ye_ );
 					}
 				}
 				i = 0;
 				for ( y = yb_; y < ye_; y += minor_step, ++i ) {
 					if ( ( i & mask ) != 0 ) {
-						gl().glVertex2f( xb_, y );
-						gl().glVertex2f( xe_, y );
+						context.vertex( xb_, y );
+						context.vertex( xe_, y );
 					}
 				}
-				gl().glEnd();
+				context.end();
 			}
 
 			// draw major blocks
 			if ( g_xywindow_globals.color_gridmajor != g_xywindow_globals.color_gridminor ) {
-				gl().glColor4fv( vector4_to_array( Vector4( g_xywindow_globals.color_gridmajor, .5f ) ) );
+				context.colour = gfx::Colour( Vector4( g_xywindow_globals.color_gridmajor, .5f ) );
 
-				gl().glBegin( GL_LINES );
+				context.begin( gfx::Primitive::Lines );
 				for ( x = xb_; x <= xe_; x += step ) {
-					gl().glVertex2f( x, yb_ );
-					gl().glVertex2f( x, ye_ );
+					context.vertex( x, yb_ );
+					context.vertex( x, ye_ );
 				}
 				for ( y = yb_; y <= ye_; y += step ) {
-					gl().glVertex2f( xb_, y );
-					gl().glVertex2f( xe_, y );
+					context.vertex( xb_, y );
+					context.vertex( xe_, y );
 				}
-				gl().glEnd();
+				context.end();
 			}
-			gl().glDisable( GL_BLEND );
+			context.state.blend = false;
 		}
 	}
 
 	// draw coordinate text if needed
 	if ( g_xywindow_globals_private.show_coordinates ) {
-		gl().glColor4fv( vector4_to_array( Vector4( g_xywindow_globals.color_gridtext, 1 ) ) );
-		const float offx = m_vOrigin[nDim2] + h - ( 1 + GlobalOpenGL().m_font->getPixelHeight() ) / m_fScale;
+		context.colour = gfx::Colour( Vector4( g_xywindow_globals.color_gridtext, 1 ) );
+		const float offx = m_vOrigin[nDim2] + h - ( 1 + GlobalDraw().fontHeight() ) / m_fScale;
 		const float offy = m_vOrigin[nDim1] - w +  4                                            / m_fScale;
-		const float fontDescent = ( GlobalOpenGL().m_font->getPixelDescent() - 1 ) / m_fScale;
+		const float fontDescent = ( GlobalDraw().fontDescent() - 1 ) / m_fScale;
 		for ( x = xb - fmod( xb, stepx ); x <= xe; x += stepx ) {
-			gl().glRasterPos2f( x, offx );
 			sprintf( text, "%g", x );
-			GlobalOpenGL().drawString( text );
+			context.drawText( Vector3( x, offx, 0 ), text );
 		}
 		for ( y = yb - fmod( yb, stepy ); y <= ye; y += stepy ) {
-			gl().glRasterPos2f( offy, y - fontDescent );
 			sprintf( text, "%g", y );
-			GlobalOpenGL().drawString( text );
+			context.drawText( Vector3( offy, y - fontDescent, 0 ), text );
 		}
 	}
 
 	if ( g_xywindow_globals_private.show_axis ){
-		XY_DrawAxis();
+		XY_DrawAxis( context );
 	}
 	else{
-		gl().glColor3fv( vector3_to_array( Active()? g_xywindow_globals.color_viewname : g_xywindow_globals.color_gridtext ) );
-		gl().glRasterPos2f( m_vOrigin[nDim1] - w + 35 / m_fScale, m_vOrigin[nDim2] + h - ( GlobalOpenGL().m_font->getPixelHeight() * 2 ) / m_fScale );
-		GlobalOpenGL().drawString( ViewType_getTitle( m_viewType ) );
+		context.colour = gfx::Colour( Active()? g_xywindow_globals.color_viewname : g_xywindow_globals.color_gridtext );
+		context.drawText( Vector3( m_vOrigin[nDim1] - w + 35 / m_fScale, m_vOrigin[nDim2] + h - ( GlobalDraw().fontHeight() * 2 ) / m_fScale, 0 ), ViewType_getTitle( m_viewType ) );
 	}
 
 	// show current work zone?
 	// the work zone is used to place dropped points and brushes
 	if ( g_xywindow_globals_private.show_workzone ) {
-		gl().glColor4f( 1, 0, 0, 1 );
-		gl().glBegin( GL_LINES );
-		gl().glVertex2f( xb, Select_getWorkZone().d_work_min[nDim2] );
-		gl().glVertex2f( xe, Select_getWorkZone().d_work_min[nDim2] );
-		gl().glVertex2f( xb, Select_getWorkZone().d_work_max[nDim2] );
-		gl().glVertex2f( xe, Select_getWorkZone().d_work_max[nDim2] );
-		gl().glVertex2f( Select_getWorkZone().d_work_min[nDim1], yb );
-		gl().glVertex2f( Select_getWorkZone().d_work_min[nDim1], ye );
-		gl().glVertex2f( Select_getWorkZone().d_work_max[nDim1], yb );
-		gl().glVertex2f( Select_getWorkZone().d_work_max[nDim1], ye );
-		gl().glEnd();
+		context.colour = gfx::Colour( 1, 0, 0, 1 );
+		context.begin( gfx::Primitive::Lines );
+		context.vertex( xb, Select_getWorkZone().d_work_min[nDim2] );
+		context.vertex( xe, Select_getWorkZone().d_work_min[nDim2] );
+		context.vertex( xb, Select_getWorkZone().d_work_max[nDim2] );
+		context.vertex( xe, Select_getWorkZone().d_work_max[nDim2] );
+		context.vertex( Select_getWorkZone().d_work_min[nDim1], yb );
+		context.vertex( Select_getWorkZone().d_work_min[nDim1], ye );
+		context.vertex( Select_getWorkZone().d_work_max[nDim1], yb );
+		context.vertex( Select_getWorkZone().d_work_max[nDim1], ye );
+		context.end();
 	}
 }
 
@@ -1663,7 +1607,7 @@ void XYWnd::XY_DrawGrid() {
    XY_DrawBlockGrid
    ==============
  */
-void XYWnd::XY_DrawBlockGrid(){
+void XYWnd::XY_DrawBlockGrid( gfx::DrawContext& context ){
 	int bs[3] = { 1024, 1024, 1024 }; // compiler's default
 
 	if ( Map_FindWorldspawn( g_map ) == 0 ) {
@@ -1683,11 +1627,6 @@ void XYWnd::XY_DrawBlockGrid(){
 
 	if( bs1 <= 0 && bs2 <= 0 ) // zero disables
 		return;
-
-	gl().glDisable( GL_TEXTURE_2D );
-	gl().glDisable( GL_TEXTURE_1D );
-	gl().glDisable( GL_DEPTH_TEST );
-	gl().glDisable( GL_BLEND );
 
 	const float w = ( m_nWidth / 2 / m_fScale );
 	const float h = ( m_nHeight / 2 / m_fScale );
@@ -1710,29 +1649,29 @@ void XYWnd::XY_DrawBlockGrid(){
 
 	// draw major blocks
 
-	gl().glColor3fv( vector3_to_array( g_xywindow_globals.color_gridblock ) );
-	gl().glLineWidth( 2 );
+	context.colour = gfx::Colour( g_xywindow_globals.color_gridblock );
+	context.state.lineWidth = 2;
 
-	gl().glBegin( GL_LINES );
+	context.begin( gfx::Primitive::Lines );
 
 	if( bs1 > 0 ) {
 		for ( float x = xb; x <= xe; x += bs1 )
 		{
-			gl().glVertex2f( x, yb );
-			gl().glVertex2f( x, ye );
+			context.vertex( x, yb );
+			context.vertex( x, ye );
 		}
 	}
 
 	if ( bs2 > 0 ) {
 		for ( float y = yb; y <= ye; y += bs2 )
 		{
-			gl().glVertex2f( xb, y );
-			gl().glVertex2f( xe, y );
+			context.vertex( xb, y );
+			context.vertex( xe, y );
 		}
 	}
 
-	gl().glEnd();
-	gl().glLineWidth( 1 );
+	context.end();
+	context.state.lineWidth = 1;
 
 #if 0
 	// draw coordinate text if needed
@@ -1741,16 +1680,15 @@ void XYWnd::XY_DrawBlockGrid(){
 		for ( float x = xb; x < xe; x += bs1 )
 			for ( float y = yb; y < ye; y += bs2 )
 			{
-				gl().glRasterPos2f( x + ( bs1 / 2 ), y + ( bs2 / 2 ) );
 				sprintf( text, "%i,%i", (int)floor( x / bs1 ), (int)floor( y / bs2 ) );
-				GlobalOpenGL().drawString( text );
+				context.drawText( Vector3( x + ( bs1 / 2 ), y + ( bs2 / 2 ), 0 ), text );
 			}
 	}
 #endif
-	gl().glColor4f( 0, 0, 0, 0 );
+	context.colour = gfx::Colour( 0, 0, 0, 0 );
 }
 
-void XYWnd::DrawCameraIcon( const Vector3& origin, const Vector3& angles ){
+void XYWnd::DrawCameraIcon( gfx::DrawContext& context, const Vector3& origin, const Vector3& angles ){
 //	globalOutputStream() << "pitch " << angles[CAMERA_PITCH] << "   yaw " << angles[CAMERA_YAW] << '\n';
 	const float fov = 48 / m_fScale;
 	const float box = 16 / m_fScale;
@@ -1764,25 +1702,25 @@ void XYWnd::DrawCameraIcon( const Vector3& origin, const Vector3& angles ){
 	                 degrees_to_radians( ( angles[CAMERA_YAW] > 180 ) ? ( 180.0f - angles[CAMERA_PITCH] ) : angles[CAMERA_PITCH] )
 	                 : degrees_to_radians( ( angles[CAMERA_YAW] < 270 && angles[CAMERA_YAW] > 90 ) ? ( 180.0f - angles[CAMERA_PITCH] ) : angles[CAMERA_PITCH] );
 
-	gl().glColor3fv( vector3_to_array( g_xywindow_globals.color_camera ) );
-	gl().glBegin( GL_LINE_STRIP );
-	gl().glVertex3f( x - box, y              , 0 );
-	gl().glVertex3f( x      , y + ( box / 2 ), 0 );
-	gl().glVertex3f( x + box, y              , 0 );
-	gl().glVertex3f( x      , y - ( box / 2 ), 0 );
-	gl().glVertex3f( x - box, y              , 0 );
-	gl().glVertex3f( x + box, y              , 0 );
-	gl().glEnd();
+	context.colour = gfx::Colour( g_xywindow_globals.color_camera );
+	context.begin( gfx::Primitive::LineStrip );
+	context.vertex( x - box, y              , 0 );
+	context.vertex( x      , y + ( box / 2 ), 0 );
+	context.vertex( x + box, y              , 0 );
+	context.vertex( x      , y - ( box / 2 ), 0 );
+	context.vertex( x - box, y              , 0 );
+	context.vertex( x + box, y              , 0 );
+	context.end();
 
-	gl().glBegin( GL_LINE_STRIP );
-	gl().glVertex3f( x + fov * cos( a + c_pi / 4 ), y + fov * sin( a + c_pi / 4 ), 0 );
-	gl().glVertex3f( x, y, 0 );
-	gl().glVertex3f( x + fov * cos( a - c_pi / 4 ), y + fov * sin( a - c_pi / 4 ), 0 );
-	gl().glEnd();
+	context.begin( gfx::Primitive::LineStrip );
+	context.vertex( x + fov * cos( a + c_pi / 4 ), y + fov * sin( a + c_pi / 4 ), 0 );
+	context.vertex( x, y, 0 );
+	context.vertex( x + fov * cos( a - c_pi / 4 ), y + fov * sin( a - c_pi / 4 ), 0 );
+	context.end();
 }
 
 
-void XYWnd::PaintSizeInfo( const int nDim1, const int nDim2 ){
+void XYWnd::PaintSizeInfo( gfx::DrawContext& context, const int nDim1, const int nDim2 ){
 	const AABB bounds = GlobalSelectionSystem().getBoundsSelected();
 	if ( bounds.extents == g_vector3_identity ) {
 		return;
@@ -1795,52 +1733,49 @@ void XYWnd::PaintSizeInfo( const int nDim1, const int nDim2 ){
 
 	const char* dimStrings[] = {"x:", "y:", "z:"};
 
-	gl().glColor3fv( vector3_to_array( g_xywindow_globals.color_selbrushes * .65f ) );
+	context.colour = gfx::Colour( g_xywindow_globals.color_selbrushes * .65f );
 
 	StringOutputStream dimensions( 16 );
 
 	Vector3 v( g_vector3_identity );
 
-	gl().glBegin( GL_LINE_STRIP );
+	context.begin( gfx::Primitive::LineStrip );
 	v[nDim1] = min[nDim1];
 	v[nDim2] = min[nDim2] - 6.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim2] = min[nDim2] - 10.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim1] = max[nDim1];
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim2] = min[nDim2] - 6.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
-	gl().glEnd();
+	context.vertex( v );
+	context.end();
 
-	gl().glBegin( GL_LINE_STRIP );
+	context.begin( gfx::Primitive::LineStrip );
 	v[nDim2] = max[nDim2];
 	v[nDim1] = max[nDim1] + 6.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim1] = max[nDim1] + 10.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim2] = min[nDim2];
-	gl().glVertex3fv( vector3_to_array( v ) );
+	context.vertex( v );
 	v[nDim1] = max[nDim1] + 6.f / m_fScale;
-	gl().glVertex3fv( vector3_to_array( v ) );
-	gl().glEnd();
+	context.vertex( v );
+	context.end();
 
-	const int fontHeight = GlobalOpenGL().m_font->getPixelHeight();
+	const int fontHeight = GlobalDraw().fontHeight();
 
 	v[nDim1] = mid[nDim1];
 	v[nDim2] = min[nDim2] - ( 10 + 2 + fontHeight ) / m_fScale;
-	gl().glRasterPos3fv( vector3_to_array( v ) );
-	GlobalOpenGL().drawString( dimensions( dimStrings[nDim1], size[nDim1] ) );
+	context.drawText( v, dimensions( dimStrings[nDim1], size[nDim1] ) );
 
 	v[nDim1] = max[nDim1] + 16.f / m_fScale;
 	v[nDim2] = mid[nDim2] - fontHeight / m_fScale / 2;
-	gl().glRasterPos3fv( vector3_to_array( v ) );
-	GlobalOpenGL().drawString( dimensions( dimStrings[nDim2], size[nDim2] ) );
+	context.drawText( v, dimensions( dimStrings[nDim2], size[nDim2] ) );
 
 	v[nDim1] = min[nDim1] + 4.f / m_fScale;
 	v[nDim2] = max[nDim2] + 5.f / m_fScale;
-	gl().glRasterPos3fv( vector3_to_array( v ) );
-	GlobalOpenGL().drawString( dimensions( '(', dimStrings[nDim1], min[nDim1], "  ", dimStrings[nDim2], max[nDim2], ')' ) );
+	context.drawText( v, dimensions( '(', dimStrings[nDim1], min[nDim1], "  ", dimStrings[nDim2], max[nDim2], ')' ) );
 }
 
 class XYRenderer : public Renderer
@@ -1893,14 +1828,24 @@ public:
 		}
 	}
 
-	void render( const Matrix4& modelview, const Matrix4& projection ){
-		GlobalShaderCache().render( m_globalstate, modelview, projection );
+	void render( gfx::DrawContext& context, const Matrix4& modelview, const Matrix4& projection ){
+		GlobalShaderCache().render( context, m_globalstate, modelview, projection );
 	}
 private:
 	std::vector<state_type> m_state_stack;
 	RenderStateFlags m_globalstate;
 	Shader* m_state_selected;
 };
+
+/// \return the transformation of world coordinates of the plane of the view
+Matrix4 XYWnd::modelview2D() const {
+	NDIM1NDIM2( m_viewType )
+	Matrix4 modelview( g_matrix4_identity );
+	modelview[0] = modelview[5] = m_fScale;
+	modelview[12] = -m_vOrigin[nDim1] * m_fScale;
+	modelview[13] = -m_vOrigin[nDim2] * m_fScale;
+	return modelview;
+}
 
 void XYWnd::updateProjection(){
 	m_projection[0] = 1.0f / ( m_nWidth / 2 );
@@ -1987,18 +1932,15 @@ void XYWnd::updateModelview(){
 
 //#define DBG_SCENEDUMP
 
-void XYWnd::XY_Draw(){
+void XYWnd::XY_Draw( gfx::DrawContext& context ){
 //		globalOutputStream() << "XY_Draw()\n";
 	/* workaround poorly visible white lights on bright background */
 	GlobalEntityCreator().setLightColorize( vector3_min_component( g_xywindow_globals.color_gridback ) < .9f );
 	//
 	// clear
 	//
-	gl().glViewport( 0, 0, m_nWidth, m_nHeight );
-	gl().glClearColor( g_xywindow_globals.color_gridback[0],
-	                   g_xywindow_globals.color_gridback[1],
-	                   g_xywindow_globals.color_gridback[2], 0 );
-	gl().glClear( GL_COLOR_BUFFER_BIT );
+	const gfx::Colour clearColour( g_xywindow_globals.color_gridback, 0 );
+	context.clear( &clearColour, false );
 
 	extern void Renderer_ResetStats();
 	Renderer_ResetStats();
@@ -2007,34 +1949,17 @@ void XYWnd::XY_Draw(){
 	// set up viewpoint
 	//
 
-	gl().glMatrixMode( GL_PROJECTION );
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_projection ) );
-
-	gl().glMatrixMode( GL_MODELVIEW );
-	gl().glLoadIdentity();
-	gl().glScalef( m_fScale, m_fScale, 1 );
+	context.projection = m_projection;
+	context.modelview = modelview2D();
 	NDIM1NDIM2( m_viewType )
-	gl().glTranslatef( -m_vOrigin[nDim1], -m_vOrigin[nDim2], 0 );
 
-	gl().glDisable( GL_LINE_STIPPLE );
-	gl().glLineWidth( 1 );
-	gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-	gl().glDisableClientState( GL_NORMAL_ARRAY );
-	gl().glDisableClientState( GL_COLOR_ARRAY );
-	gl().glDisable( GL_TEXTURE_2D );
-	gl().glDisable( GL_LIGHTING );
-	gl().glDisable( GL_COLOR_MATERIAL );
-	gl().glDisable( GL_DEPTH_TEST );
+	m_backgroundImage.render( context, m_viewType );
 
-	m_backgroundImage.render( m_viewType );
-
-	XY_DrawGrid();
+	XY_DrawGrid( context );
 
 	if ( g_xywindow_globals_private.show_blocks ) {
-		XY_DrawBlockGrid();
+		XY_DrawBlockGrid( context );
 	}
-
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_modelview ) );
 
 	unsigned int globalstate = RENDER_COLOURARRAY | RENDER_COLOURWRITE;
 	if ( !g_xywindow_globals.m_bNoStipple ) {
@@ -2046,69 +1971,30 @@ void XYWnd::XY_Draw(){
 
 		Scene_Render( renderer, m_view );
 
-		GlobalOpenGL_debugAssertNoErrors();
-		renderer.render( m_modelview, m_projection );
-		GlobalOpenGL_debugAssertNoErrors();
+		renderer.render( context, m_modelview, m_projection );
 	}
-
-	gl().glDepthMask( GL_FALSE );
-
-	GlobalOpenGL_debugAssertNoErrors();
-
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_modelview ) );
-
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisable( GL_LINE_STIPPLE );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glLineWidth( 1 );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glActiveTexture( GL_TEXTURE0 );
-	gl().glClientActiveTexture( GL_TEXTURE0 );
-	gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisableClientState( GL_NORMAL_ARRAY );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisableClientState( GL_COLOR_ARRAY );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisable( GL_TEXTURE_2D );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisable( GL_LIGHTING );
-	GlobalOpenGL_debugAssertNoErrors();
-	gl().glDisable( GL_COLOR_MATERIAL );
-	GlobalOpenGL_debugAssertNoErrors();
-
-	GlobalOpenGL_debugAssertNoErrors();
-
 
 	// size info
 	if ( g_xywindow_globals_private.m_bShowSize && GlobalSelectionSystem().countSelected() != 0 ) {
-		PaintSizeInfo( nDim1, nDim2 );
+		PaintSizeInfo( context, nDim1, nDim2 );
 	}
 
-	GlobalOpenGL_debugAssertNoErrors();
 
 	{
 		// reset modelview
-		gl().glLoadIdentity();
-		gl().glScalef( m_fScale, m_fScale, 1 );
-		gl().glTranslatef( -m_vOrigin[nDim1], -m_vOrigin[nDim2], 0 );
+		context.modelview = modelview2D();
 
-		Feedback_draw2D( m_viewType );
+		Feedback_draw2D( context, m_viewType );
 	}
 
 	if( g_camwindow_globals.m_showStats ){
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadIdentity();
-		gl().glOrtho( 0, m_nWidth, 0, m_nHeight, 0, 1 );
+		context.ortho( 0, m_nWidth, 0, m_nHeight, 0, 1 );
+		context.modelview = g_matrix4_identity;
 
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadIdentity();
+		context.colour = gfx::Colour( g_xywindow_globals.color_viewname );
 
-		gl().glColor3fv( vector3_to_array( g_xywindow_globals.color_viewname ) );
-
-		gl().glRasterPos3f( 2, 0, 0 );
 		extern const char* Renderer_GetStats( int frame2frame );
-		GlobalOpenGL().drawString( Renderer_GetStats( m_render_time.elapsed_msec() ) );
+		context.drawText( Vector3( 2, 0, 0 ), Renderer_GetStats( m_render_time.elapsed_msec() ) );
 		m_render_time.start();
 	}
 }

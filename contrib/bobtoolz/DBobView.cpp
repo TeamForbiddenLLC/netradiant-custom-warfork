@@ -55,13 +55,13 @@ DBobView::~DBobView(){
 // Implementation
 //////////////////////////////////////////////////////////////////////
 
-void DBobView::render( RenderStateFlags state ) const {
-	gl().glBegin( GL_LINE_STRIP );
+void DBobView::render( gfx::DrawContext& context, RenderStateFlags state ) const {
+	context.begin( gfx::Primitive::LineStrip );
 
 	for ( int i = 0; i < nPathCount; ++i )
-		gl().glVertex3fv( path[i] );
+		context.vertex( path[i][0], path[i][1], path[i][2] );
 
-	gl().glEnd();
+	context.end();
 }
 
 const char* DBobView_state_line = "$bobtoolz/bobview/line";

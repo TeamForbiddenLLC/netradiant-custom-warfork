@@ -24,9 +24,8 @@
 #include "debugging/debugging.h"
 
 #include "itextures.h"
-#include "igl.h"
+#include "idraw.h"
 #include "preferencesystem.h"
-#include "qgl.h"
 
 #include "texturelib.h"
 #include "container/hashfunc.h"
@@ -69,61 +68,42 @@ struct texture_globals_t
 	float fGamma;
 
 	bool bTextureCompressionSupported; // is texture compression supported by hardware?
-	GLint texture_components;
+	gfx::Compression compression;
 
 	// temporary values that should be initialised only once at run-time
 	bool m_bOpenGLCompressionSupported;
 	bool m_bS3CompressionSupported;
 
-	texture_globals_t( GLint components ) :
+	texture_globals_t() :
 		m_nTextureCompressionFormat( TEXTURECOMPRESSION_NONE ),
 		fGamma( 1 ),
 		bTextureCompressionSupported( false ),
-		texture_components( components ),
+		compression( gfx::Compression::None ),
 		m_bOpenGLCompressionSupported( false ),
 		m_bS3CompressionSupported( false ){
 	}
 };
 
-texture_globals_t g_texture_globals( GL_RGBA );
+texture_globals_t g_texture_globals;
 
-void SetTexParameters( ETexturesMode mode ){
+gfx::Filter filter_for_mode( ETexturesMode mode ){
 	switch ( mode )
 	{
 	case eTextures_NEAREST:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-		break;
+		return gfx::Filter::Nearest;
 	case eTextures_NEAREST_MIPMAP_NEAREST:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-		break;
+		return gfx::Filter::NearestMipmapNearest;
 	case eTextures_NEAREST_MIPMAP_LINEAR:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-		break;
+		return gfx::Filter::NearestMipmapLinear;
 	case eTextures_LINEAR:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-		break;
+		return gfx::Filter::Linear;
 	case eTextures_LINEAR_MIPMAP_NEAREST:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-		break;
+		return gfx::Filter::LinearMipmapNearest;
 	case eTextures_LINEAR_MIPMAP_LINEAR:
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR );
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-		break;
-	default:
-		globalErrorStream() << "invalid texture mode\n";
+		return gfx::Filter::LinearMipmapLinear;
 	}
-}
-
-void SetTexAnisotropy( bool anisotropy ){
-	float maxAniso = QGL_maxTextureAnisotropy();
-	if ( maxAniso > 1 ) {
-		gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy ? maxAniso : 1.f );
-	}
+	globalErrorStream() << "invalid texture mode\n";
+	return gfx::Filter::LinearMipmapLinear;
 }
 
 ETexturesMode g_texture_mode = eTextures_LINEAR_MIPMAP_LINEAR;
@@ -147,12 +127,12 @@ void ResampleGamma( float fGamma ){
 	}
 }
 
-int max_tex_size = 0;
 int g_Textures_mipLevel = 0;
 
-/// \brief This function does the actual processing of raw RGBA data into a GL texture.
-/// It will also resample to power-of-two dimensions, generate the mipmaps and adjust gamma.
-void LoadTextureRGBA( qtexture_t* q, unsigned char* pPixels, int nWidth, int nHeight ){
+/// \brief This function does the actual processing of raw RGBA data into a texture.
+/// It will also generate the mipmaps and adjust gamma.
+/// \param clamp to edge instead of repeating
+void LoadTextureRGBA( qtexture_t* q, unsigned char* pPixels, int nWidth, int nHeight, bool clamp ){
 	static float fGamma = -1;
 	float total[3];
 	int nCount = nWidth * nHeight;
@@ -182,76 +162,17 @@ void LoadTextureRGBA( qtexture_t* q, unsigned char* pPixels, int nWidth, int nHe
 	q->color[1] = total[1] / ( nCount * 255 );
 	q->color[2] = total[2] / ( nCount * 255 );
 
-	gl().glGenTextures( 1, &q->texture_number );
-
-	gl().glBindTexture( GL_TEXTURE_2D, q->texture_number );
-
-	SetTexParameters( g_texture_mode );
-	SetTexAnisotropy( g_TextureAnisotropy );
-#if 1
-	gl().glTexParameteri( GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE );
-	gl().glTexImage2D( GL_TEXTURE_2D, 0, g_texture_globals.texture_components, nWidth, nHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pPixels );
-
-	gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, std::min( g_Textures_mipLevel, static_cast<int>( log2( static_cast<float>( std::max( nWidth, nHeight ) ) ) ) ) );
-
-	gl().glBindTexture( GL_TEXTURE_2D, 0 );
-#else
-	int gl_width = 1;
-	while ( gl_width < nWidth )
-		gl_width <<= 1;
-
-	int gl_height = 1;
-	while ( gl_height < nHeight )
-		gl_height <<= 1;
-
-	byte  *outpixels = 0;
-	bool resampled = false;
-	if ( !( gl_width == nWidth && gl_height == nHeight ) ) {
-		resampled = true;
-		outpixels = (byte *)malloc( gl_width * gl_height * 4 );
-		R_ResampleTexture( pPixels, nWidth, nHeight, outpixels, gl_width, gl_height, 4 );
-	}
-	else
-	{
-		outpixels = pPixels;
-	}
-
-	const int target_width = std::max( std::min( gl_width >> g_Textures_mipLevel, max_tex_size ), 1 );
-	const int target_height = std::max( std::min( gl_height >> g_Textures_mipLevel, max_tex_size ), 1 );
-
-	while ( gl_width > target_width || gl_height > target_height )
-	{
-		GL_MipReduce( outpixels, outpixels, gl_width, gl_height, target_width, target_height );
-
-		if ( gl_width > target_width ) {
-			gl_width >>= 1;
-		}
-		if ( gl_height > target_height ) {
-			gl_height >>= 1;
-		}
-	}
-
-	int mip = 0;
-	gl().glTexImage2D( GL_TEXTURE_2D, mip++, g_texture_globals.texture_components, gl_width, gl_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, outpixels );
-	while ( gl_width > 1 || gl_height > 1 )
-	{
-		GL_MipReduce( outpixels, outpixels, gl_width, gl_height, 1, 1 );
-
-		if ( gl_width > 1 ) {
-			gl_width >>= 1;
-		}
-		if ( gl_height > 1 ) {
-			gl_height >>= 1;
-		}
-
-		gl().glTexImage2D( GL_TEXTURE_2D, mip++, g_texture_globals.texture_components, gl_width, gl_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, outpixels );
-	}
-
-	gl().glBindTexture( GL_TEXTURE_2D, 0 );
-	if ( resampled ) {
-		free( outpixels );
-	}
-#endif
+	gfx::TextureDesc desc;
+	desc.width = nWidth;
+	desc.height = nHeight;
+	desc.pixels = pPixels;
+	desc.mipmaps = true;
+	desc.firstMip = std::min( g_Textures_mipLevel, static_cast<int>( log2( static_cast<float>( std::max( nWidth, nHeight ) ) ) ) );
+	desc.filter = filter_for_mode( g_texture_mode );
+	desc.anisotropic = g_TextureAnisotropy;
+	desc.clamp = clamp;
+	desc.compression = g_texture_globals.compression;
+	q->texture_number = GlobalDraw().createTexture( desc );
 }
 
 #if 0
@@ -329,13 +250,12 @@ void qtexture_realise( qtexture_t& texture, const TextureKey& key ){
 		if( !key.first.m_skybox ){
 			Image* image = key.first.loadImage( key.second.c_str() );
 			if ( image != 0 ) {
-				LoadTextureRGBA( &texture, image->getRGBAPixels(), image->getWidth(), image->getHeight() );
+				LoadTextureRGBA( &texture, image->getRGBAPixels(), image->getWidth(), image->getHeight(), false );
 				texture.surfaceFlags = image->getSurfaceFlags();
 				texture.contentFlags = image->getContentFlags();
 				texture.value = image->getValue();
 				image->release();
 				globalOutputStream() << "Loaded Texture: " << Quoted( key.second ) << '\n';
-				GlobalOpenGL_debugAssertNoErrors();
 			}
 			else
 			{
@@ -350,21 +270,14 @@ void qtexture_realise( qtexture_t& texture, const TextureKey& key ){
 				images[i] = key.first.loadImage( StringStream<64>( key.second, suffixes[i] ) );
 			}
 			if( std::ranges::all_of( images, std::identity{} ) ){
-				gl().glGenTextures( 1, &texture.texture_number );
-				gl().glBindTexture( GL_TEXTURE_CUBE_MAP, texture.texture_number );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_GENERATE_MIPMAP, GL_FALSE );
-
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BASE_LEVEL, 0 );
-				gl().glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, 0); //this or mipmaps are required for samplerCube to work
-				// fix non quadratic, varying sizes; GL_TEXTURE_CUBE_MAP requires this
+				// fix non quadratic, varying sizes; cube maps require this
 				unsigned int size = 0;
 				for( const auto *img : images )
 					size = std::max( { size, img->getWidth(), img->getHeight() } );
+				gfx::TextureDesc desc;
+				desc.width = desc.height = size;
+				desc.clamp = true;
+				desc.compression = g_texture_globals.compression;
 				for( int i = 0; i < 6; ++i ){
 					const Image& img = *images[i];
 					byte *pix = img.getRGBAPixels();
@@ -372,14 +285,15 @@ void qtexture_realise( qtexture_t& texture, const TextureKey& key ){
 						pix = static_cast<byte*>( malloc( size * size * 4 ) );
 						R_ResampleTexture( img.getRGBAPixels(), img.getWidth(), img.getHeight(), pix, size, size, 4 );
 					}
-					gl().glTexImage2D( GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, g_texture_globals.texture_components, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix );
-					if( pix != img.getRGBAPixels() )
-						free( pix );
+					desc.faces[i] = pix;
+				}
+				texture.texture_number = GlobalDraw().createTexture( desc );
+				for( int i = 0; i < 6; ++i ){
+					if( desc.faces[i] != images[i]->getRGBAPixels() )
+						free( const_cast<byte*>( desc.faces[i] ) );
 				}
 
-				gl().glBindTexture( GL_TEXTURE_CUBE_MAP, 0 );
 				globalOutputStream() << "Loaded Skybox: " << Quoted( key.second ) << '\n';
-				GlobalOpenGL_debugAssertNoErrors();
 			}
 			else
 			{
@@ -392,9 +306,8 @@ void qtexture_realise( qtexture_t& texture, const TextureKey& key ){
 }
 
 void qtexture_unrealise( qtexture_t& texture ){
-	if ( GlobalOpenGL().contextValid && texture.texture_number != 0 ) {
-		gl().glDeleteTextures( 1, &texture.texture_number );
-		GlobalOpenGL_debugAssertNoErrors();
+	if ( texture.texture_number != 0 ) {
+		GlobalDraw().destroyTexture( texture.texture_number );
 	}
 }
 
@@ -491,55 +404,45 @@ public:
 		if ( --m_unrealised == 0 ) {
 			g_texture_globals.bTextureCompressionSupported = false;
 
-			if ( GlobalOpenGL().ARB_texture_compression() ) {
+			if ( GlobalDraw().supportsCompression( gfx::Compression::Generic ) ) {
 				g_texture_globals.bTextureCompressionSupported = true;
 				g_texture_globals.m_bOpenGLCompressionSupported = true;
 			}
 
-			if ( GlobalOpenGL().EXT_texture_compression_s3tc() ) {
+			if ( GlobalDraw().supportsCompression( gfx::Compression::DXT1 ) ) {
 				g_texture_globals.bTextureCompressionSupported = true;
 				g_texture_globals.m_bS3CompressionSupported = true;
 			}
 
-			switch ( g_texture_globals.texture_components )
+			switch ( g_texture_globals.compression )
 			{
-			case GL_RGBA:
+			case gfx::Compression::None:
 				break;
-			case GL_COMPRESSED_RGBA_ARB:
+			case gfx::Compression::Generic:
 				if ( !g_texture_globals.m_bOpenGLCompressionSupported ) {
 					globalOutputStream() << "OpenGL extension GL_ARB_texture_compression not supported by current graphics drivers\n";
 					g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
-					g_texture_globals.texture_components = GL_RGBA;
+					g_texture_globals.compression = gfx::Compression::None;
 				}
 				break;
-			case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
-			case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
-			case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+			case gfx::Compression::DXT1:
+			case gfx::Compression::DXT3:
+			case gfx::Compression::DXT5:
 				if ( !g_texture_globals.m_bS3CompressionSupported ) {
 					globalOutputStream() << "OpenGL extension GL_EXT_texture_compression_s3tc not supported by current graphics drivers\n";
 					if ( g_texture_globals.m_bOpenGLCompressionSupported ) {
 						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_RGBA;
-						g_texture_globals.texture_components = GL_COMPRESSED_RGBA_ARB;
+						g_texture_globals.compression = gfx::Compression::Generic;
 					}
 					else
 					{
 						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
-						g_texture_globals.texture_components = GL_RGBA;
+						g_texture_globals.compression = gfx::Compression::None;
 					}
 				}
 				break;
-			default:
-				globalOutputStream() << "Unknown texture compression selected, reverting\n";
-				g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
-				g_texture_globals.texture_components = GL_RGBA;
-				break;
 			}
 
-
-			gl().glGetIntegerv( GL_MAX_TEXTURE_SIZE, &max_tex_size );
-			if ( max_tex_size == 0 ) {
-				max_tex_size = 1024;
-			}
 
 			for ( auto& tex : m_qtextures )
 			{
@@ -594,17 +497,12 @@ void Textures_setModeChangedNotify( const Callback<void()>& notify ){
 
 void Textures_ModeChanged(){
 	if ( g_texturesmap->realised() ) {
-		SetTexParameters( g_texture_mode );
-		SetTexAnisotropy( g_TextureAnisotropy );
-
 		for ( const auto& tex : *g_texturesmap )
 		{
-			gl().glBindTexture( GL_TEXTURE_2D, tex.value->texture_number );
-			SetTexParameters( g_texture_mode );
-			SetTexAnisotropy( g_TextureAnisotropy );
+			if ( tex.value->texture_number != 0 && !tex.key.first.m_skybox ) {
+				GlobalDraw().setFilter( tex.value->texture_number, filter_for_mode( g_texture_mode ), g_TextureAnisotropy );
+			}
 		}
-
-		gl().glBindTexture( GL_TEXTURE_2D, 0 );
 	}
 	g_texturesModeChangedNotify();
 }
@@ -625,37 +523,37 @@ void Textures_SetAnisotropy( bool anisotropy ){
 	}
 }
 
-void Textures_setTextureComponents( GLint texture_components ){
-	if ( g_texture_globals.texture_components != texture_components ) {
+void Textures_setTextureComponents( gfx::Compression compression ){
+	if ( g_texture_globals.compression != compression ) {
 		Textures_Unrealise();
-		g_texture_globals.texture_components = texture_components;
+		g_texture_globals.compression = compression;
 		Textures_Realise();
 	}
 }
 
 void Textures_UpdateTextureCompressionFormat(){
-	GLint texture_components = GL_RGBA;
+	gfx::Compression compression = gfx::Compression::None;
 
 	switch ( g_texture_globals.m_nTextureCompressionFormat )
 	{
 	case ( TEXTURECOMPRESSION_NONE ):
-		texture_components = GL_RGBA;
+		compression = gfx::Compression::None;
 		break;
 	case ( TEXTURECOMPRESSION_RGBA ):
-		texture_components = GL_COMPRESSED_RGBA_ARB;
+		compression = gfx::Compression::Generic;
 		break;
 	case ( TEXTURECOMPRESSION_RGBA_S3TC_DXT1 ):
-		texture_components = GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+		compression = gfx::Compression::DXT1;
 		break;
 	case ( TEXTURECOMPRESSION_RGBA_S3TC_DXT3 ):
-		texture_components = GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+		compression = gfx::Compression::DXT3;
 		break;
 	case ( TEXTURECOMPRESSION_RGBA_S3TC_DXT5 ):
-		texture_components = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+		compression = gfx::Compression::DXT5;
 		break;
 	}
 
-	Textures_setTextureComponents( texture_components );
+	Textures_setTextureComponents( compression );
 }
 
 void TextureCompressionImport( TextureCompressionFormat& self, int value ){
@@ -867,7 +765,7 @@ void Textures_Destroy(){
 
 class TexturesDependencies :
 	public GlobalRadiantModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalPreferenceSystemModuleRef
 {
 	ImageModulesRef m_image_modules;

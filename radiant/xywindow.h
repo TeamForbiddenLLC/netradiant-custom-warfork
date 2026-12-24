@@ -54,7 +54,7 @@ inline const char* ViewType_getTitle( VIEWTYPE viewtype ){
 
 class BackgroundImage
 {
-	GLuint _tex;
+	gfx::TextureId _tex;
 	const float _alpha;
 	float _xmin, _ymin, _xmax, _ymax;
 	VIEWTYPE _viewtype;
@@ -65,7 +65,7 @@ public:
 		free_tex();
 	}
 	void set( const VIEWTYPE viewtype );
-	void render( const VIEWTYPE viewtype );
+	void render( gfx::DrawContext& context, const VIEWTYPE viewtype );
 private:
 	const char* background_image_dialog();
 	void free_tex();
@@ -109,12 +109,12 @@ public:
 	void Scroll( int x, int y );
 
 	bool m_drawRequired{}; // whether complete redraw is required, or just overlay update is enough
-	void XY_Draw();
-	void overlayDraw();
-	void DrawCameraIcon( const Vector3& origin, const Vector3& angles );
-	void XY_DrawBlockGrid();
-	void XY_DrawAxis();
-	void XY_DrawGrid();
+	void XY_Draw( gfx::DrawContext& context );
+	void overlayDraw( gfx::DrawContext& context );
+	void DrawCameraIcon( gfx::DrawContext& context, const Vector3& origin, const Vector3& angles );
+	void XY_DrawBlockGrid( gfx::DrawContext& context );
+	void XY_DrawAxis( gfx::DrawContext& context );
+	void XY_DrawGrid( gfx::DrawContext& context );
 
 	void XY_MouseUp( int x, int y, unsigned int buttons );
 	void XY_MouseDown( int x, int y, unsigned int buttons );
@@ -165,6 +165,7 @@ public:
 
 	void updateModelview();
 	void updateProjection();
+	Matrix4 modelview2D() const;
 	Matrix4 m_projection;
 	Matrix4 m_modelview;
 
@@ -194,7 +195,7 @@ private:
 
 	VIEWTYPE m_viewType;
 
-	void PaintSizeInfo( int nDim1, int nDim2 );
+	void PaintSizeInfo( gfx::DrawContext& context, int nDim1, int nDim2 );
 
 	int m_entityCreate_x, m_entityCreate_y;
 	bool m_entityCreate;

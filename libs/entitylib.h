@@ -26,7 +26,7 @@
 
 #include "ientity.h"
 #include "irender.h"
-#include "igl.h"
+#include "gfx/draw.h"
 #include "selectable.h"
 
 #include "generic/callback.h"
@@ -43,7 +43,7 @@
 #include <set>
 #include <optional>
 
-inline void arrow_draw( const Vector3& origin, const Vector3& direction_forward, const Vector3& direction_left, const Vector3& direction_up ){
+inline void arrow_draw( gfx::DrawContext& context, const Vector3& origin, const Vector3& direction_forward, const Vector3& direction_left, const Vector3& direction_up ){
 	Vector3 endpoint( vector3_added( origin, vector3_scaled( direction_forward, 32.0 ) ) );
 
 	Vector3 tip1( vector3_added( vector3_added( endpoint, vector3_scaled( direction_forward, -8.0 ) ), vector3_scaled( direction_up, -4.0 ) ) );
@@ -51,36 +51,36 @@ inline void arrow_draw( const Vector3& origin, const Vector3& direction_forward,
 	Vector3 tip3( vector3_added( vector3_added( endpoint, vector3_scaled( direction_forward, -8.0 ) ), vector3_scaled( direction_left, -4.0 ) ) );
 	Vector3 tip4( vector3_added( tip3, vector3_scaled( direction_left, 8.0 ) ) );
 
-	gl().glBegin( GL_LINES );
+	context.begin( gfx::Primitive::Lines );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( endpoint ) );
+	context.vertex( origin );
+	context.vertex( endpoint );
 
-	gl().glVertex3fv( vector3_to_array( endpoint ) );
-	gl().glVertex3fv( vector3_to_array( tip1 ) );
+	context.vertex( endpoint );
+	context.vertex( tip1 );
 
-	gl().glVertex3fv( vector3_to_array( endpoint ) );
-	gl().glVertex3fv( vector3_to_array( tip2 ) );
+	context.vertex( endpoint );
+	context.vertex( tip2 );
 
-	gl().glVertex3fv( vector3_to_array( endpoint ) );
-	gl().glVertex3fv( vector3_to_array( tip3 ) );
+	context.vertex( endpoint );
+	context.vertex( tip3 );
 
-	gl().glVertex3fv( vector3_to_array( endpoint ) );
-	gl().glVertex3fv( vector3_to_array( tip4 ) );
+	context.vertex( endpoint );
+	context.vertex( tip4 );
 
-	gl().glVertex3fv( vector3_to_array( tip1 ) );
-	gl().glVertex3fv( vector3_to_array( tip3 ) );
+	context.vertex( tip1 );
+	context.vertex( tip3 );
 
-	gl().glVertex3fv( vector3_to_array( tip3 ) );
-	gl().glVertex3fv( vector3_to_array( tip2 ) );
+	context.vertex( tip3 );
+	context.vertex( tip2 );
 
-	gl().glVertex3fv( vector3_to_array( tip2 ) );
-	gl().glVertex3fv( vector3_to_array( tip4 ) );
+	context.vertex( tip2 );
+	context.vertex( tip4 );
 
-	gl().glVertex3fv( vector3_to_array( tip4 ) );
-	gl().glVertex3fv( vector3_to_array( tip1 ) );
+	context.vertex( tip4 );
+	context.vertex( tip1 );
 
-	gl().glEnd();
+	context.end();
 }
 
 class RenderableArrow : public OpenGLRenderable
@@ -93,9 +93,9 @@ public:
 		: m_origin( origin ), m_angles( angles ){
 	}
 
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		Matrix4 mat = matrix4_rotation_for_euler_xyz_degrees( m_angles );
-		arrow_draw( m_origin, matrix4_transformed_direction( mat, Vector3( 1, 0, 0 ) ), matrix4_transformed_direction( mat, Vector3( 0, 1, 0 ) ), matrix4_transformed_direction( mat, Vector3( 0, 0, 1 ) ) );
+		arrow_draw( context, m_origin, matrix4_transformed_direction( mat, Vector3( 1, 0, 0 ) ), matrix4_transformed_direction( mat, Vector3( 0, 1, 0 ) ), matrix4_transformed_direction( mat, Vector3( 0, 0, 1 ) ) );
 	}
 };
 
@@ -116,162 +116,154 @@ inline void aabb_testselect( const AABB& aabb, SelectionTest& test, SelectionInt
 	test.TestQuads( VertexPointer( points[0].data(), sizeof( Vector3 ) ), IndexPointer( indices, 24 ), best );
 }
 
-inline void aabb_draw_wire( const std::array<Vector3, 8>& points ){
-	unsigned int indices[26] = {
+inline void aabb_draw_wire( gfx::DrawContext& context, const std::array<Vector3, 8>& points ){
+	const uint32_t indices[26] = {
 		0, 1, 1, 2, 2, 3, 3, 0,
 		4, 5, 5, 6, 6, 7, 7, 4,
 		0, 4, 1, 5, 2, 6, 3, 7,
 		// 0, 6, 1, 7, 2, 4, 3, 5 // X cross
 		1, 7 // diagonal line (connect mins to maxs corner)
 	};
-#if 1
-	gl().glVertexPointer( 3, GL_FLOAT, 0, points[0].data() );
-	gl().glDrawElements( GL_LINES, sizeof( indices ) / sizeof( indices[0] ), GL_UNSIGNED_INT, indices );
-#else
-	gl().glBegin( GL_LINES );
-	for ( std::size_t i = 0; i < sizeof( indices ) / sizeof( indices[0] ); ++i )
-	{
-		gl().glVertex3fv( vector3_to_array( points[indices[i]] ) );
-	}
-	gl().glEnd();
-#endif
+	gfx::Arrays arrays;
+	arrays.position = { points[0].data(), sizeof( points[0] ), gfx::Attribute::Float3 };
+	context.drawIndexed( gfx::Primitive::Lines, arrays, indices, std::size( indices ) );
 }
 
-inline void aabb_draw_flatshade( const std::array<Vector3, 8>& points ){
-	gl().glBegin( GL_QUADS );
+inline void aabb_draw_flatshade( gfx::DrawContext& context, const std::array<Vector3, 8>& points ){
+	context.begin( gfx::Primitive::Quads );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[0] ) );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
+	context.setNormal( aabb_normals[0] );
+	context.vertex( points[2] );
+	context.vertex( points[1] );
+	context.vertex( points[5] );
+	context.vertex( points[6] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[1] ) );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
+	context.setNormal( aabb_normals[1] );
+	context.vertex( points[1] );
+	context.vertex( points[0] );
+	context.vertex( points[4] );
+	context.vertex( points[5] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[2] ) );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
+	context.setNormal( aabb_normals[2] );
+	context.vertex( points[0] );
+	context.vertex( points[1] );
+	context.vertex( points[2] );
+	context.vertex( points[3] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[3] ) );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
+	context.setNormal( aabb_normals[3] );
+	context.vertex( points[0] );
+	context.vertex( points[3] );
+	context.vertex( points[7] );
+	context.vertex( points[4] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[4] ) );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
+	context.setNormal( aabb_normals[4] );
+	context.vertex( points[3] );
+	context.vertex( points[2] );
+	context.vertex( points[6] );
+	context.vertex( points[7] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[5] ) );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
+	context.setNormal( aabb_normals[5] );
+	context.vertex( points[7] );
+	context.vertex( points[6] );
+	context.vertex( points[5] );
+	context.vertex( points[4] );
 
-	gl().glEnd();
+	context.end();
 }
 
-inline void aabb_draw_wire( const AABB& aabb ){
-	aabb_draw_wire( aabb_corners( aabb ) );
+inline void aabb_draw_wire( gfx::DrawContext& context, const AABB& aabb ){
+	aabb_draw_wire( context, aabb_corners( aabb ) );
 }
 
-inline void aabb_draw_flatshade( const AABB& aabb ){
-	aabb_draw_flatshade( aabb_corners( aabb ) );
+inline void aabb_draw_flatshade( gfx::DrawContext& context, const AABB& aabb ){
+	aabb_draw_flatshade( context, aabb_corners( aabb ) );
 }
 
-inline void aabb_draw_textured( const AABB& aabb ){
+inline void aabb_draw_textured( gfx::DrawContext& context, const AABB& aabb ){
 	const std::array<Vector3, 8> points = aabb_corners( aabb );
 
-	gl().glBegin( GL_QUADS );
+	context.begin( gfx::Primitive::Quads );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[0] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
+	context.setNormal( aabb_normals[0] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[2] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[1] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[5] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[6] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[1] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
+	context.setNormal( aabb_normals[1] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[1] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[0] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[4] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[5] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[2] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
+	context.setNormal( aabb_normals[2] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[0] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[1] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[2] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[3] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[3] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
+	context.setNormal( aabb_normals[3] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[0] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[3] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[7] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[4] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[4] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
+	context.setNormal( aabb_normals[4] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[3] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[2] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[6] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[7] );
 
-	gl().glNormal3fv( vector3_to_array( aabb_normals[5] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topleft );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
-	gl().glTexCoord2fv( aabb_texcoord_topright );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botright );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
-	gl().glTexCoord2fv( aabb_texcoord_botleft );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
+	context.setNormal( aabb_normals[5] );
+	context.setTexcoord( aabb_texcoord_topleft[0], aabb_texcoord_topleft[1] );
+	context.vertex( points[7] );
+	context.setTexcoord( aabb_texcoord_topright[0], aabb_texcoord_topright[1] );
+	context.vertex( points[6] );
+	context.setTexcoord( aabb_texcoord_botright[0], aabb_texcoord_botright[1] );
+	context.vertex( points[5] );
+	context.setTexcoord( aabb_texcoord_botleft[0], aabb_texcoord_botleft[1] );
+	context.vertex( points[4] );
 
-	gl().glEnd();
+	context.end();
 }
 
-inline void aabb_draw_solid( const AABB& aabb, RenderStateFlags state ){
+inline void aabb_draw_solid( gfx::DrawContext& context, const AABB& aabb, RenderStateFlags state ){
 	if ( state & RENDER_TEXTURE ) {
-		aabb_draw_textured( aabb );
+		aabb_draw_textured( context, aabb );
 	}
 	else
 	{
-		aabb_draw_flatshade( aabb );
+		aabb_draw_flatshade( context, aabb );
 	}
 }
 
-inline void aabb_draw( const AABB& aabb, RenderStateFlags state ){
+inline void aabb_draw( gfx::DrawContext& context, const AABB& aabb, RenderStateFlags state ){
 	if ( state & RENDER_FILL ) {
-		aabb_draw_solid( aabb, state );
+		aabb_draw_solid( context, aabb, state );
 	}
 	else
 	{
-		aabb_draw_wire( aabb );
+		aabb_draw_wire( context, aabb );
 	}
 }
 
@@ -281,8 +273,8 @@ class RenderableSolidAABB : public OpenGLRenderable
 public:
 	RenderableSolidAABB( const AABB& aabb ) : m_aabb( aabb ){
 	}
-	void render( RenderStateFlags state ) const override {
-		aabb_draw_solid( m_aabb, state );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		aabb_draw_solid( context, m_aabb, state );
 	}
 };
 
@@ -292,8 +284,8 @@ class RenderableWireframeAABB : public OpenGLRenderable
 public:
 	RenderableWireframeAABB( const AABB& aabb ) : m_aabb( aabb ){
 	}
-	void render( RenderStateFlags state ) const override {
-		aabb_draw_wire( m_aabb );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		aabb_draw_wire( context, m_aabb );
 	}
 };
 

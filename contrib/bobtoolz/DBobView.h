@@ -53,7 +53,7 @@ public:
 	void Begin( const char*, float, int, float, bool );
 	bool CalculateTrajectory( vec3_t, vec3_t, float, int, float );
 
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override;
 	void renderWireframe( Renderer& renderer, const VolumeTest& volume ) const override;
 

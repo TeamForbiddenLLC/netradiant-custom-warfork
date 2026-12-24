@@ -408,6 +408,13 @@ public:
 	int getPixelHeight() const override {
 		return m_pixelHeight;
 	}
+	int getPixelWidth( const char *s ) const override {
+		int width = 0;
+		for( ; *s != '\0'; ++s )
+			if( static_cast<unsigned char>( *s ) < 128 )
+				width += m_metrics.horizontalAdvance( *s );
+		return width;
+	}
 };
 
 #ifdef _WIN32

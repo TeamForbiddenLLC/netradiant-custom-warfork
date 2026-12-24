@@ -49,7 +49,7 @@ struct OpenGLBinding
 	/// \brief Asserts that there no OpenGL errors have occurred since the last call to glGetError.
 	void ( *assertNoErrors )( const char *file, int line );
 
-	GLFont *m_font; // MUST be set!
+	GLFont *m_font{}; // MUST be set!
 
 	/// \brief Renders \p string at the current raster-position of the current context.
 	void drawString( const char* string ) const {

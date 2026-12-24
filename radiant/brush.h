@@ -41,7 +41,6 @@
 #include "imap.h"
 #include "ibrush.h"
 #include "ientity.h"
-#include "igl.h"
 #include "ifilter.h"
 #include "nameable.h"
 #include "moduleobserver.h"
@@ -77,78 +76,35 @@ inline bool texdef_sane( const texdef_t& texdef ){
 	    && std::fabs( texdef.shift[1] ) < ( 1 << 16 );
 }
 
-inline void Winding_DrawWireframe( const Winding& winding ){
-	gl().glVertexPointer( 3, GL_DOUBLE, sizeof( WindingVertex ), &winding.points.data()->vertex );
-	gl().glDrawArrays( GL_LINE_LOOP, 0, GLsizei( winding.numpoints ) );
+inline gfx::Attribute Winding_position( const Winding& winding ){
+	return { &winding.points.data()->vertex, sizeof( WindingVertex ), gfx::Attribute::Double3 };
 }
 
-inline void Winding_Draw( const Winding& winding, const Vector3& normal, RenderStateFlags state ){
-	gl().glVertexPointer( 3, GL_DOUBLE, sizeof( WindingVertex ), &winding.points.data()->vertex );
+inline void Winding_DrawWireframe( gfx::DrawContext& context, const Winding& winding ){
+	gfx::Arrays arrays;
+	arrays.position = Winding_position( winding );
+	context.draw( gfx::Primitive::LineLoop, arrays, 0, winding.numpoints );
+}
+
+inline void Winding_Draw( gfx::DrawContext& context, const Winding& winding, const Vector3& normal, RenderStateFlags state ){
+	gfx::Arrays arrays;
+	arrays.position = Winding_position( winding );
 
 	Vector3 normals[c_brush_maxFaces];
 
-	if ( ( state & RENDER_BUMP ) != 0 ) {
-		typedef Vector3* Vector3Iter;
-		for ( Vector3Iter i = normals, end = normals + winding.numpoints; i != end; ++i )
-		{
-			*i = normal;
-		}
-		gl().glNormalPointer( GL_FLOAT, sizeof( Vector3 ), normals );
-		gl().glVertexAttribPointer( c_attr_TexCoord0, 2, GL_FLOAT, 0, sizeof( WindingVertex ), &winding.points.data()->texcoord );
-		gl().glVertexAttribPointer( c_attr_Tangent, 3, GL_FLOAT, 0, sizeof( WindingVertex ), &winding.points.data()->tangent );
-		gl().glVertexAttribPointer( c_attr_Binormal, 3, GL_FLOAT, 0, sizeof( WindingVertex ), &winding.points.data()->bitangent );
+	if ( state & ( RENDER_LIGHTING | RENDER_BUMP ) ) {
+		std::fill_n( normals, winding.numpoints, normal );
+		arrays.normal = { normals, sizeof( Vector3 ), gfx::Attribute::Float3 };
 	}
-	else
-	{
-		if ( state & RENDER_LIGHTING ) {
-			typedef Vector3* Vector3Iter;
-			for ( Vector3Iter i = normals, last = normals + winding.numpoints; i != last; ++i )
-			{
-				*i = normal;
-			}
-			gl().glNormalPointer( GL_FLOAT, sizeof( Vector3 ), normals );
-		}
-
-		if ( state & RENDER_TEXTURE ) {
-			gl().glTexCoordPointer( 2, GL_FLOAT, sizeof( WindingVertex ), &winding.points.data()->texcoord );
-		}
+	if ( state & ( RENDER_TEXTURE | RENDER_BUMP ) ) {
+		arrays.texcoord = { &winding.points.data()->texcoord, sizeof( WindingVertex ), gfx::Attribute::Float2 };
 	}
-#if 0
-	if ( state & RENDER_FILL ) {
-		gl().glDrawArrays( GL_TRIANGLE_FAN, 0, GLsizei( winding.numpoints ) );
-	}
-	else
-	{
-		gl().glDrawArrays( GL_LINE_LOOP, 0, GLsizei( winding.numpoints ) );
-	}
-#else
-	gl().glDrawArrays( GL_POLYGON, 0, GLsizei( winding.numpoints ) );
-#endif
-
-#if 0
-	const Winding& winding = winding;
-
-	if ( state & RENDER_FILL ) {
-		gl().glBegin( GL_POLYGON );
-	}
-	else
-	{
-		gl().glBegin( GL_LINE_LOOP );
+	if ( state & RENDER_BUMP ) {
+		arrays.tangent = { &winding.points.data()->tangent, sizeof( WindingVertex ), gfx::Attribute::Float3 };
+		arrays.bitangent = { &winding.points.data()->bitangent, sizeof( WindingVertex ), gfx::Attribute::Float3 };
 	}
 
-	if ( state & RENDER_LIGHTING ) {
-		gl().glNormal3fv( normal );
-	}
-
-	for ( int i = 0; i < winding.numpoints; ++i )
-	{
-		if ( state & RENDER_TEXTURE ) {
-			gl().glTexCoord2fv( &winding.points[i][3] );
-		}
-		gl().glVertex3fv( winding.points[i] );
-	}
-	gl().glEnd();
-#endif
+	context.draw( gfx::Primitive::Polygon, arrays, 0, winding.numpoints );
 }
 
 
@@ -229,13 +185,6 @@ inline PointVertex pointvertex_for_planept( const DoubleVector3& point, const Co
 
 inline PointVertex pointvertex_for_windingpoint( const Vector3& point, const Colour4b& colour ){
 	return PointVertex(
-	           vertex3f_for_vector3( point ),
-	           colour
-	       );
-}
-
-inline DepthTestedPointVertex depthtested_pointvertex_for_windingpoint( const Vector3& point, const Colour4b& colour ){
-	return DepthTestedPointVertex(
 	           vertex3f_for_vector3( point ),
 	           colour
 	       );
@@ -1016,8 +965,8 @@ public:
 		m_shader.instanceDetach();
 	}
 
-	void render( RenderStateFlags state ) const override {
-		Winding_Draw( m_winding, m_planeTransformed.plane3().normal(), state );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		Winding_Draw( context, m_winding, m_planeTransformed.plane3().normal(), state );
 	}
 
 	void updateFiltered() override {
@@ -1409,24 +1358,15 @@ struct EdgeFaces
 class RenderableWireframe : public OpenGLRenderable
 {
 public:
-	void render( RenderStateFlags state ) const override {
-#if 1
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( DepthTestedPointVertex ), &m_vertices->vertex );
-		gl().glDrawElements( GL_LINES, GLsizei( m_size << 1 ), RenderIndexTypeID, m_faceVertex.data() );
-#else
-		gl().glBegin( GL_LINES );
-		for ( std::size_t i = 0; i < m_size; ++i )
-		{
-			gl().glVertex3fv( &m_vertices[m_faceVertex[i].first].vertex.x );
-			gl().glVertex3fv( &m_vertices[m_faceVertex[i].second].vertex.x );
-		}
-		gl().glEnd();
-#endif
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		gfx::Arrays arrays;
+		arrays.position = pointvertex_arrays( m_vertices ).position;
+		context.drawIndexed( gfx::Primitive::Lines, arrays, &m_faceVertex.data()->first, m_size << 1 );
 	}
 
 	Array<EdgeRenderIndices> m_faceVertex;
 	std::size_t m_size;
-	const DepthTestedPointVertex* m_vertices;
+	const PointVertex* m_vertices;
 };
 
 class Brush;
@@ -1575,18 +1515,18 @@ private:
 
 // cached data compiled from state
 	Array<PointVertex> m_faceCentroidPoints;
-	RenderablePointArray<PointVertex> m_render_faces;
+	RenderablePointArray m_render_faces;
 
-	mutable Array<DepthTestedPointVertex> m_uniqueVertexPoints;
+	Array<PointVertex> m_uniqueVertexPoints;
 	typedef std::vector<SelectableVertex> SelectableVertices;
 	SelectableVertices m_select_vertices;
-	RenderablePointArray<DepthTestedPointVertex> m_render_vertices;
+	RenderablePointArray m_render_vertices;
 	RenderableDepthTestedPointArray m_render_deepvertices;
 
 	Array<PointVertex> m_uniqueEdgePoints;
 	typedef std::vector<SelectableEdge> SelectableEdges;
 	SelectableEdges m_select_edges;
-	RenderablePointArray<PointVertex> m_render_edges;
+	RenderablePointArray m_render_edges;
 
 	Array<EdgeRenderIndices> m_edge_indices;
 	Array<EdgeFaces> m_edge_faces;
@@ -1619,10 +1559,10 @@ public:
 		m_node( &node ),
 		m_undoable_observer( 0 ),
 		m_map( 0 ),
-		m_render_faces( m_faceCentroidPoints, GL_POINTS ),
-		m_render_vertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_deepvertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_edges( m_uniqueEdgePoints, GL_POINTS ),
+		m_render_faces( m_faceCentroidPoints, gfx::Primitive::Points ),
+		m_render_vertices( m_uniqueVertexPoints, gfx::Primitive::Points ),
+		m_render_deepvertices( m_uniqueVertexPoints ),
+		m_render_edges( m_uniqueEdgePoints, gfx::Primitive::Points ),
 		m_evaluateTransform( evaluateTransform ),
 		m_boundsChanged( boundsChanged ),
 		m_planeChanged( false ),
@@ -1633,10 +1573,10 @@ public:
 		m_node( &node ),
 		m_undoable_observer( 0 ),
 		m_map( 0 ),
-		m_render_faces( m_faceCentroidPoints, GL_POINTS ),
-		m_render_vertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_deepvertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_edges( m_uniqueEdgePoints, GL_POINTS ),
+		m_render_faces( m_faceCentroidPoints, gfx::Primitive::Points ),
+		m_render_vertices( m_uniqueVertexPoints, gfx::Primitive::Points ),
+		m_render_deepvertices( m_uniqueVertexPoints ),
+		m_render_edges( m_uniqueEdgePoints, gfx::Primitive::Points ),
 		m_evaluateTransform( evaluateTransform ),
 		m_boundsChanged( boundsChanged ),
 		m_planeChanged( false ),
@@ -1656,10 +1596,10 @@ public:
 		m_node( 0 ),
 		m_undoable_observer( 0 ),
 		m_map( 0 ),
-		m_render_faces( m_faceCentroidPoints, GL_POINTS ),
-		m_render_vertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_deepvertices( m_uniqueVertexPoints, GL_POINTS ),
-		m_render_edges( m_uniqueEdgePoints, GL_POINTS ),
+		m_render_faces( m_faceCentroidPoints, gfx::Primitive::Points ),
+		m_render_vertices( m_uniqueVertexPoints, gfx::Primitive::Points ),
+		m_render_deepvertices( m_uniqueVertexPoints ),
+		m_render_edges( m_uniqueEdgePoints, gfx::Primitive::Points ),
 		m_planeChanged( false ),
 		m_transformChanged( false ){
 		copy( other );
@@ -1831,8 +1771,6 @@ public:
 					renderer.addRenderable( m_render_deepvertices, localToWorld );
 				}
 				else{
-					for( auto& p : m_uniqueVertexPoints )
-						p.colour = colour_vertex;
 					renderer.addRenderable( m_render_vertices, localToWorld );
 				}
 			}
@@ -3075,21 +3013,22 @@ public:
 		}
 	}
 
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		if ( ( state & RENDER_FILL ) != 0 ) {
-			Winding_Draw( m_winding, m_plane.normal(), state );
+			Winding_Draw( context, m_winding, m_plane.normal(), state );
 		}
 		else
 		{
-			Winding_DrawWireframe( m_winding );
+			Winding_DrawWireframe( context, m_winding );
 
 			// also draw a line indicating the direction of the cut
 			Vector3 lineverts[2];
 			Winding_Centroid( m_winding, m_plane, lineverts[0] );
 			lineverts[1] = vector3_added( lineverts[0], vector3_scaled( m_plane.normal(), Brush::m_maxWorldCoord * 4 ) );
 
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( Vector3 ), &lineverts[0] );
-			gl().glDrawArrays( GL_LINES, 0, GLsizei( 2 ) );
+			gfx::Arrays arrays;
+			arrays.position = { lineverts, sizeof( lineverts[0] ), gfx::Attribute::Float3 };
+			context.draw( gfx::Primitive::Lines, arrays, 0, 2 );
 		}
 	}
 
@@ -3350,7 +3289,7 @@ class BrushInstance :
 	mutable RenderablePointVector m_render_selected;
 	mutable AABB m_aabb_component;
 	mutable Array<PointVertex> m_faceCentroidPointsCulled;
-	RenderablePointArray<PointVertex> m_render_faces_wireframe;
+	RenderablePointArray m_render_faces_wireframe;
 	mutable bool m_viewChanged;   // requires re-evaluation of view-dependent cached data
 
 	BrushClipPlane m_clipPlane;
@@ -3379,8 +3318,8 @@ public:
 		Instance( path, parent, this, StaticTypeCasts::instance().get() ),
 		m_brush( brush ),
 		m_selectable( SelectedChangedCaller( *this ) ),
-		m_render_selected( GL_POINTS ),
-		m_render_faces_wireframe( m_faceCentroidPointsCulled, GL_POINTS ),
+		m_render_selected( gfx::Primitive::Points ),
+		m_render_faces_wireframe( m_faceCentroidPointsCulled, gfx::Primitive::Points ),
 		m_viewChanged( false ),
 		m_transform( Brush::TransformChangedCaller( m_brush ), ApplyTransformCaller( *this ) ){
 		m_brush.instanceAttach( Instance::path() );

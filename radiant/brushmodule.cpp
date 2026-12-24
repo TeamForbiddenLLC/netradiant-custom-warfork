@@ -255,7 +255,7 @@ class BrushDependencies :
 	public GlobalSceneGraphModuleRef,
 	public GlobalShaderCacheModuleRef,
 	public GlobalSelectionModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalUndoModuleRef,
 	public GlobalFilterModuleRef
 {

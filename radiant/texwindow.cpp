@@ -30,7 +30,8 @@
 #include "debugging/debugging.h"
 
 #include "ifilesystem.h"
-#include "igl.h"
+#include "draw_gl.h"
+#include "idraw.h"
 #include "iarchive.h"
 #include "moduleobserver.h"
 
@@ -253,7 +254,7 @@ public:
 		if ( m_gl_widget != nullptr )
 			widget_queue_draw( *m_gl_widget );
 	}
-	void draw();
+	void draw( gfx::DrawContext& context );
 	void setOriginY( int originy ){
 		m_originy = originy;
 		clampOriginY();
@@ -351,7 +352,7 @@ inline const char* TextureBrowser_getCommonShadersDir(){
 }
 
 inline int TextureBrowser_fontHeight(){
-	return GlobalOpenGL().m_font->getPixelHeight();
+	return GlobalDraw().fontHeight();
 }
 
 const char* TextureBrowser_GetSelectedShader(){
@@ -928,35 +929,18 @@ void TextureBrowser_ViewShader( TextureBrowser& textureBrowser, Qt::KeyboardModi
    this allows a plugin to completely override the texture system
    ============
  */
-void TextureBrowser::draw(){
+void TextureBrowser::draw( gfx::DrawContext& context ){
 	evaluateHeight();
 	const int fontHeight = TextureBrowser_fontHeight();
-	const int fontDescent = GlobalOpenGL().m_font->getPixelDescent();
+	const int fontDescent = GlobalDraw().fontDescent();
 	const int originy = getOriginY();
 
-	gl().glClearColor( m_color_textureback[0],
-	                   m_color_textureback[1],
-	                   m_color_textureback[2],
-	                   0 );
-	gl().glViewport( 0, 0, m_width, m_height );
-	gl().glMatrixMode( GL_PROJECTION );
-	gl().glLoadIdentity();
+	const gfx::Colour background( m_color_textureback, 0 );
+	context.clear( &background, true );
 
-	gl().glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
-	gl().glDisable( GL_DEPTH_TEST );
-	gl().glDisable( GL_MULTISAMPLE );
-	if ( g_TextureBrowser_enableAlpha ) {
-		gl().glEnable( GL_BLEND );
-		gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-	}
-	else {
-		gl().glDisable( GL_BLEND );
-	}
-
-	gl().glOrtho( 0, m_width, originy - m_height, originy, -100, 100 );
-	gl().glEnable( GL_TEXTURE_2D );
-
-	gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
+	context.ortho( 0, m_width, originy - m_height, originy, -100, 100 );
+	context.modelview = g_matrix4_identity;
+	context.state.blend = g_TextureBrowser_enableAlpha;
 
 	TextureLayout layout;
 	for ( QERApp_ActiveShaders_IteratorBegin(); !QERApp_ActiveShaders_IteratorAtEnd(); QERApp_ActiveShaders_IteratorIncrement() )
@@ -978,8 +962,8 @@ void TextureBrowser::draw(){
 		// Is this texture visible?
 		if ( ( y - nHeight - fontHeight < originy )
 		  && ( y > originy - m_height ) ) {
-			gl().glLineWidth( 1 );
-			gl().glDisable( GL_TEXTURE_2D );
+			context.state.lineWidth = 1;
+			context.state.texture = 0;
 			const float xf = x;
 			const float yf = y - fontHeight;
 			float xfMax = xf + 1.5 + nWidth;
@@ -987,17 +971,17 @@ void TextureBrowser::draw(){
 			float yfMax = yf + 1.5;
 			float yfMin = yf - nHeight - 1.5;
 			#define TEXBRO_RENDER_BORDER \
-				gl().glBegin( GL_LINE_LOOP ); \
-				gl().glVertex2f( xfMin, yfMax ); \
-				gl().glVertex2f( xfMin, yfMin ); \
-				gl().glVertex2f( xfMax, yfMin ); \
-				gl().glVertex2f( xfMax, yfMax ); \
-				gl().glEnd();
+				context.begin( gfx::Primitive::LineLoop ); \
+				context.vertex( xfMin, yfMax ); \
+				context.vertex( xfMin, yfMin ); \
+				context.vertex( xfMax, yfMin ); \
+				context.vertex( xfMax, yfMax ); \
+				context.end();
 
 			//selected texture
 			if ( shader_equal( m_shader.c_str(), shader->getName() ) ) {
-				gl().glLineWidth( 2 );
-				gl().glColor3f( 1, 0, 0 );
+				context.state.lineWidth = 2;
+				context.colour = gfx::Colour( 1, 0, 0 );
 				xfMax += .5;
 				xfMin -= .5;
 				yfMax += .5;
@@ -1006,76 +990,64 @@ void TextureBrowser::draw(){
 			}
 			// highlight in-use textures
 			else if ( !m_hideUnused && shader->IsInUse() ) {
-				gl().glColor3f( 0.5, 1, 0.5 );
+				context.colour = gfx::Colour( 0.5, 1, 0.5 );
 				TEXBRO_RENDER_BORDER
 			}
 			// shader white border:
 			else if ( !shader->IsDefault() ) {
-				gl().glColor3f( 1, 1, 1 );
+				context.colour = gfx::Colour( 1, 1, 1 );
 				TEXBRO_RENDER_BORDER
 			}
 
 			// shader stipple:
 			if ( !shader->IsDefault() ) {
-				gl().glEnable( GL_LINE_STIPPLE );
-				gl().glLineStipple( 1, 0xF000 );
-				gl().glColor3f( 0, 0, 0 );
+				context.state.lineStipple = 0xF000;
+				context.colour = gfx::Colour( 0, 0, 0 );
 				TEXBRO_RENDER_BORDER
-				gl().glDisable( GL_LINE_STIPPLE );
+				context.state.lineStipple = 0xFFFF;
 			}
 
 			// draw checkerboard for transparent textures
 			if ( g_TextureBrowser_enableAlpha )
 			{
-				gl().glBegin( GL_QUADS );
+				context.begin( gfx::Primitive::Quads );
 				for ( int i = 0; i < nHeight; i += 8 )
 					for ( int j = 0; j < nWidth; j += 8 )
 					{
-						const unsigned char color = ( i + j ) / 8 % 2 ? 0x66 : 0x99;
-						gl().glColor3ub( color, color, color );
+						const float color = ( ( i + j ) / 8 % 2 ? 0x66 : 0x99 ) / 255.f;
+						context.setColour( gfx::Colour( color, color, color ) );
 						const int left = j;
 						const int right = std::min( j + 8, nWidth );
 						const int top = i;
 						const int bottom = std::min( i + 8, nHeight );
-						gl().glVertex2i( x + right, y - nHeight - fontHeight + top );
-						gl().glVertex2i( x + left,  y - nHeight - fontHeight + top );
-						gl().glVertex2i( x + left,  y - nHeight - fontHeight + bottom );
-						gl().glVertex2i( x + right, y - nHeight - fontHeight + bottom );
+						context.vertex( x + right, y - nHeight - fontHeight + top );
+						context.vertex( x + left,  y - nHeight - fontHeight + top );
+						context.vertex( x + left,  y - nHeight - fontHeight + bottom );
+						context.vertex( x + right, y - nHeight - fontHeight + bottom );
 					}
-				gl().glEnd();
+				context.end();
 			}
 
 			// Draw the texture
-			gl().glEnable( GL_TEXTURE_2D );
-			gl().glBindTexture( GL_TEXTURE_2D, q->texture_number );
-			GlobalOpenGL_debugAssertNoErrors();
-			gl().glColor3f( 1, 1, 1 );
-			gl().glBegin( GL_QUADS );
-			gl().glTexCoord2i( 0, 0 );
-			gl().glVertex2i( x, y - fontHeight );
-			gl().glTexCoord2i( 1, 0 );
-			gl().glVertex2i( x + nWidth, y - fontHeight );
-			gl().glTexCoord2i( 1, 1 );
-			gl().glVertex2i( x + nWidth, y - fontHeight - nHeight );
-			gl().glTexCoord2i( 0, 1 );
-			gl().glVertex2i( x, y - fontHeight - nHeight );
-			gl().glEnd();
+			context.state.texture = q->texture_number;
+			context.colour = gfx::Colour( 1, 1, 1 );
+			context.begin( gfx::Primitive::Quads );
+			context.setTexcoord( 0, 0 );
+			context.vertex( x, y - fontHeight );
+			context.setTexcoord( 1, 0 );
+			context.vertex( x + nWidth, y - fontHeight );
+			context.setTexcoord( 1, 1 );
+			context.vertex( x + nWidth, y - fontHeight - nHeight );
+			context.setTexcoord( 0, 1 );
+			context.vertex( x, y - fontHeight - nHeight );
+			context.end();
 
 			// draw the texture name
-//			gl().glDisable( GL_TEXTURE_2D );
-//			gl().glColor3f( 1, 1, 1 ); //already set
-
-			gl().glRasterPos2i( x, y - fontHeight - fontDescent + 3 );//+5
 
 			// don't draw the directory name
-			GlobalOpenGL().drawString( path_get_filename_start( shader->getName() ) );
+			context.drawText( Vector3( x, y - fontHeight - fontDescent + 3, 0 ), path_get_filename_start( shader->getName() ) );
 		}
 	}
-
-	// reset the current texture
-	gl().glBindTexture( GL_TEXTURE_2D, 0 );
-	gl().glDisable( GL_BLEND );
-	//qglFinish();
 }
 
 
@@ -1719,9 +1691,8 @@ protected:
 	}
 	void paintGL() override
 	{
-		GlobalOpenGL_debugAssertNoErrors();
-		m_texBro.draw();
-		GlobalOpenGL_debugAssertNoErrors();
+		GLDrawContext context( m_texBro.m_width, m_texBro.m_height );
+		m_texBro.draw( context );
 	}
 
 	void mousePressEvent( QMouseEvent *event ) override {

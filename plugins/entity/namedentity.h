@@ -167,21 +167,3 @@ public:
 	}
 	typedef MemberCaller<RenderableNamedEntity, void(const char*), &RenderableNamedEntity::identifierChanged> IdentifierChangedCaller;
 };
-
-
-
-/*
-class RenderableNamedEntity : public OpenGLRenderable
-{
-const NamedEntity& m_named;
-const Vector3& m_position;
-public:
-RenderableNamedEntity( const NamedEntity& named, const Vector3& position )
-	: m_named( named ), m_position( position ){
-}
-void render( RenderStateFlags state ) const {
-	gl().glRasterPos3fv( vector3_to_array( m_position ) );
-	GlobalOpenGL().drawString( g_showTargetNames ? m_named.name() : m_named.classname() );
-}
-};
-*/

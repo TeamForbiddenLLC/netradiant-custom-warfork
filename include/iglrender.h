@@ -21,34 +21,10 @@
 
 #pragma once
 
-#include "igl.h"
+#include "gfx/draw.h"
 #include "generic/vector.h"
-class AABB;
-class Matrix4;
 
-
-class GLProgram
-{
-public:
-	virtual void enable() = 0;
-	virtual void disable() = 0;
-	virtual void setParameters( const Vector3& viewer, const Matrix4& localToWorld, const Vector3& origin, const Vector3& colour, const Matrix4& world2light ) = 0;
-};
-
-class OpenGLFogState
-{
-public:
-	OpenGLFogState() : mode( GL_EXP ), density( 0 ), start( 0 ), end( 0 ), index( 0 ), colour( 1, 1, 1, 1 ){
-	}
-	GLenum mode;
-	GLfloat density;
-	GLfloat start;
-	GLfloat end;
-	GLint index;
-	Vector4 colour;
-};
-
-//! A collection of opengl state information.
+//! A collection of render state information.
 class OpenGLState
 {
 public:
@@ -74,29 +50,26 @@ public:
 
 	unsigned int m_state;
 	std::size_t m_sort;
-	GLint m_texture;
-	GLint m_texture1;
-	GLint m_texture2;
-	GLint m_texture3;
-	GLint m_texture4;
-	GLint m_texture5;
-	GLint m_texture6;
-	GLint m_texture7;
-	GLint m_textureSkyBox;
+	gfx::TextureId m_texture;
+	gfx::TextureId m_texture1;
+	gfx::TextureId m_texture2;
+	gfx::TextureId m_texture3;
+	gfx::TextureId m_texture4;
+	gfx::TextureId m_texture5;
+	gfx::TextureId m_texture6;
+	gfx::TextureId m_texture7;
+	gfx::TextureId m_textureSkyBox;
 	Vector4 m_colour;
-	GLenum m_blend_src, m_blend_dst;
-	GLenum m_depthfunc;
-	GLenum m_alphafunc;
-	GLfloat m_alpharef;
-	GLfloat m_linewidth;
-	GLfloat m_pointsize;
-	GLint m_linestipple_factor;
-	GLushort m_linestipple_pattern;
-	OpenGLFogState m_fog;
-	GLProgram* m_program;
-
-	OpenGLState() : m_program( 0 ){
-	}
+	gfx::Blend m_blend_src, m_blend_dst;
+	gfx::Compare m_depthfunc;
+	gfx::Compare m_alphafunc;
+	float m_alpharef;
+	float m_linewidth;
+	float m_pointsize;
+	int m_linestipple_factor;
+	unsigned short m_linestipple_pattern;
+	gfx::Fog m_fog;
+	gfx::Program m_program = gfx::Program::Fixed;
 };
 
 class OpenGLStateLibrary

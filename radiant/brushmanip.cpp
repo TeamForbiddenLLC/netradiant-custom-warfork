@@ -1194,35 +1194,6 @@ void BrushFilters_construct(){
 
 #if 0
 
-void normalquantisation_draw(){
-	gl().glPointSize( 1 );
-	gl().glBegin( GL_POINTS );
-	for ( std::size_t i = 0; i <= c_quantise_normal; ++i )
-	{
-		for ( std::size_t j = 0; j <= c_quantise_normal; ++j )
-		{
-			Normal3f vertex( normal3f_normalised( Normal3f(
-			        static_cast<float>( c_quantise_normal - j - i ),
-			        static_cast<float>( i ),
-			        static_cast<float>( j )
-			                                      ) ) );
-			VectorScale( normal3f_to_array( vertex ), 64.f, normal3f_to_array( vertex ) );
-			gl().glVertex3fv( normal3f_to_array( vertex ) );
-			vertex.x = -vertex.x;
-			gl().glVertex3fv( normal3f_to_array( vertex ) );
-		}
-	}
-	gl().glEnd();
-}
-
-class RenderableNormalQuantisation : public OpenGLRenderable
-{
-public:
-	void render( RenderStateFlags state ) const {
-		normalquantisation_draw();
-	}
-};
-
 const float g_test_quantise_normal = 1.f / static_cast<float>( 1 << 3 );
 
 class TestNormalQuantisation

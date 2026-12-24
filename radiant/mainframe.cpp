@@ -35,7 +35,6 @@
 #include "ishaders.h"
 #include "ieclass.h"
 #include "irender.h"
-#include "igl.h"
 #include "moduleobserver.h"
 
 #include <ctime>
@@ -66,7 +65,6 @@
 #include <glib.h>
 #include "moduleobservers.h"
 
-#include "gtkutil/glfont.h"
 #include "gtkutil/glwidget.h"
 #include "gtkutil/image.h"
 #include "gtkutil/menu.h"
@@ -77,6 +75,7 @@
 #include "brushmanip.h"
 #include "camwindow.h"
 #include "csg.h"
+#include "draw_gl.h"
 #include "commands.h"
 #include "console.h"
 #include "entity.h"
@@ -98,7 +97,6 @@
 #include "plugintoolbar.h"
 #include "preferences.h"
 #include "qe3.h"
-#include "qgl.h"
 #include "select.h"
 #include "selection.h"
 #include "server.h"
@@ -2014,10 +2012,9 @@ void OpenGLFont_select(){
 	if( OpenGLFont_dialog( MainFrame_getWindow(), g_OpenGLFont.c_str(), g_OpenGLFontSize, newfont, newsize ) ){
 		{
 			ScopeDisableScreenUpdates disableScreenUpdates( "Processing...", "Changing OpenGL Font" );
-			delete GlobalOpenGL().m_font;
 			g_OpenGLFont = newfont;
 			g_OpenGLFontSize = newsize;
-			GlobalOpenGL().m_font = glfont_create( g_OpenGLFont.c_str(), g_OpenGLFontSize, g_strAppPath.c_str() );
+			DrawGL_setFont( g_OpenGLFont.c_str(), g_OpenGLFontSize );
 		}
 		UpdateAllWindows();
 	}
@@ -2025,27 +2022,21 @@ void OpenGLFont_select(){
 
 
 void GlobalGL_sharedContextCreated(){
-	// report OpenGL information
-	globalOutputStream() << "GL_VENDOR: " << reinterpret_cast<const char*>( gl().glGetString( GL_VENDOR ) ) << '\n';
-	globalOutputStream() << "GL_RENDERER: " << reinterpret_cast<const char*>( gl().glGetString( GL_RENDERER ) ) << '\n';
-	globalOutputStream() << "GL_VERSION: " << reinterpret_cast<const char*>( gl().glGetString( GL_VERSION ) ) << '\n';
-	globalOutputStream() << "GL_EXTENSIONS: " << reinterpret_cast<const char*>( gl().glGetString( GL_EXTENSIONS ) ) << '\n';
-
-	QGL_sharedContextCreated( GlobalOpenGL() );
+	DrawGL_sharedContextCreated();
 
 	ShaderCache_extensionsInitialised();
 
 	GlobalShaderCache().realise();
 	Textures_Realise();
 
-	GlobalOpenGL().m_font = glfont_create( g_OpenGLFont.c_str(), g_OpenGLFontSize, g_strAppPath.c_str() );
+	DrawGL_setFont( g_OpenGLFont.c_str(), g_OpenGLFontSize );
 }
 
 void GlobalGL_sharedContextDestroyed(){
 	Textures_Unrealise();
 	GlobalShaderCache().unrealise();
 
-	QGL_sharedContextDestroyed( GlobalOpenGL() );
+	DrawGL_sharedContextDestroyed();
 }
 
 

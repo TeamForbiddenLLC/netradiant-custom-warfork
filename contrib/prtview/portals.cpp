@@ -299,11 +299,10 @@ void Portals_constructShaders(){
 	if ( portals.fog ) {
 		state.m_state |= RENDER_FOG;
 
-		state.m_fog.mode = GL_EXP;
+		state.m_fog.mode = gfx::Fog::Exp;
 		state.m_fog.density = 0.001f;
 		state.m_fog.start = 10.0f;
 		state.m_fog.end = 10000.0f;
-		state.m_fog.index = 0;
 		state.m_fog.colour[0] = portals.fp_color_fog[0];
 		state.m_fog.colour[1] = portals.fp_color_fog[1];
 		state.m_fog.colour[2] = portals.fp_color_fog[2];
@@ -336,11 +335,10 @@ void Portals_constructShaders(){
 	if ( portals.fog ) {
 		state.m_state |= RENDER_FOG;
 
-		state.m_fog.mode = GL_EXP;
+		state.m_fog.mode = gfx::Fog::Exp;
 		state.m_fog.density = 0.001f;
 		state.m_fog.start = 10.0f;
 		state.m_fog.end = 10000.0f;
-		state.m_fog.index = 0;
 		state.m_fog.colour[0] = portals.fp_color_fog[0];
 		state.m_fog.colour[1] = portals.fp_color_fog[1];
 		state.m_fog.colour[2] = portals.fp_color_fog[2];
@@ -396,15 +394,15 @@ void CPortalsRender::renderWireframe( Renderer& renderer, const VolumeTest& volu
 	renderer.addRenderable( m_drawWireframe, g_matrix4_identity );
 }
 
-void CPortalsDrawWireframe::render( RenderStateFlags state ) const {
+void CPortalsDrawWireframe::render( gfx::DrawContext& context, RenderStateFlags state ) const {
 	for ( const auto& prt : portals.portal )
 	{
-		gl().glBegin( GL_LINE_LOOP );
+		context.begin( gfx::Primitive::LineLoop );
 
 		for ( const auto& p : prt.point )
-			gl().glVertex3fv( p.data() );
+			context.vertex( p );
 
-		gl().glEnd();
+		context.end();
 	}
 }
 
@@ -445,7 +443,7 @@ void CPortalsRender::renderSolid( Renderer& renderer, const VolumeTest& volume )
 	}
 }
 
-void CPortalsDrawSolid::render( RenderStateFlags state ) const {
+void CPortalsDrawSolid::render( gfx::DrawContext& context, RenderStateFlags state ) const {
 	const float opacity = portals.opacity_3d / 100.0f;
 
 	if ( portals.zbuffer != 0 ) {
@@ -475,14 +473,14 @@ void CPortalsDrawSolid::render( RenderStateFlags state ) const {
 					) continue;
 				}
 
-				gl().glColor4f( prt->fp_color_random[0], prt->fp_color_random[1], prt->fp_color_random[2], opacity );
+				context.colour = gfx::Colour( prt->fp_color_random[0], prt->fp_color_random[1], prt->fp_color_random[2], opacity );
 
-				gl().glBegin( GL_POLYGON );
+				context.begin( gfx::Primitive::Polygon );
 
 				for ( const auto& p : prt->point )
-					gl().glVertex3fv( p.data() );
+					context.vertex( p );
 
-				gl().glEnd();
+				context.end();
 			}
 		}
 	}
@@ -503,20 +501,20 @@ void CPortalsDrawSolid::render( RenderStateFlags state ) const {
 					) continue;
 				}
 
-				gl().glColor4f( prt.fp_color_random[0], prt.fp_color_random[1], prt.fp_color_random[2], opacity );
+				context.colour = gfx::Colour( prt.fp_color_random[0], prt.fp_color_random[1], prt.fp_color_random[2], opacity );
 
-				gl().glBegin( GL_POLYGON );
+				context.begin( gfx::Primitive::Polygon );
 
 				for ( const auto& p : prt.point )
-					gl().glVertex3fv( p.data() );
+					context.vertex( p );
 
-				gl().glEnd();
+				context.end();
 			}
 		}
 	}
 }
 
-void CPortalsDrawSolidOutline::render( RenderStateFlags state ) const {
+void CPortalsDrawSolidOutline::render( gfx::DrawContext& context, RenderStateFlags state ) const {
 	for ( const auto& prt : portals.portal )
 	{
 		if( ( !prt.hint && portals.draw_nonhints )
@@ -532,12 +530,12 @@ void CPortalsDrawSolidOutline::render( RenderStateFlags state ) const {
 				) continue;
 			}
 
-			gl().glBegin( GL_LINE_LOOP );
+			context.begin( gfx::Primitive::LineLoop );
 
 			for ( const auto& p : prt.inner_point )
-				gl().glVertex3fv( p.data() );
+				context.vertex( p );
 
-			gl().glEnd();
+			context.end();
 		}
 	}
 }

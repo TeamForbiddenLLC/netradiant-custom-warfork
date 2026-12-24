@@ -30,34 +30,39 @@
 // Higher bits have the most effect - slowest state changes should be highest.
 
 const unsigned int RENDER_DEFAULT        = 0;
-const unsigned int RENDER_LINESTIPPLE    = 1 << 0; // glEnable( GL_LINE_STIPPLE )
-const unsigned int RENDER_POLYGONSTIPPLE = 1 << 1; // glEnable( GL_POLYGON_STIPPLE )
-const unsigned int RENDER_ALPHATEST      = 1 << 2; // glEnable( GL_ALPHA_TEST )
-const unsigned int RENDER_DEPTHTEST      = 1 << 3; // glEnable( GL_DEPTH_TEST )
-const unsigned int RENDER_DEPTHWRITE     = 1 << 4; // glDepthMask( GL_TRUE )
-const unsigned int RENDER_COLOURWRITE    = 1 << 5; // glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE )
-const unsigned int RENDER_CULLFACE       = 1 << 6; // glEnable( GL_CULL_FACE )
-const unsigned int RENDER_SCALED         = 1 << 7; // glEnable( GL_NORMALIZE )
-const unsigned int RENDER_SMOOTH         = 1 << 8; // glShadeModel
-const unsigned int RENDER_FOG            = 1 << 9; // glEnable( GL_FOG)
-const unsigned int RENDER_LIGHTING       = 1 << 10; // glEnable( GL_LIGHTING )
-const unsigned int RENDER_BLEND          = 1 << 11; // glEnable( GL_BLEND )
-const unsigned int RENDER_OFFSETLINE     = 1 << 12; // glEnable( GL_POLYGON_OFFSET_LINE )
-const unsigned int RENDER_FILL           = 1 << 13; // glPolygonMode
-const unsigned int RENDER_COLOURARRAY    = 1 << 14; // glEnableClientState( GL_COLOR_ARRAY )
-const unsigned int RENDER_COLOURCHANGE   = 1 << 15; // render() is allowed to call glColor*()
-const unsigned int RENDER_TEXTURE        = 1 << 16; // glEnable( GL_TEXTURE_2D )
+const unsigned int RENDER_LINESTIPPLE    = 1 << 0; // State::lineStipple
+const unsigned int RENDER_POLYGONSTIPPLE = 1 << 1; // State::polygonStipple
+const unsigned int RENDER_ALPHATEST      = 1 << 2; // State::alphaTest
+const unsigned int RENDER_DEPTHTEST      = 1 << 3; // State::depthTest
+const unsigned int RENDER_DEPTHWRITE     = 1 << 4; // State::depthWrite
+const unsigned int RENDER_COLOURWRITE    = 1 << 5; // State::colourWrite
+const unsigned int RENDER_CULLFACE       = 1 << 6; // State::cull
+const unsigned int RENDER_SCALED         = 1 << 7; // State::normalize
+const unsigned int RENDER_SMOOTH         = 1 << 8; // State::smooth
+const unsigned int RENDER_FOG            = 1 << 9; // State::fog
+const unsigned int RENDER_LIGHTING       = 1 << 10; // State::lighting
+const unsigned int RENDER_BLEND          = 1 << 11; // State::blend
+const unsigned int RENDER_OFFSETLINE     = 1 << 12; // State::offsetLine
+const unsigned int RENDER_FILL           = 1 << 13; // State::fill
+const unsigned int RENDER_COLOURARRAY    = 1 << 14; // State::colourArray
+const unsigned int RENDER_COLOURCHANGE   = 1 << 15; // render() is allowed to change the colour
+const unsigned int RENDER_TEXTURE        = 1 << 16; // State::texture
 const unsigned int RENDER_BUMP           = 1 << 17;
 const unsigned int RENDER_PROGRAM        = 1 << 18;
 const unsigned int RENDER_SCREEN         = 1 << 19;
 const unsigned int RENDER_TEXT           = 1 << 20; // override: globalstate |= RENDER_TEXTURE | RENDER_BLEND | RENDER_FILL
 const unsigned int RENDER_OVERRIDE       = 1 << 21; // override: globalstate |= RENDER_FILL
-const unsigned int RENDER_OFFSETFILL     = 1 << 22; // glEnable( GL_POLYGON_OFFSET_FILL )
+const unsigned int RENDER_OFFSETFILL     = 1 << 22; // State::offsetFill
 typedef unsigned int RenderStateFlags;
 
 
 class AABB;
 class Matrix4;
+
+namespace gfx
+{
+class DrawContext;
+}
 
 class Shader;
 
@@ -97,14 +102,10 @@ public:
 	virtual void forEachLight( const RendererLightCallback& callback ) const = 0;
 };
 
-const int c_attr_TexCoord0 = 1;
-const int c_attr_Tangent = 3;
-const int c_attr_Binormal = 4;
-
 class OpenGLRenderable
 {
 public:
-	virtual void render( RenderStateFlags state ) const = 0;
+	virtual void render( gfx::DrawContext& context, RenderStateFlags state ) const = 0;
 };
 
 class Matrix4;
@@ -132,7 +133,7 @@ public:
 	virtual Shader* capture( const char* name ) = 0;
 	virtual void release( const char* name ) = 0;
 	/*! Render all Shader objects. */
-	virtual void render( RenderStateFlags globalstate, const Matrix4& modelview, const Matrix4& projection, const Vector3& viewer = Vector3( 0, 0, 0 ) ) = 0;
+	virtual void render( gfx::DrawContext& context, RenderStateFlags globalstate, const Matrix4& modelview, const Matrix4& projection, const Vector3& viewer = Vector3( 0, 0, 0 ) ) = 0;
 
 	virtual void realise() = 0;
 	virtual void unrealise() = 0;

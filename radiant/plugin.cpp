@@ -32,7 +32,7 @@
 #include "iscenegraph.h"
 #include "iselection.h"
 #include "iscriplib.h"
-#include "igl.h"
+#include "idraw.h"
 #include "iundo.h"
 #include "ireference.h"
 #include "ifiletypes.h"
@@ -183,7 +183,7 @@ class RadiantDependencies :
 	public GlobalFiletypesModuleRef,
 	public GlobalSelectionModuleRef,
 	public GlobalReferenceModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalEntityClassManagerModuleRef,
 	public GlobalUndoModuleRef,
 	public GlobalScripLibModuleRef,

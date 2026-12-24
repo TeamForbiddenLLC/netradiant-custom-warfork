@@ -22,10 +22,10 @@
 #pragma once
 
 /// \file
-/// \brief High-level constructs for efficient OpenGL rendering.
+/// \brief High-level constructs for efficient rendering.
 
 #include "irender.h"
-#include "igl.h"
+#include "idraw.h"
 
 #include "container/array.h"
 #include "math/vector.h"
@@ -34,7 +34,6 @@
 #include <vector>
 
 typedef unsigned int RenderIndex;
-const GLenum RenderIndexTypeID = GL_UNSIGNED_INT;
 
 /// \brief A resizable buffer of indices.
 class IndexBuffer
@@ -768,25 +767,6 @@ inline bool operator!=( const PointVertex& self, const PointVertex& other ){
 	return !operator==( self, other );
 }
 
-struct DepthTestedPointVertex
-{
-	Colour4b colour;
-	Vertex3f vertex;
-	GLuint query = 0;
-
-	DepthTestedPointVertex() = default;
-	~DepthTestedPointVertex(){
-		if( query != 0 )
-			gl().glDeleteQueries( 1, &query );
-	}
-	DepthTestedPointVertex( Vertex3f _vertex )
-		: colour( Colour4b( 255, 255, 255, 255 ) ), vertex( _vertex ){
-	}
-	DepthTestedPointVertex( Vertex3f _vertex, Colour4b _colour )
-		: colour( _colour ), vertex( _vertex ){
-	}
-};
-
 /// \brief Standard vertex type for lit/textured meshes.
 struct ArbitraryMeshVertex
 {
@@ -839,46 +819,49 @@ inline ArbitraryMeshVertex arbitrarymeshvertex_quantised( const ArbitraryMeshVer
 }
 
 
-/// \brief Sets up the OpenGL colour and vertex arrays for \p array.
-template<typename PointVertex_t>
-inline void pointvertex_gl_array( const PointVertex_t* array ){
-	gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex_t ), &array->colour );
-	gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex_t ), &array->vertex );
+/// \brief The colour and vertex arrays of \p array.
+inline gfx::Arrays pointvertex_arrays( const PointVertex* array ){
+	gfx::Arrays arrays;
+	arrays.colour = { &array->colour, sizeof( PointVertex ), gfx::Attribute::UByte4 };
+	arrays.position = { &array->vertex, sizeof( PointVertex ), gfx::Attribute::Float3 };
+	return arrays;
 }
 
-template<typename PointVertex_t>
+/// \brief The arrays of \p array.
+inline gfx::Arrays arbitrarymeshvertex_arrays( const ArbitraryMeshVertex* array ){
+	gfx::Arrays arrays;
+	arrays.position = { &array->vertex, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
+	arrays.texcoord = { &array->texcoord, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float2 };
+	arrays.normal = { &array->normal, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
+	arrays.tangent = { &array->tangent, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
+	arrays.bitangent = { &array->bitangent, sizeof( ArbitraryMeshVertex ), gfx::Attribute::Float3 };
+	return arrays;
+}
+
 class RenderablePointArray : public OpenGLRenderable
 {
-	const Array<PointVertex_t>& m_array;
-	const GLenum m_mode;
+	const Array<PointVertex>& m_array;
+	const gfx::Primitive m_mode;
 public:
-	RenderablePointArray( const Array<PointVertex_t>& array, GLenum mode )
+	RenderablePointArray( const Array<PointVertex>& array, gfx::Primitive mode )
 		: m_array( array ), m_mode( mode ){
 	}
-	void render( RenderStateFlags state ) const override {
-#define NV_DRIVER_BUG 0
-#if NV_DRIVER_BUG
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, 0, 0 );
-		gl().glVertexPointer( 3, GL_FLOAT, 0, 0 );
-		gl().glDrawArrays( GL_TRIANGLE_FAN, 0, 0 );
-#endif
-		pointvertex_gl_array( m_array.data() );
-		gl().glDrawArrays( m_mode, 0, GLsizei( m_array.size() ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( m_mode, pointvertex_arrays( m_array.data() ), 0, m_array.size() );
 	}
 };
 
 class RenderablePointVector : public OpenGLRenderable
 {
 	std::vector<PointVertex> m_vector;
-	const GLenum m_mode;
+	const gfx::Primitive m_mode;
 public:
-	RenderablePointVector( GLenum mode )
+	RenderablePointVector( gfx::Primitive mode )
 		: m_mode( mode ){
 	}
 
-	void render( RenderStateFlags state ) const override {
-		pointvertex_gl_array( &m_vector.front() );
-		gl().glDrawArrays( m_mode, 0, GLsizei( m_vector.size() ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( m_mode, pointvertex_arrays( m_vector.data() ), 0, m_vector.size() );
 	}
 
 	std::size_t size() const {
@@ -901,87 +884,44 @@ public:
 
 class RenderableVertexBuffer : public OpenGLRenderable
 {
-	const GLenum m_mode;
+	const gfx::Primitive m_mode;
 	const VertexBuffer<PointVertex>& m_vertices;
 public:
-	RenderableVertexBuffer( GLenum mode, const VertexBuffer<PointVertex>& vertices )
+	RenderableVertexBuffer( gfx::Primitive mode, const VertexBuffer<PointVertex>& vertices )
 		: m_mode( mode ), m_vertices( vertices ){
 	}
 
-	void render( RenderStateFlags state ) const override {
-		pointvertex_gl_array( m_vertices.data() );
-		gl().glDrawArrays( m_mode, 0, m_vertices.size() );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( m_mode, pointvertex_arrays( m_vertices.data() ), 0, m_vertices.size() );
 	}
 };
 
 class RenderableIndexBuffer : public OpenGLRenderable
 {
-	const GLenum m_mode;
+	const gfx::Primitive m_mode;
 	const IndexBuffer& m_indices;
 	const VertexBuffer<PointVertex>& m_vertices;
 public:
-	RenderableIndexBuffer( GLenum mode, const IndexBuffer& indices, const VertexBuffer<PointVertex>& vertices )
+	RenderableIndexBuffer( gfx::Primitive mode, const IndexBuffer& indices, const VertexBuffer<PointVertex>& vertices )
 		: m_mode( mode ), m_indices( indices ), m_vertices( vertices ){
 	}
 
-	void render( RenderStateFlags state ) const override {
-#if 1
-		pointvertex_gl_array( m_vertices.data() );
-		gl().glDrawElements( m_mode, GLsizei( m_indices.size() ), RenderIndexTypeID, m_indices.data() );
-#else
-		gl().glBegin( m_mode );
-		if ( state & RENDER_COLOURARRAY != 0 ) {
-			for ( std::size_t i = 0; i < m_indices.size(); ++i )
-			{
-				gl().glColor4ubv( &m_vertices[m_indices[i]].colour.r );
-				gl().glVertex3fv( &m_vertices[m_indices[i]].vertex.x );
-			}
-		}
-		else
-		{
-			for ( std::size_t i = 0; i < m_indices.size(); ++i )
-			{
-				gl().glVertex3fv( &m_vertices[m_indices[i]].vertex.x );
-			}
-		}
-		gl().glEnd();
-#endif
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.drawIndexed( m_mode, pointvertex_arrays( m_vertices.data() ), m_indices.data(), m_indices.size() );
 	}
 };
 
+/// \brief Draws points in a different colour if they are occluded.
 class RenderableDepthTestedPointArray : public OpenGLRenderable
 {
-	Array<DepthTestedPointVertex>& m_array;
-	const GLenum m_mode;
+	const Array<PointVertex>& m_array;
 public:
-	RenderableDepthTestedPointArray( Array<DepthTestedPointVertex>& array, GLenum mode )
-		: m_array( array ), m_mode( mode ){
+	RenderableDepthTestedPointArray( const Array<PointVertex>& array )
+		: m_array( array ){
 	}
-	void render( RenderStateFlags state ) const override {
-		if( state & RENDER_COLOURWRITE ){ // render depending on visibility
-			for( auto& p : m_array ){
-				GLuint sampleCount;
-				gl().glGetQueryObjectuiv( p.query, GL_QUERY_RESULT, &sampleCount );
-				if ( sampleCount == 0 ){
-					p.colour = colour_occluded;
-				}
-				else{
-					p.colour = colour_vertex;
-				}
-			}
-			pointvertex_gl_array( m_array.data() );
-			gl().glDrawArrays( m_mode, 0, GLsizei( m_array.size() ) );
-		}
-		else{ // test visibility
-			for( auto& p : m_array ){
-				if( p.query == 0 )
-					gl().glGenQueries( 1, &p.query );
-				gl().glBeginQuery( GL_SAMPLES_PASSED, p.query );
-				gl().glVertexPointer( 3, GL_FLOAT, 0, &p.vertex );
-				gl().glDrawArrays( m_mode, 0, 1 );
-				gl().glEndQuery( GL_SAMPLES_PASSED );
-			}
-		}
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.drawOcclusionPoints( pointvertex_arrays( m_array.data() ).position, m_array.size(),
+		                             gfx::Colour::bytes( &colour_vertex.r, colour_vertex.a ), gfx::Colour::bytes( &colour_occluded.r, colour_occluded.a ) );
 	}
 };
 
@@ -1260,57 +1200,39 @@ class RenderTextLabel : public OpenGLRenderable
 	unsigned int width;
 	unsigned int height;
 public:
-	GLuint tex = 0;
+	gfx::TextureId tex = 0;
 	unsigned int subTex = 0;
 	Vector2 screenPos;
 	~RenderTextLabel(){
 		texFree();
 	}
 	void texAlloc( const char* text, const Vector3& color01 ){
-		gl().glGenTextures( 1, &tex );
-		if( tex > 0 ){
-			const BasicVector3<unsigned char> colour = color01 * 255.f;
-			GlobalOpenGL().m_font->renderString( text, tex, colour.data(), width, height );
-		}
+		tex = GlobalDraw().createLabel( text, gfx::Colour( color01 ), width, height );
 	}
 	void texFree(){
 		if( tex > 0 ){
-			gl().glDeleteTextures( 1, &tex );
+			GlobalDraw().destroyTexture( tex );
 			tex = 0;
 		}
 	}
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		if( tex > 0 ){
-			gl().glBindTexture( GL_TEXTURE_2D, tex );
+			context.state.texture = tex;
 			//Here we draw the texturemaped quads.
 			//The bitmap that we got from FreeType was not
 			//oriented quite like we would like it to be,
 			//so we need to link the texture to the quad
 			//so that the result will be properly aligned.
-#if 0
-			const float verts[4][2] = { { screenPos.x(), screenPos.y() },
-			                            { screenPos.x(), screenPos.y() + height + .01f },
-			                            { screenPos.x() + width + .01f, screenPos.y() + height + .01f },
-			                            { screenPos.x() + width + .01f, screenPos.y() } };
-			const float coords[4][2] = { { subTex / 3.f, 1 },
-			                             { subTex / 3.f, 0 },
-			                             { ( subTex + 1 ) / 3.f, 0 },
-			                             { ( subTex + 1 ) / 3.f, 1 } };
-			gl().glVertexPointer( 2, GL_FLOAT, 0, verts );
-			gl().glTexCoordPointer( 2, GL_FLOAT, 0, coords );
-			gl().glDrawArrays( GL_QUADS, 0, 4 );
-#else // this is faster :0
-			gl().glBegin( GL_QUADS );
-			gl().glTexCoord2f( subTex / 3.f, 1 );
-			gl().glVertex2f( screenPos.x(), screenPos.y() );
-			gl().glTexCoord2f( subTex / 3.f, 0 );
-			gl().glVertex2f( screenPos.x(), screenPos.y() + height + .01f );
-			gl().glTexCoord2f( ( subTex + 1 ) / 3.f, 0 );
-			gl().glVertex2f( screenPos.x() + width + .01f, screenPos.y() + height + .01f );
-			gl().glTexCoord2f( ( subTex + 1 ) / 3.f, 1 );
-			gl().glVertex2f( screenPos.x() + width + .01f, screenPos.y() );
-			gl().glEnd();
-#endif
+			context.begin( gfx::Primitive::Quads );
+			context.setTexcoord( subTex / 3.f, 1 );
+			context.vertex( screenPos.x(), screenPos.y() );
+			context.setTexcoord( subTex / 3.f, 0 );
+			context.vertex( screenPos.x(), screenPos.y() + height + .01f );
+			context.setTexcoord( ( subTex + 1 ) / 3.f, 0 );
+			context.vertex( screenPos.x() + width + .01f, screenPos.y() + height + .01f );
+			context.setTexcoord( ( subTex + 1 ) / 3.f, 1 );
+			context.vertex( screenPos.x() + width + .01f, screenPos.y() );
+			context.end();
 		}
 	}
 };

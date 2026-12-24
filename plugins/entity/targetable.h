@@ -53,7 +53,7 @@ public:
 	Vector3 start;
 	Vector3 end;
 
-	void render( RenderStateFlags state ) const {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const {
 		float s1[2], s2[2];
 		Vector3 dir( vector3_subtracted( end, start ) );
 		double len = vector3_length( dir );
@@ -63,10 +63,10 @@ public:
 		s2[0] = dir[0] + dir[1];
 		s2[1] = -dir[0] + dir[1];
 
-		gl().glBegin( GL_LINES );
+		context.begin( gfx::Primitive::Lines );
 
-		gl().glVertex3fv( vector3_to_array( start ) );
-		gl().glVertex3fv( vector3_to_array( end ) );
+		context.vertex( start );
+		context.vertex( end );
 
 		len *= 0.0625; // half / 8
 
@@ -74,13 +74,13 @@ public:
 		for ( unsigned int i = 0, count = ( len < 32 ) ? 1 : static_cast<unsigned int>( len * 0.0625 ); i < count; ++i )
 		{
 			vector3_add( arrow, vector3_scaled( dir, ( len < 32 ) ? len : 32 ) );
-			gl().glVertex3fv( vector3_to_array( arrow ) );
-			gl().glVertex3f( arrow[0] + s1[0], arrow[1] + s1[1], arrow[2] + dir[2] );
-			gl().glVertex3fv( vector3_to_array( arrow ) );
-			gl().glVertex3f( arrow[0] + s2[0], arrow[1] + s2[1], arrow[2] + dir[2] );
+			context.vertex( arrow );
+			context.vertex( arrow[0] + s1[0], arrow[1] + s1[1], arrow[2] + dir[2] );
+			context.vertex( arrow );
+			context.vertex( arrow[0] + s2[0], arrow[1] + s2[1], arrow[2] + dir[2] );
 		}
 
-		gl().glEnd();
+		context.end();
 	}
 };
 #endif
@@ -288,32 +288,6 @@ public:
 };
 
 
-#if 0
-class RenderableTargetingEntity
-{
-	TargetingEntity& m_targets;
-	mutable RenderablePointVector m_target_lines;
-public:
-	static Shader* m_state;
-
-	RenderableTargetingEntity( TargetingEntity& targets )
-		: m_targets( targets ), m_target_lines( GL_LINES ){
-	}
-	void compile( const VolumeTest& volume, const Vector3& world_position ) const {
-		m_target_lines.clear();
-		m_target_lines.reserve( m_targets.size() * 14 );
-		TargetingEntity_forEach( m_targets, TargetLinesPushBack( m_target_lines, world_position, volume ) );
-	}
-	void render( Renderer& renderer, const VolumeTest& volume, const Vector3& world_position ) const {
-		if ( !m_targets.empty() ) {
-			compile( volume, world_position );
-			if ( !m_target_lines.empty() ) {
-				renderer.addRenderable( m_target_lines, g_matrix4_identity );
-			}
-		}
-	}
-};
-#endif
 class RenderableTargetingEntities
 {
 	const TargetingEntities& m_targets;
@@ -322,7 +296,7 @@ public:
 //static Shader* m_state;
 
 	RenderableTargetingEntities( const TargetingEntities& targets )
-		: m_targets( targets ), m_target_lines( GL_LINES ){
+		: m_targets( targets ), m_target_lines( gfx::Primitive::Lines ){
 	}
 	void compile( const VolumeTest& volume, const Vector3& world_position ) const {
 		m_target_lines.clear();

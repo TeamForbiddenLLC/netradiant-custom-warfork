@@ -574,13 +574,16 @@ private:
 
 		RenderablePoly( const std::vector<std::vector<Vector3>>& polygons ) : m_polygons( polygons ){
 		}
-		void render( RenderStateFlags state ) const override {
-			gl().glPolygonOffset( -2, -2 );
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+			const gfx::State saved = context.state;
+			context.state.offsetFactor = -2;
+			context.state.offsetUnits = -2;
 			for( const auto& poly : m_polygons ){
-				gl().glVertexPointer( 3, GL_FLOAT, sizeof( m_polygons[0][0] ), poly[0].data() );
-				gl().glDrawArrays( GL_POLYGON, 0, GLsizei( poly.size() ) );
+				gfx::Arrays arrays;
+				arrays.position = { poly.data(), sizeof( poly[0] ), gfx::Attribute::Float3 };
+				context.draw( gfx::Primitive::Polygon, arrays, 0, poly.size() );
 			}
-			gl().glPolygonOffset( -1, 1 ); // restore default
+			context.state = saved;
 		}
 	};
 	RenderablePoly m_renderPoly{ m_polygons };
@@ -591,9 +594,10 @@ private:
 
 		RenderableCircle( std::size_t size ) : m_vertices( size ){
 		}
-		void render( RenderStateFlags state ) const override {
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_vertices.data()->vertex );
-			gl().glDrawArrays( GL_LINE_LOOP, 0, GLsizei( m_vertices.size() ) );
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+			gfx::Arrays arrays;
+			arrays.position = pointvertex_arrays( m_vertices.data() ).position;
+			context.draw( gfx::Primitive::LineLoop, arrays, 0, m_vertices.size() );
 		}
 	};
 	RenderableCircle m_renderCircle;

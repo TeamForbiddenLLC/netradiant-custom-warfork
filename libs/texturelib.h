@@ -23,10 +23,9 @@
 
 #include "generic/vector.h"
 typedef Vector3 Colour3;
-typedef unsigned int GLuint;
 class LoadImageCallback;
 
-// describes a GL texture
+// describes a texture
 struct qtexture_t
 {
 	qtexture_t( const LoadImageCallback& load, const char* name ) : load( load ), name( name ){
@@ -34,7 +33,7 @@ struct qtexture_t
 	const LoadImageCallback& load;
 	const char* name;
 	std::size_t width, height;
-	GLuint texture_number; // gl bind number
+	unsigned int texture_number; // gfx::TextureId
 	Colour3 color; // for flat shade mode
 	int surfaceFlags, contentFlags, value;
 };

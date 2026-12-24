@@ -256,10 +256,8 @@ public:
 		PointVertex( Vertex3f( 0, 0, size ), g_colour_z ),
 	}{}
 
-	void render( RenderStateFlags state ) const override {
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_vertices->vertex );
-		gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_vertices->colour );
-		gl().glDrawArrays( GL_LINES, 0, std::size( m_vertices ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( gfx::Primitive::Lines, pointvertex_arrays( m_vertices ), 0, std::size( m_vertices ) );
 	}
 
 	void render( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld ) const {

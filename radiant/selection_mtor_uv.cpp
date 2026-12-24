@@ -33,21 +33,17 @@ class UVManipulatorImpl final : public UVManipulator, public Manipulatable
 	struct RenderablePoints : public OpenGLRenderable
 	{
 		std::vector<PointVertex> m_points;
-		void render( RenderStateFlags state ) const override {
-			gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_points[0].colour );
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_points[0].vertex );
-			gl().glDrawArrays( GL_POINTS, 0, m_points.size() );
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+			context.draw( gfx::Primitive::Points, pointvertex_arrays( m_points.data() ), 0, m_points.size() );
 		}
 	};
 	struct RenderableLines : public OpenGLRenderable
 	{
 		std::vector<PointVertex> m_lines;
 
-		void render( RenderStateFlags state ) const override {
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 			if( m_lines.size() != 0 ){
-				gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_lines[0].colour );
-				gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_lines[0].vertex );
-				gl().glDrawArrays( GL_LINES, 0, m_lines.size() );
+				context.draw( gfx::Primitive::Lines, pointvertex_arrays( m_lines.data() ), 0, m_lines.size() );
 			}
 		}
 	};
@@ -57,13 +53,13 @@ class UVManipulatorImpl final : public UVManipulator, public Manipulatable
 		std::vector<RenderIndex> m_trianglesIndices;
 		const PatchControlArray* m_patchControlArray;
 
-		void render( RenderStateFlags state ) const override {
+		void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 			if( state & RENDER_FILL ){
 				const std::vector<Vector3> normals( m_patchControlArray->size(), g_vector3_axis_z );
-				gl().glNormalPointer( GL_FLOAT, sizeof( Vector3 ), normals.data() );
-				gl().glVertexPointer( 2, GL_FLOAT, sizeof( PatchControl ), &m_patchControlArray->data()->m_texcoord );
-				gl().glTexCoordPointer( 2, GL_FLOAT, sizeof( PatchControl ), &m_patchControlArray->data()->m_texcoord );
-				gl().glDrawElements( GL_TRIANGLES, GLsizei( m_trianglesIndices.size() ), RenderIndexTypeID, m_trianglesIndices.data() );
+				gfx::Arrays arrays;
+				arrays.normal = { normals.data(), sizeof( Vector3 ), gfx::Attribute::Float3 };
+				arrays.position = arrays.texcoord = { &m_patchControlArray->data()->m_texcoord, sizeof( PatchControl ), gfx::Attribute::Float2 };
+				context.drawIndexed( gfx::Primitive::Triangles, arrays, m_trianglesIndices.data(), m_trianglesIndices.size() );
 			}
 		}
 	};

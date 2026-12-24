@@ -36,9 +36,8 @@ class RenderableCurve : public OpenGLRenderable
 {
 public:
 	std::vector<PointVertex> m_vertices;
-	void render( RenderStateFlags state ) const override {
-		pointvertex_gl_array( &m_vertices.front() );
-		gl().glDrawArrays( GL_LINE_STRIP, 0, GLsizei( m_vertices.size() ) );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.draw( gfx::Primitive::LineStrip, pointvertex_arrays( m_vertices.data() ), 0, m_vertices.size() );
 	}
 };
 
@@ -139,8 +138,8 @@ public:
 	CurveEdit( ControlPoints& controlPoints, const SelectionChangeCallback& selectionChanged ) :
 		m_selectionChanged( selectionChanged ),
 		m_controlPoints( controlPoints ),
-		m_controlsRender( GL_POINTS ),
-		m_selectedRender( GL_POINTS ){
+		m_controlsRender( gfx::Primitive::Points ),
+		m_selectedRender( gfx::Primitive::Points ){
 	}
 
 	template<typename Functor>

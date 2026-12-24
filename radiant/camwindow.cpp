@@ -31,7 +31,8 @@
 
 #include "iscenegraph.h"
 #include "irender.h"
-#include "igl.h"
+#include "draw_gl.h"
+#include "idraw.h"
 #include "icamera.h"
 #include "cullable.h"
 #include "renderable.h"
@@ -853,13 +854,12 @@ private:
 class RenderableCamWorkzone : public OpenGLRenderable
 {
 	mutable std::array<Vector3, 9999> m_verticesarr[3];
-	mutable std::array<GLboolean, 9999> m_edgearr[3];
+	mutable std::array<uint8_t, 9999> m_edgearr[3];
 	mutable std::array<Colour4b, 9999> m_colorarr0[3];
 	mutable std::array<Colour4b, 9999> m_colorarr1[3];
 public:
-	void render( RenderStateFlags state ) const override {
-		gl().glEnableClientState( GL_EDGE_FLAG_ARRAY );
-
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		const gfx::State saved = context.state;
 		const AABB bounds = GlobalSelectionSystem().getBoundsSelected();
 
 		for( std::size_t i = 0; i < 3; ++i ){
@@ -912,20 +912,21 @@ public:
 				colorarr1[count + 2] = colorarr1[count + 3] = Colour4b( 255, 255, 255, alpha2 * 255 );
 				coord += grid;
 				edgearr[count] =
-				edgearr[count + 2] = GL_FALSE;
+				edgearr[count + 2] = false;
 				edgearr[count + 1] =
-				edgearr[count + 3] = GL_TRUE;
+				edgearr[count + 3] = true;
 			}
 
 			if( points.size() == 1 ){
 				points.push_back( points[0] + g_vector3_axes[i2] * 8 );
 				for( std::size_t k = 0; k < count; k += 4 ){
-					edgearr[k + 1] = GL_FALSE;
+					edgearr[k + 1] = false;
 				}
 			}
 
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( Vector3 ), verticesarr.data()->data() );
-			gl().glEdgeFlagPointer( sizeof( GLboolean ), edgearr.data() );
+			gfx::Arrays arrays;
+			arrays.position = { verticesarr.data(), sizeof( Vector3 ), gfx::Attribute::Float3 };
+			arrays.edges = edgearr.data();
 			for( std::vector<Vector3>::const_iterator j = points.begin(); j != points.end(); ++++j ){
 				const std::vector<Vector3>::const_iterator jj = j + 1;
 				for( std::size_t k = 0; k < count; k += 4 ){
@@ -939,18 +940,19 @@ public:
 					verticesarr[k + 3][i3] = ( *j )[i3];
 				}
 
-				gl().glPolygonOffset( -2, 2 );
-				gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( Colour4b ), colorarr0.data() );
-				gl().glDrawArrays( GL_QUADS, start0? 0 : 2, GLsizei( count - ( start0? 4 : 2 ) ) );
+				context.state.offsetFactor = -2;
+				context.state.offsetUnits = 2;
+				arrays.colour = { colorarr0.data(), sizeof( Colour4b ), gfx::Attribute::UByte4 };
+				context.draw( gfx::Primitive::Quads, arrays, start0? 0 : 2, count - ( start0? 4 : 2 ) );
 
-				gl().glPolygonOffset( 1, -1 );
-				gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( Colour4b ), colorarr1.data() );
-				gl().glDrawArrays( GL_QUADS, start0? 2 : 0, GLsizei( count - ( start0? 2 : 4 ) ) );
-				gl().glPolygonOffset( -1, 1 ); // restore default
+				context.state.offsetFactor = 1;
+				context.state.offsetUnits = -1;
+				arrays.colour = { colorarr1.data(), sizeof( Colour4b ), gfx::Attribute::UByte4 };
+				context.draw( gfx::Primitive::Quads, arrays, start0? 2 : 0, count - ( start0? 2 : 4 ) );
 			}
 		}
 
-		gl().glDisableClientState( GL_EDGE_FLAG_ARRAY );
+		context.state = saved;
 	}
 
 	void render( Renderer& renderer, Shader* shader ) const {
@@ -1010,7 +1012,7 @@ public:
 		//globalOutputStream() << "queue... ";
 		m_deferredDraw.draw();
 	}
-	void draw();
+	void draw( gfx::DrawContext& context );
 
 	static void captureStates(){
 		m_state_text = GlobalShaderCache().capture( "$TEXT" );
@@ -1055,7 +1057,7 @@ public:
 
 	bool m_drawRequired{}; // whether complete redraw is required, or just overlay update is enough
 private:
-	void Cam_Draw();
+	void Cam_Draw( gfx::DrawContext& context );
 };
 
 Shader* CamWnd::m_state_select0 = 0;
@@ -1654,12 +1656,13 @@ protected:
 		if ( Map_Valid( g_map ) && ScreenUpdates_Enabled() && m_fbo->bind() ) {
 			if( m_camwnd.m_drawRequired ){
 				m_camwnd.m_drawRequired = false;
-				m_camwnd.draw();
+				GLDrawContext context( m_camwnd.getCamera().width, m_camwnd.getCamera().height );
+				m_camwnd.draw( context );
 			}
 			m_fbo->blit();
 			m_fbo->release();
-			m_camwnd.m_XORRectangle.render( m_camwnd.m_XORRect, m_camwnd.getCamera().width, m_camwnd.getCamera().height );
-			GlobalOpenGL_debugAssertNoErrors();
+			GLDrawContext context( m_camwnd.getCamera().width, m_camwnd.getCamera().height );
+			m_camwnd.m_XORRectangle.render( context, m_camwnd.m_XORRect );
 		}
 	}
 
@@ -1980,8 +1983,8 @@ public:
 		m_state_stack.back().m_state->addRenderable( renderable, world, m_state_stack.back().m_lights, tint );
 	}
 
-	void render( const Matrix4& modelview, const Matrix4& projection ){
-		GlobalShaderCache().render( m_globalstate, modelview, projection, m_viewer );
+	void render( gfx::DrawContext& context, const Matrix4& modelview, const Matrix4& projection ){
+		GlobalShaderCache().render( context, m_globalstate, modelview, projection, m_viewer );
 	}
 };
 
@@ -2053,63 +2056,27 @@ void ShowWireframeToggle(){
 	}
 }
 
-void CamWnd::Cam_Draw(){
+void CamWnd::Cam_Draw( gfx::DrawContext& context ){
 //		globalOutputStream() << "Cam_Draw()\n";
-
-	gl().glViewport( 0, 0, m_Camera.width, m_Camera.height );
-#if 0
-	GLint viewprt[4];
-	gl().glGetIntegerv( GL_VIEWPORT, viewprt );
-#endif
-
-	// enable depth buffer writes
-	gl().glDepthMask( GL_TRUE );
-	gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
 
 	Vector3 clearColour( 0, 0, 0 );
 	if ( m_Camera.draw_mode != cd_lighting ) {
 		clearColour = g_camwindow_globals.color_cameraback;
 	}
 
-	gl().glClearColor( clearColour[0], clearColour[1], clearColour[2], 0 );
-	gl().glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+	const gfx::Colour background( clearColour, 0 );
+	context.clear( &background, true );
 
 	extern void Renderer_ResetStats();
 	Renderer_ResetStats();
 	extern void Cull_ResetStats();
 	Cull_ResetStats();
 
-	gl().glMatrixMode( GL_PROJECTION );
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_Camera.projection ) );
-
-	gl().glMatrixMode( GL_MODELVIEW );
-	gl().glLoadMatrixf( reinterpret_cast<const float*>( &m_Camera.modelview ) );
-
+	context.projection = m_Camera.projection;
+	context.modelview = m_Camera.modelview;
 
 	// one directional light source directly behind the viewer
-	{
-		GLfloat inverse_cam_dir[4], ambient[4], diffuse[4]; //, material[4];
-
-		ambient[0] = ambient[1] = ambient[2] = 0.4f;
-		ambient[3] = 1;
-		diffuse[0] = diffuse[1] = diffuse[2] = 0.4f;
-		diffuse[3] = 1;
-		//material[0] = material[1] = material[2] = 0.8f;
-		//material[3] = 1;
-
-		inverse_cam_dir[0] = m_Camera.vpn[0];
-		inverse_cam_dir[1] = m_Camera.vpn[1];
-		inverse_cam_dir[2] = m_Camera.vpn[2];
-		inverse_cam_dir[3] = 0;
-
-		gl().glLightfv( GL_LIGHT0, GL_POSITION, inverse_cam_dir );
-
-		gl().glLightfv( GL_LIGHT0, GL_AMBIENT, ambient );
-		gl().glLightfv( GL_LIGHT0, GL_DIFFUSE, diffuse );
-
-		gl().glEnable( GL_LIGHT0 );
-	}
-
+	context.setLight( m_Camera.vpn, gfx::Colour( .4f, .4f, .4f ), gfx::Colour( .4f, .4f, .4f ) );
 
 	unsigned int globalstate = RENDER_DEPTHTEST
 	                         | RENDER_COLOURWRITE
@@ -2182,32 +2149,13 @@ void CamWnd::Cam_Draw(){
 			m_draw_size.render( renderer, m_state_text, m_view );
 		}
 
-		renderer.render( m_Camera.modelview, m_Camera.projection );
+		renderer.render( context, m_Camera.modelview, m_Camera.projection );
 	}
 
 	// prepare for 2d stuff
-	gl().glColor4f( 1, 1, 1, 1 );
-	gl().glDisable( GL_BLEND );
-	gl().glMatrixMode( GL_PROJECTION );
-	gl().glLoadIdentity();
-	gl().glOrtho( 0, m_Camera.width, 0, m_Camera.height, -100, 100 );
-	gl().glScalef( 1, -1, 1 );
-	gl().glTranslatef( 0, -m_Camera.height, 0 );
-	gl().glMatrixMode( GL_MODELVIEW );
-	gl().glLoadIdentity();
-
-	gl().glClientActiveTexture( GL_TEXTURE0 );
-	gl().glActiveTexture( GL_TEXTURE0 );
-
-	gl().glDisableClientState( GL_TEXTURE_COORD_ARRAY );
-	gl().glDisableClientState( GL_NORMAL_ARRAY );
-	gl().glDisableClientState( GL_COLOR_ARRAY );
-
-	gl().glDisable( GL_TEXTURE_2D );
-	gl().glDisable( GL_LIGHTING );
-	gl().glDisable( GL_COLOR_MATERIAL );
-	gl().glDisable( GL_DEPTH_TEST );
-	gl().glLineWidth( 1 );
+	context.ortho( 0, m_Camera.width, m_Camera.height, 0, -100, 100 );
+	context.modelview = g_matrix4_identity;
+	context.colour = gfx::Colour();
 
 	// draw the crosshair
 	if ( m_bFreeMove ) {
@@ -2216,7 +2164,7 @@ void CamWnd::Cam_Draw(){
 		constexpr float a = 6.5, b = 2.5;
 		for( float f : { 0.f, 1.f } )
 		{
-			gl().glColor3f( f, f, f );
+			context.colour = gfx::Colour( f, f, f );
 			const Vector2 verts[]{
 				cent + Vector2(  0,  a ) - Vector2( f, f ),
 				cent + Vector2(  0,  b ) - Vector2( f, f ),
@@ -2226,34 +2174,27 @@ void CamWnd::Cam_Draw(){
 				cent + Vector2(  b,  0 ) - Vector2( f, f ),
 				cent + Vector2( -a,  0 ) - Vector2( f, f ),
 				cent + Vector2( -b,  0 ) - Vector2( f, f ) };
-			gl().glVertexPointer( 2, GL_FLOAT, sizeof( *verts ), verts->data() );
-			gl().glDrawArrays( GL_LINES, 0, std::size( verts ) );
+			gfx::Arrays arrays;
+			arrays.position = { verts, sizeof( *verts ), gfx::Attribute::Float2 };
+			context.draw( gfx::Primitive::Lines, arrays, 0, std::size( verts ) );
 		}
 	}
 
 	if ( g_camwindow_globals.m_showStats ) {
-		gl().glRasterPos3f( 1, m_Camera.height, 0 );
 		extern const char* Renderer_GetStats( int frame2frame );
-		GlobalOpenGL().drawString( Renderer_GetStats( m_render_time.elapsed_msec() ) );
+		context.drawText( Vector3( 1, m_Camera.height, 0 ), Renderer_GetStats( m_render_time.elapsed_msec() ) );
 		m_render_time.start();
 
-		gl().glRasterPos3f( 1, m_Camera.height - GlobalOpenGL().m_font->getPixelHeight(), 0 );
 		extern const char* Cull_GetStats();
-		GlobalOpenGL().drawString( Cull_GetStats() );
+		context.drawText( Vector3( 1, m_Camera.height - GlobalDraw().fontHeight(), 0 ), Cull_GetStats() );
 	}
-
-	// bind back to the default texture so that we don't have problems
-	// elsewhere using/modifying texture maps between contexts
-	gl().glBindTexture( GL_TEXTURE_2D, 0 );
 }
 
-void CamWnd::draw(){
+void CamWnd::draw( gfx::DrawContext& context ){
 	m_drawing = true;
 
 	//globalOutputStream() << "draw...\n";
-	GlobalOpenGL_debugAssertNoErrors();
-	Cam_Draw();
-	GlobalOpenGL_debugAssertNoErrors();
+	Cam_Draw( context );
 
 	m_drawing = false;
 }

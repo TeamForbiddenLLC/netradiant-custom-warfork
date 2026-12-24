@@ -29,6 +29,7 @@ public:
 	virtual int getPixelHeight() const = 0;
 	virtual int getPixelAscent() const = 0;
 	virtual int getPixelDescent() const = 0;
+	virtual int getPixelWidth( const char *s ) const = 0;
 	virtual void printString( const char *s ) = 0;
 	virtual void renderString( const char *s, const GLuint& tex, const unsigned char colour[3], unsigned int& out_wid, unsigned int& out_hei ) = 0;
 	virtual ~GLFont() = default;

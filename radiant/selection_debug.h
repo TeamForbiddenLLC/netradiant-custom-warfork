@@ -42,16 +42,15 @@ class RenderableClippedPrimitive : public OpenGLRenderable
 public:
 	Matrix4 m_world;
 
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		for ( std::size_t i = 0; i < m_primitives.size(); ++i )
 		{
-			gl().glColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( PointVertex ), &m_primitives[i].m_points[0].colour );
-			gl().glVertexPointer( 3, GL_FLOAT, sizeof( PointVertex ), &m_primitives[i].m_points[0].vertex );
+			const gfx::Arrays arrays = pointvertex_arrays( m_primitives[i].m_points );
 			switch ( m_primitives[i].m_count )
 			{
 			case 1: break;
-			case 2: gl().glDrawArrays( GL_LINES, 0, GLsizei( m_primitives[i].m_count ) ); break;
-			default: gl().glDrawArrays( GL_POLYGON, 0, GLsizei( m_primitives[i].m_count ) ); break;
+			case 2: context.draw( gfx::Primitive::Lines, arrays, 0, m_primitives[i].m_count ); break;
+			default: context.draw( gfx::Primitive::Polygon, arrays, 0, m_primitives[i].m_count ); break;
 			}
 		}
 	}

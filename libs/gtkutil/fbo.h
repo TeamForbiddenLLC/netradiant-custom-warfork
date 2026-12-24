@@ -22,6 +22,7 @@
 #pragma once
 
 #include <QOpenGLFramebufferObject>
+#include "igl.h"
 #include "debugging/debugging.h"
 
 class FBO

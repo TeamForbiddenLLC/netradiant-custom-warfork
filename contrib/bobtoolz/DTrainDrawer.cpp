@@ -97,13 +97,13 @@ void CalculateSpline_r( vec3_t* v, int count, vec3_t out, float tension ) {
 	delete[] v2;
 }
 
-void DTrainDrawer::render( RenderStateFlags state ) const {
+void DTrainDrawer::render( gfx::DrawContext& context, RenderStateFlags state ) const {
 	for ( const auto *sp : m_splineList ) {
-		gl().glBegin( GL_LINE_STRIP );
+		context.begin( gfx::Primitive::LineStrip );
 		for ( const auto& v : sp->m_vertexList ) {
-			gl().glVertex3fv( v._pnt );
+			context.vertex( v._pnt[0], v._pnt[1], v._pnt[2] );
 		}
-		gl().glEnd();
+		context.end();
 	}
 }
 

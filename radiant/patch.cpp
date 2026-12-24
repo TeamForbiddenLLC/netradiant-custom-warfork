@@ -1588,24 +1588,24 @@ void Patch::ConstructPrefab( const AABB& aabb, EPatchPrefab eType, int axis, std
 		NaturalTexture();
 }
 
-void Patch::RenderDebug( RenderStateFlags state ) const {
+void Patch::RenderDebug( gfx::DrawContext& context, RenderStateFlags state ) const {
 	for ( std::size_t i = 0; i < m_tess.m_numStrips; ++i )
 	{
-		gl().glBegin( GL_QUAD_STRIP );
+		context.begin( gfx::Primitive::QuadStrip );
 		for ( std::size_t j = 0; j < m_tess.m_lenStrips; ++j )
 		{
-			gl().glNormal3fv( normal3f_to_array( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->normal ) );
-			gl().glTexCoord2fv( texcoord2f_to_array( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->texcoord ) );
-			gl().glVertex3fv( vertex3f_to_array( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->vertex ) );
+			context.setNormal( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->normal );
+			context.setTexcoord( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->texcoord.s(), ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->texcoord.t() );
+			context.vertex( ( m_tess.m_vertices.data() + m_tess.m_indices[i * m_tess.m_lenStrips + j] )->vertex );
 		}
-		gl().glEnd();
+		context.end();
 	}
 }
 
-void RenderablePatchSolid::RenderNormals() const {
+void RenderablePatchSolid::RenderNormals( gfx::DrawContext& context ) const {
 	const std::size_t width = m_tess.m_numStrips + 1;
 	const std::size_t height = m_tess.m_lenStrips >> 1;
-	gl().glBegin( GL_LINES );
+	context.begin( gfx::Primitive::Lines );
 	for ( std::size_t i = 0; i < width; ++i )
 	{
 		for ( std::size_t j = 0; j < height; ++j )
@@ -1617,8 +1617,8 @@ void RenderablePatchSolid::RenderNormals() const {
 				        vector3_scaled( normal3f_to_vector3( ( m_tess.m_vertices.data() + ( j * width + i ) )->normal ), 8 )
 				    )
 				);
-				gl().glVertex3fv( vertex3f_to_array( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex ) );
-				gl().glVertex3fv( &vNormal[0] );
+				context.vertex( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex );
+				context.vertex( vNormal );
 			}
 			{
 				Vector3 vNormal(
@@ -1627,8 +1627,8 @@ void RenderablePatchSolid::RenderNormals() const {
 				        vector3_scaled( normal3f_to_vector3( ( m_tess.m_vertices.data() + ( j * width + i ) )->tangent ), 8 )
 				    )
 				);
-				gl().glVertex3fv( vertex3f_to_array( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex ) );
-				gl().glVertex3fv( &vNormal[0] );
+				context.vertex( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex );
+				context.vertex( vNormal );
 			}
 			{
 				Vector3 vNormal(
@@ -1637,12 +1637,12 @@ void RenderablePatchSolid::RenderNormals() const {
 				        vector3_scaled( normal3f_to_vector3( ( m_tess.m_vertices.data() + ( j * width + i ) )->bitangent ), 8 )
 				    )
 				);
-				gl().glVertex3fv( vertex3f_to_array( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex ) );
-				gl().glVertex3fv( &vNormal[0] );
+				context.vertex( ( m_tess.m_vertices.data() + ( j * width + i ) )->vertex );
+				context.vertex( vNormal );
 			}
 		}
 	}
-	gl().glEnd();
+	context.end();
 }
 
 #define DEGEN_0a  0x01

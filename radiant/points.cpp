@@ -31,7 +31,6 @@
 #include "debugging/debugging.h"
 
 #include "irender.h"
-#include "igl.h"
 #include "renderable.h"
 
 #include "stream/stringstream.h"
@@ -54,7 +53,7 @@ class CPointfile : public ISAXHandler, public Renderable, public OpenGLRenderabl
 {
 	Vector3 s_pointvecs[8192];
 	std::size_t s_num_points;
-	int m_displaylist;
+	bool m_shown;
 	static Shader* m_renderstate;
 	StringOutputStream m_characters;
 public:
@@ -62,7 +61,6 @@ public:
 	~CPointfile() = default;
 	void Init();
 	void PushPoint( const Vector3& v );
-	void GenerateDisplayList();
 // SAX interface
 	void Release() override {
 		// blank because not heap-allocated
@@ -82,25 +80,26 @@ public:
 	}
 
 	bool shown() const {
-		return m_displaylist != 0;
+		return m_shown;
 	}
 	void show( bool show ){
 		if ( show && !shown() ) {
 			Pointfile_Parse( *this );
 			if( s_num_points > 0 ){
-				GenerateDisplayList();
+				m_shown = true;
 				SceneChangeNotify();
 			}
 		}
 		else if ( !show && shown() ) {
-			gl().glDeleteLists( m_displaylist, 1 );
-			m_displaylist = 0;
+			m_shown = false;
 			SceneChangeNotify();
 		}
 	}
 
-	void render( RenderStateFlags state ) const override {
-		gl().glCallList( m_displaylist );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		gfx::Arrays arrays;
+		arrays.position = { s_pointvecs, sizeof( s_pointvecs[0] ), gfx::Attribute::Float3 };
+		context.draw( gfx::Primitive::LineStrip, arrays, 0, s_num_points );
 	}
 
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override {
@@ -136,7 +135,7 @@ static CPointfile::const_iterator s_check_point;
 
 void CPointfile::Init(){
 	s_num_points = 0;
-	m_displaylist = 0;
+	m_shown = false;
 }
 
 void CPointfile::PushPoint( const Vector3& v ){
@@ -144,21 +143,6 @@ void CPointfile::PushPoint( const Vector3& v ){
 		s_pointvecs[s_num_points] = v;
 		++s_num_points;
 	}
-}
-
-// create the display list at the end
-void CPointfile::GenerateDisplayList(){
-	m_displaylist = gl().glGenLists( 1 );
-
-	gl().glNewList( m_displaylist, GL_COMPILE );
-
-	gl().glBegin( GL_LINE_STRIP );
-	for ( std::size_t i = 0; i < s_num_points; ++i )
-		gl().glVertex3fv( vector3_to_array( s_pointvecs[i] ) );
-	gl().glEnd();
-	gl().glLineWidth( 1 );
-
-	gl().glEndList();
 }
 
 // old (but still relevant) pointfile code -------------------------------------
@@ -344,7 +328,7 @@ void CPointfile::saxStartElement( message_info_t *ctx, const xmlChar *name, cons
 void CPointfile::saxEndElement( message_info_t *ctx, const xmlChar *name ){
 	if ( string_equal( reinterpret_cast<const char*>( name ), "polyline" ) ) {
 		// we are done
-		GenerateDisplayList();
+		m_shown = true;
 		SceneChangeNotify();
 		s_check_point = begin();
 	}

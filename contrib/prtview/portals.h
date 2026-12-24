@@ -101,20 +101,20 @@ class CPortalsDrawSolid : public OpenGLRenderable
 {
 public:
 	mutable CubicClipVolume clip;
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 };
 
 class CPortalsDrawSolidOutline : public OpenGLRenderable
 {
 public:
 	mutable CubicClipVolume clip;
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 };
 
 class CPortalsDrawWireframe : public OpenGLRenderable
 {
 public:
-	void render( RenderStateFlags state ) const override;
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 };
 
 class CPortalsRender : public Renderable

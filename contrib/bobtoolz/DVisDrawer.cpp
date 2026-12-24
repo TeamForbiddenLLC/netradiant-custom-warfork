@@ -84,7 +84,7 @@ void DVisDrawer::constructShaders(){
 	GlobalOpenGLStateLibrary().insert( g_state_wireframe, state );
 
 	GlobalOpenGLStateLibrary().getDefaultState( state );
-	state.m_depthfunc = GL_LEQUAL;
+	state.m_depthfunc = gfx::Compare::LessEqual;
 	state.m_state = RENDER_FILL | RENDER_BLEND | RENDER_COLOURWRITE | RENDER_COLOURCHANGE | RENDER_DEPTHTEST;
 
 	GlobalOpenGLStateLibrary().insert( g_state_solid, state );
@@ -100,20 +100,21 @@ void DVisDrawer::destroyShaders(){
 	GlobalOpenGLStateLibrary().erase( g_state_wireframe );
 }
 
-void DVisDrawer::render( RenderStateFlags state ) const {
-	gl().glEnable( GL_POLYGON_OFFSET_FILL );
+void DVisDrawer::render( gfx::DrawContext& context, RenderStateFlags state ) const {
+	context.state.offsetFill = true;
+	gfx::Arrays arrays;
 	for( const DMetaSurf& surf : *m_list ){
-		gl().glColor4f( surf.colour[0], surf.colour[1], surf.colour[2], 0.5f );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( vec3_t ), surf.verts );
-		gl().glDrawElements( GL_TRIANGLES, GLsizei( surf.indicesN ), GL_UNSIGNED_INT, surf.indices );
+		context.colour = gfx::Colour( surf.colour[0], surf.colour[1], surf.colour[2], 0.5f );
+		arrays.position = { surf.verts, sizeof( vec3_t ), gfx::Attribute::Float3 };
+		context.drawIndexed( gfx::Primitive::Triangles, arrays, surf.indices, surf.indicesN );
 	}
 	for( const DWinding& w : m_windings ){
-		gl().glColor4f( 1, 1, 1, 0.5f );
-		gl().glVertexPointer( 3, GL_FLOAT, sizeof( *w.p ), w.p );
-		gl().glDrawArrays( GL_POLYGON, 0, GLsizei( w.numpoints ) );
+		context.colour = gfx::Colour( 1, 1, 1, 0.5f );
+		arrays.position = { w.p, sizeof( *w.p ), gfx::Attribute::Float3 };
+		context.draw( gfx::Primitive::Polygon, arrays, 0, w.numpoints );
 	}
-	gl().glDisable( GL_POLYGON_OFFSET_FILL );
-	gl().glColor4f( 1, 1, 1, 1 );
+	context.state.offsetFill = false;
+	context.colour = gfx::Colour( 1, 1, 1, 1 );
 }
 
 void DVisDrawer::renderWireframe( Renderer& renderer, const VolumeTest& volume ) const {

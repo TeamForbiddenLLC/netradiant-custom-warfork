@@ -3127,7 +3127,7 @@ SelectionSystemWindowObserver* NewWindowObserver(){
 class SelectionDependencies :
 	public GlobalSceneGraphModuleRef,
 	public GlobalShaderCacheModuleRef,
-	public GlobalOpenGLModuleRef
+	public GlobalDrawModuleRef
 {
 };
 

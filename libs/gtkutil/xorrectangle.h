@@ -22,75 +22,62 @@
 #pragma once
 
 #include "rect_t.h"
-#include "igl.h"
+#include "gfx/draw.h"
 
 class XORRectangle {
-	void draw( const rect_t& rect, const GLenum mode ) const {
-		gl().glBegin( mode );
-		gl().glVertex2f( rect.min[0], rect.max[1] );
-		gl().glVertex2f( rect.max[0], rect.max[1] );
-		gl().glVertex2f( rect.max[0], rect.min[1] );
-		gl().glVertex2f( rect.min[0], rect.min[1] );
-		gl().glEnd();
+	void draw( gfx::DrawContext& context, const rect_t& rect, gfx::Primitive mode ) const {
+		context.begin( mode );
+		context.vertex( rect.min[0], rect.max[1] );
+		context.vertex( rect.max[0], rect.max[1] );
+		context.vertex( rect.max[0], rect.min[1] );
+		context.vertex( rect.min[0], rect.min[1] );
+		context.end();
 	}
 public:
-	void render( rect_t rect, int viewWidth, int viewHeight ) {
+	void render( gfx::DrawContext& context, rect_t rect ) {
 		if( rect.max[0] != rect.min[0] && rect.max[1] != rect.min[1] ) {
-			GlobalOpenGL_debugAssertNoErrors();
-
-			gl().glViewport( 0, 0, viewWidth, viewHeight );
 			// set up viewpoint
-			gl().glMatrixMode( GL_PROJECTION );
-			gl().glLoadIdentity();
-			gl().glOrtho( -1, 1, -1, 1, -100, 100 );
+			context.ortho( -1, 1, -1, 1, -100, 100 );
+			context.modelview = g_matrix4_identity;
 
-			gl().glMatrixMode( GL_MODELVIEW );
-			gl().glLoadIdentity();
-
-			gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-			gl().glDisable( GL_DEPTH_TEST );
-			gl().glDisable( GL_TEXTURE_2D );
-
-			gl().glDisable( GL_MULTISAMPLE );
-
-			gl().glEnable( GL_BLEND );
+			context.state = gfx::State();
+			context.state.blend = true;
 			/* additive to handle dark background */
-			gl().glBlendFunc( GL_ONE, GL_ONE );
+			context.state.blendSrc = gfx::Blend::One;
+			context.state.blendDst = gfx::Blend::One;
 			const float r = 10.f;
 			switch ( rect.modifier )
 			{
-			case rect_t::eSelect:   gl().glColor3f( 1.f / r, .5f / r, 0.f     ); break;
-			case rect_t::eDeselect: gl().glColor3f( 0.f    , 0.f    , 1.f / r ); break;
-			case rect_t::eToggle:   gl().glColor3f( 1.f / r, 1.f / r, 1.f / r ); break;
+			case rect_t::eSelect:   context.colour = gfx::Colour( 1.f / r, .5f / r, 0.f     ); break;
+			case rect_t::eDeselect: context.colour = gfx::Colour( 0.f    , 0.f    , 1.f / r ); break;
+			case rect_t::eToggle:   context.colour = gfx::Colour( 1.f / r, 1.f / r, 1.f / r ); break;
 			}
-			draw( rect, GL_QUADS );
+			draw( context, rect, gfx::Primitive::Quads );
 			/* filter to handle bright background */
-			gl().glBlendFunc( GL_ZERO, GL_SRC_COLOR );
+			context.state.blendSrc = gfx::Blend::Zero;
+			context.state.blendDst = gfx::Blend::SrcColour;
 			switch ( rect.modifier )
 			{
-			case rect_t::eSelect:   gl().glColor3f( 1.f, .9f, .7f ); break;
-			case rect_t::eDeselect: gl().glColor3f( .8f, .8f, 1.f ); break;
-			case rect_t::eToggle:   gl().glColor3f( .8f, .8f, .8f ); break;
+			case rect_t::eSelect:   context.colour = gfx::Colour( 1.f, .9f, .7f ); break;
+			case rect_t::eDeselect: context.colour = gfx::Colour( .8f, .8f, 1.f ); break;
+			case rect_t::eToggle:   context.colour = gfx::Colour( .8f, .8f, .8f ); break;
 			}
-			draw( rect, GL_QUADS );
+			draw( context, rect, gfx::Primitive::Quads );
 			/* alpha blend on top */
-			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+			context.state.blendSrc = gfx::Blend::SrcAlpha;
+			context.state.blendDst = gfx::Blend::OneMinusSrcAlpha;
 			const float a = .3f;
 			switch ( rect.modifier )
 			{
-			case rect_t::eSelect:   gl().glColor4f( 1.f, .5f, 0.f, a ); break;
-			case rect_t::eDeselect: gl().glColor4f( 0.f, 0.f, 1.f, a ); break;
-			case rect_t::eToggle:   gl().glColor4f( 1.f, 1.f, 1.f, a ); break;
+			case rect_t::eSelect:   context.colour = gfx::Colour( 1.f, .5f, 0.f, a ); break;
+			case rect_t::eDeselect: context.colour = gfx::Colour( 0.f, 0.f, 1.f, a ); break;
+			case rect_t::eToggle:   context.colour = gfx::Colour( 1.f, 1.f, 1.f, a ); break;
 			}
-			draw( rect, GL_QUADS );
+			draw( context, rect, gfx::Primitive::Quads );
 
-			gl().glDisable( GL_BLEND );
-			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-			gl().glLineWidth( 1 );
-			gl().glColor3f( 1.f, .5f, 0.f );
-			draw( rect, GL_LINE_LOOP );
-
-			GlobalOpenGL_debugAssertNoErrors();
+			context.state.blend = false;
+			context.colour = gfx::Colour( 1.f, .5f, 0.f );
+			draw( context, rect, gfx::Primitive::LineLoop );
 		}
 	}
 };

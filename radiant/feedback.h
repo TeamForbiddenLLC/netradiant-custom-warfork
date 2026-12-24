@@ -32,6 +32,7 @@
 #include "xmlstuff.h"
 #include "dialog.h"
 #include "qerplugin.h"
+#include "gfx/draw.h"
 
 // we use these classes to let plugins draw inside the Radiant windows
 // 2D window like YZ XZ XY
@@ -42,7 +43,7 @@ public:
 	virtual void IncRef() = 0;
 // Decrement the reference count
 	virtual void DecRef() = 0;
-	virtual void Draw2D( VIEWTYPE vt ) = 0;
+	virtual void Draw2D( gfx::DrawContext& context, VIEWTYPE vt ) = 0;
 };
 
 // 3D window
@@ -116,7 +117,7 @@ public:
 			delete this;
 		}
 	}
-	void Draw2D( VIEWTYPE vt ) override;
+	void Draw2D( gfx::DrawContext& context, VIEWTYPE vt ) override;
 };
 
 class CWindingMsg final : public ISAXHandler, public IGL2DWindow
@@ -159,7 +160,7 @@ public:
 			delete this;
 		}
 	}
-	void Draw2D( VIEWTYPE vt ) override;
+	void Draw2D( gfx::DrawContext& context, VIEWTYPE vt ) override;
 };
 
 class CDbgDlg : public Dialog
@@ -179,9 +180,9 @@ private:
 	void SetHighlight( std::size_t row );
 	void DropHighlight();
 public:
-	void draw2D( VIEWTYPE viewType ){
+	void draw2D( gfx::DrawContext& context, VIEWTYPE viewType ){
 		if ( m_pDraw2D != 0 ) {
-			m_pDraw2D->Draw2D( viewType );
+			m_pDraw2D->Draw2D( context, viewType );
 		}
 	}
 	void destroyWindow(){
@@ -196,4 +197,4 @@ protected:
 
 extern CDbgDlg g_DbgDlg;
 
-void Feedback_draw2D( VIEWTYPE viewType );
+void Feedback_draw2D( gfx::DrawContext& context, VIEWTYPE viewType );

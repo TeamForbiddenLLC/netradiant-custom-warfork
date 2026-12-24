@@ -29,7 +29,6 @@
 
 #include "debugging/debugging.h"
 
-#include "igl.h"
 #include "iselection.h"
 
 #include <QTreeWidget>
@@ -42,8 +41,8 @@
 
 CDbgDlg g_DbgDlg;
 
-void Feedback_draw2D( VIEWTYPE viewType ){
-	g_DbgDlg.draw2D( viewType );
+void Feedback_draw2D( gfx::DrawContext& context, VIEWTYPE viewType ){
+	g_DbgDlg.draw2D( context, viewType );
 }
 
 void CSelectMsg::saxStartElement( message_info_t *ctx, const xmlChar *name, const xmlChar **attrs ){
@@ -127,19 +126,19 @@ IGL2DWindow* CPointMsg::Highlight(){
 void CPointMsg::DropHighlight(){
 }
 
-void CPointMsg::Draw2D( VIEWTYPE vt ){
+void CPointMsg::Draw2D( gfx::DrawContext& context, VIEWTYPE vt ){
 	NDIM1NDIM2( vt )
-	gl().glPointSize( 4 );
-	gl().glColor3f( 1, 0, 0 );
-	gl().glBegin( GL_POINTS );
-	gl().glVertex2f( pt[nDim1], pt[nDim2] );
-	gl().glEnd();
-	gl().glBegin( GL_LINE_LOOP );
-	gl().glVertex2f( pt[nDim1] - 8, pt[nDim2] - 8 );
-	gl().glVertex2f( pt[nDim1] + 8, pt[nDim2] - 8 );
-	gl().glVertex2f( pt[nDim1] + 8, pt[nDim2] + 8 );
-	gl().glVertex2f( pt[nDim1] - 8, pt[nDim2] + 8 );
-	gl().glEnd();
+	context.state.pointSize = 4;
+	context.colour = gfx::Colour( 1, 0, 0 );
+	context.begin( gfx::Primitive::Points );
+	context.vertex( pt[nDim1], pt[nDim2] );
+	context.end();
+	context.begin( gfx::Primitive::LineLoop );
+	context.vertex( pt[nDim1] - 8, pt[nDim2] - 8 );
+	context.vertex( pt[nDim1] + 8, pt[nDim2] - 8 );
+	context.vertex( pt[nDim1] + 8, pt[nDim2] + 8 );
+	context.vertex( pt[nDim1] - 8, pt[nDim2] + 8 );
+	context.end();
 }
 
 void CWindingMsg::saxStartElement( message_info_t *ctx, const xmlChar *name, const xmlChar **attrs ){
@@ -197,28 +196,27 @@ IGL2DWindow* CWindingMsg::Highlight(){
 void CWindingMsg::DropHighlight(){
 }
 
-void CWindingMsg::Draw2D( VIEWTYPE vt ){
+void CWindingMsg::Draw2D( gfx::DrawContext& context, VIEWTYPE vt ){
 	int i;
 
 	NDIM1NDIM2( vt )
-	gl().glColor3f( 1, 0, 0 );
+	context.colour = gfx::Colour( 1, 0, 0 );
 
-	gl().glPointSize( 4 );
-	gl().glBegin( GL_POINTS );
+	context.state.pointSize = 4;
+	context.begin( gfx::Primitive::Points );
 	for ( i = 0; i < numpoints; ++i )
-		gl().glVertex2f( wt[i][nDim1], wt[i][nDim2] );
-	gl().glEnd();
-	gl().glPointSize( 1 );
+		context.vertex( wt[i][nDim1], wt[i][nDim2] );
+	context.end();
+	context.state.pointSize = 1;
 
-	gl().glEnable( GL_BLEND );
-	gl().glPolygonMode( GL_FRONT_AND_BACK, GL_FILL );
-	gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-	gl().glColor4f( 0.133f, 0.4f, 1.0f, 0.5f );
-	gl().glBegin( GL_POLYGON );
+	context.state.blend = true;
+	context.state.fill = true;
+	context.colour = gfx::Colour( 0.133f, 0.4f, 1.0f, 0.5f );
+	context.begin( gfx::Primitive::Polygon );
 	for ( i = 0; i < numpoints; ++i )
-		gl().glVertex2f( wt[i][nDim1], wt[i][nDim2] );
-	gl().glEnd();
-	gl().glDisable( GL_BLEND );
+		context.vertex( wt[i][nDim1], wt[i][nDim2] );
+	context.end();
+	context.state.blend = false;
 }
 
 // triggered when the user selects an entry in the feedback box

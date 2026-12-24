@@ -286,6 +286,7 @@ const IToolbarButton* GetToolbarButton( std::size_t index ){
 
 #include "iscenegraph.h"
 #include "irender.h"
+#include "idraw.h"
 #include "iundo.h"
 #include "ishaders.h"
 #include "ipatch.h"
@@ -306,7 +307,7 @@ class BobToolzPluginDependencies :
 	public GlobalShaderCacheModuleRef,
 	public GlobalBrushModuleRef,
 	public GlobalPatchModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalOpenGLStateLibraryModuleRef
 {
 public:

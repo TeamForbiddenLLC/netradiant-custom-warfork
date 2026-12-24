@@ -52,7 +52,7 @@
 #include <memory>
 #include <vector>
 
-#include "igl.h"
+#include "draw_gl.h"
 #include "signal/isignal.h"
 #include "math/vector.h"
 #include "math/matrix.h"
@@ -623,7 +623,6 @@ protected:
 		}
 	}
 	void paintGL() override {
-		GlobalOpenGL_debugAssertNoErrors();
 
 		// resizeGL is not guaranteed to have run for the current size yet (the height
 		// follows the width from resizeEvent), so always derive the framebuffer size here
@@ -631,26 +630,17 @@ protected:
 		m_width = float_to_integer( static_cast<float>( width() ) * static_cast<float>( m_scale ) );
 		m_height = float_to_integer( static_cast<float>( height() ) * static_cast<float>( m_scale ) );
 
-		gl().glViewport( 0, 0, m_width, m_height );
-		gl().glMatrixMode( GL_PROJECTION );
-		gl().glLoadIdentity();
-		gl().glOrtho( 0, m_width, m_height, 0, -1, 1 );
-		gl().glMatrixMode( GL_MODELVIEW );
-		gl().glLoadIdentity();
+		GLDrawContext context( m_width, m_height );
+		context.ortho( 0, m_width, m_height, 0, -1, 1 );
+		context.modelview = g_matrix4_identity;
 
-		gl().glDisable( GL_DEPTH_TEST );
-		gl().glDisable( GL_CULL_FACE );
-		gl().glDisable( GL_LIGHTING );
-		gl().glDisable( GL_COLOR_MATERIAL );
-		gl().glDisable( GL_LINE_STIPPLE );
-
-		gl().glClearColor( 0.18f, 0.18f, 0.18f, 1.0f );
-		gl().glClear( GL_COLOR_BUFFER_BIT );
+		const gfx::Colour background( 0.18f, 0.18f, 0.18f );
+		context.clear( &background, false );
 
 		m_scaleX = 0.0f;
 		m_scaleY = 0.0f;
 
-		GLuint textureNumber = 0;
+		gfx::TextureId textureNumber = 0;
 		float textureWidth = 0.0f;
 		float textureHeight = 0.0f;
 		if ( !m_shaderName.empty() ) {
@@ -704,72 +694,63 @@ protected:
 			const float vMin = m_center.y() - halfHeight / m_scaleY;
 			const float vMax = m_center.y() + halfHeight / m_scaleY;
 
-			gl().glEnable( GL_TEXTURE_2D );
-			gl().glEnable( GL_BLEND );
-			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-			gl().glTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-			gl().glActiveTexture( GL_TEXTURE0 );
-			gl().glClientActiveTexture( GL_TEXTURE0 );
-			gl().glBindTexture( GL_TEXTURE_2D, textureNumber );
-			gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT );
-			gl().glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT );
-			// darken the texture via vertex colour modulation (GL_MODULATE) so the
+			context.state.blend = true;
+			context.state.texture = textureNumber;
+			// darken the texture via vertex colour modulation so the
 			// tile grid and transformation origin stay readable on bright textures
-			gl().glColor4f( 0.75f, 0.75f, 0.75f, 1.0f );
-			gl().glBegin( GL_QUADS );
-			gl().glTexCoord2f( uMin, vMin );
-			gl().glVertex2f( 0.0f, 0.0f );
-			gl().glTexCoord2f( uMax, vMin );
-			gl().glVertex2f( static_cast<float>( m_width ), 0.0f );
-			gl().glTexCoord2f( uMax, vMax );
-			gl().glVertex2f( static_cast<float>( m_width ), static_cast<float>( m_height ) );
-			gl().glTexCoord2f( uMin, vMax );
-			gl().glVertex2f( 0.0f, static_cast<float>( m_height ) );
-			gl().glEnd();
-			gl().glBindTexture( GL_TEXTURE_2D, 0 );
-			gl().glDisable( GL_TEXTURE_2D );
+			context.colour = gfx::Colour( 0.75f, 0.75f, 0.75f, 1.0f );
+			context.begin( gfx::Primitive::Quads );
+			context.setTexcoord( uMin, vMin );
+			context.vertex( 0.0f, 0.0f );
+			context.setTexcoord( uMax, vMin );
+			context.vertex( static_cast<float>( m_width ), 0.0f );
+			context.setTexcoord( uMax, vMax );
+			context.vertex( static_cast<float>( m_width ), static_cast<float>( m_height ) );
+			context.setTexcoord( uMin, vMax );
+			context.vertex( 0.0f, static_cast<float>( m_height ) );
+			context.end();
+			context.state.texture = 0;
 
 			// tile grid: one light grey line per texture repeat
-			gl().glColor4f( 0.85f, 0.85f, 0.85f, 0.9f );
-			gl().glLineWidth( 1.0f );
-			gl().glBegin( GL_LINES );
+			context.colour = gfx::Colour( 0.85f, 0.85f, 0.85f, 0.9f );
+			context.state.lineWidth = 1.0f;
+			context.begin( gfx::Primitive::Lines );
 			for ( int i = float_to_integer( std::ceil( uMin ) ); i <= float_to_integer( std::floor( uMax ) ); ++i ) {
 				const float x = halfWidth + ( static_cast<float>( i ) - m_center.x() ) * m_scaleX;
-				gl().glVertex2f( x, 0.0f );
-				gl().glVertex2f( x, static_cast<float>( m_height ) );
+				context.vertex( x, 0.0f );
+				context.vertex( x, static_cast<float>( m_height ) );
 			}
 			for ( int i = float_to_integer( std::ceil( vMin ) ); i <= float_to_integer( std::floor( vMax ) ); ++i ) {
 				const float y = halfHeight + ( static_cast<float>( i ) - m_center.y() ) * m_scaleY;
-				gl().glVertex2f( 0.0f, y );
-				gl().glVertex2f( static_cast<float>( m_width ), y );
+				context.vertex( 0.0f, y );
+				context.vertex( static_cast<float>( m_width ), y );
 			}
-			gl().glEnd();
-			gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
-			gl().glLineWidth( 1.0f );
-			gl().glDisable( GL_BLEND );
+			context.end();
+			context.colour = gfx::Colour( 1.0f, 1.0f, 1.0f, 1.0f );
+			context.state.lineWidth = 1.0f;
+			context.state.blend = false;
 
 			// read-only UV overlay of the selected brush faces (tile space = winding UV)
 			if ( hasOverlay ) {
-				gl().glEnable( GL_BLEND );
-				gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+				context.state.blend = true;
 				const auto toScreenX = [&]( float u ){ return halfWidth + ( u - m_center.x() ) * m_scaleX; };
 				const auto toScreenY = [&]( float v ){ return halfHeight + ( v - m_center.y() ) * m_scaleY; };
-				gl().glColor4f( 1.0f, 0.85f, 0.2f, 0.16f );
+				context.colour = gfx::Colour( 1.0f, 0.85f, 0.2f, 0.16f );
 				for ( const auto& polygon : overlayPolygons ) {
-					gl().glBegin( GL_TRIANGLE_FAN );
+					context.begin( gfx::Primitive::TriangleFan );
 					for ( const Vector2& p : polygon ) {
-						gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						context.vertex( toScreenX( p.x() ), toScreenY( p.y() ) );
 					}
-					gl().glEnd();
+					context.end();
 				}
-				gl().glColor4f( 1.0f, 0.9f, 0.25f, 0.95f );
-				gl().glLineWidth( 1.0f );
+				context.colour = gfx::Colour( 1.0f, 0.9f, 0.25f, 0.95f );
+				context.state.lineWidth = 1.0f;
 				for ( const auto& polygon : overlayPolygons ) {
-					gl().glBegin( GL_LINE_LOOP );
+					context.begin( gfx::Primitive::LineLoop );
 					for ( const Vector2& p : polygon ) {
-						gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						context.vertex( toScreenX( p.x() ), toScreenY( p.y() ) );
 					}
-					gl().glEnd();
+					context.end();
 				}
 
 				// UV shape handles (screen-space sized): four edge squares for scaling
@@ -780,22 +761,22 @@ protected:
 					const auto drawQuad = [&]( const QPointF& center, float half ){
 						const float x = static_cast<float>( center.x() );
 						const float y = static_cast<float>( center.y() );
-						gl().glBegin( GL_QUADS );
-						gl().glVertex2f( x - half, y - half );
-						gl().glVertex2f( x + half, y - half );
-						gl().glVertex2f( x + half, y + half );
-						gl().glVertex2f( x - half, y + half );
-						gl().glEnd();
+						context.begin( gfx::Primitive::Quads );
+						context.vertex( x - half, y - half );
+						context.vertex( x + half, y - half );
+						context.vertex( x + half, y + half );
+						context.vertex( x - half, y + half );
+						context.end();
 					};
 					const auto drawDisk = [&]( const QPointF& center, float radius ){
-						gl().glBegin( GL_TRIANGLE_FAN );
-						gl().glVertex2f( static_cast<float>( center.x() ), static_cast<float>( center.y() ) );
+						context.begin( gfx::Primitive::TriangleFan );
+						context.vertex( static_cast<float>( center.x() ), static_cast<float>( center.y() ) );
 						for ( int i = 0; i <= 20; ++i ) {
 							const float a = static_cast<float>( i ) * static_cast<float>( c_2pi / 20.0 );
-							gl().glVertex2f( static_cast<float>( center.x() ) + std::cos( a ) * radius,
+							context.vertex( static_cast<float>( center.x() ) + std::cos( a ) * radius,
 							                 static_cast<float>( center.y() ) + std::sin( a ) * radius );
 						}
-						gl().glEnd();
+						context.end();
 					};
 					const QPointF left = TileToScreen( Vector2( bounds.minU, bounds.MidV() ) );
 					const QPointF right = TileToScreen( Vector2( bounds.maxU, bounds.MidV() ) );
@@ -804,33 +785,33 @@ protected:
 					const QPointF origin = OriginScreenPos();
 					const QPointF knob = RotateHandlePos();
 					// rotation stem: dark underlay then yellow line from the pivot to the knob
-					gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.9f );
-					gl().glLineWidth( 3.0f * s );
-					gl().glBegin( GL_LINES );
-					gl().glVertex2f( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
-					gl().glVertex2f( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
-					gl().glEnd();
-					gl().glColor4f( 1.0f, 0.9f, 0.25f, 1.0f );
-					gl().glLineWidth( 1.0f );
-					gl().glBegin( GL_LINES );
-					gl().glVertex2f( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
-					gl().glVertex2f( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
-					gl().glEnd();
+					context.colour = gfx::Colour( 0.0f, 0.0f, 0.0f, 0.9f );
+					context.state.lineWidth = 3.0f * s;
+					context.begin( gfx::Primitive::Lines );
+					context.vertex( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
+					context.vertex( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
+					context.end();
+					context.colour = gfx::Colour( 1.0f, 0.9f, 0.25f, 1.0f );
+					context.state.lineWidth = 1.0f;
+					context.begin( gfx::Primitive::Lines );
+					context.vertex( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
+					context.vertex( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
+					context.end();
 					// handles: dark outline then yellow fill
-					gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.9f );
+					context.colour = gfx::Colour( 0.0f, 0.0f, 0.0f, 0.9f );
 					for ( const QPointF& p : { left, right, top, bottom } ) {
 						drawQuad( p, 6.0f * s );
 					}
 					drawDisk( knob, 6.0f * s );
-					gl().glColor4f( 1.0f, 0.9f, 0.25f, 1.0f );
+					context.colour = gfx::Colour( 1.0f, 0.9f, 0.25f, 1.0f );
 					for ( const QPointF& p : { left, right, top, bottom } ) {
 						drawQuad( p, 4.0f * s );
 					}
 					drawDisk( knob, 4.0f * s );
 				}
-				gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
-				gl().glLineWidth( 1.0f );
-				gl().glDisable( GL_BLEND );
+				context.colour = gfx::Colour( 1.0f, 1.0f, 1.0f, 1.0f );
+				context.state.lineWidth = 1.0f;
+				context.state.blend = false;
 			}
 
 			// transformation origin: two short axis arms (red = U, green = V) like the UV
@@ -838,8 +819,7 @@ protected:
 			// texture itself: pan/zoom/drag/scale)
 			const float originX = halfWidth + ( m_origin.x() - m_center.x() ) * m_scaleX;
 			const float originY = halfHeight + ( m_origin.y() - m_center.y() ) * m_scaleY;
-			gl().glEnable( GL_BLEND );
-			gl().glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+			context.state.blend = true;
 			const float arm = 24.0f * static_cast<float>( m_scale );
 			const float thickness = ( m_draggingOrigin ? 4.0f : 2.0f ) * static_cast<float>( m_scale );
 			const float pad = 1.5f * static_cast<float>( m_scale );
@@ -847,38 +827,37 @@ protected:
 			// varies between drivers (and has been seen to distort the arm length);
 			// the dark pass is an outline that keeps the arms readable over any texture
 			const auto drawCross = [&]( float halfLength, float halfThickness, float red, float green, float blue, float alpha ){
-				gl().glColor4f( red, green, blue, alpha );
-				gl().glBegin( GL_QUADS );
+				context.colour = gfx::Colour( red, green, blue, alpha );
+				context.begin( gfx::Primitive::Quads );
 				// horizontal arm (U)
-				gl().glVertex2f( originX - halfLength, originY - halfThickness );
-				gl().glVertex2f( originX + halfLength, originY - halfThickness );
-				gl().glVertex2f( originX + halfLength, originY + halfThickness );
-				gl().glVertex2f( originX - halfLength, originY + halfThickness );
+				context.vertex( originX - halfLength, originY - halfThickness );
+				context.vertex( originX + halfLength, originY - halfThickness );
+				context.vertex( originX + halfLength, originY + halfThickness );
+				context.vertex( originX - halfLength, originY + halfThickness );
 				// vertical arm (V)
-				gl().glVertex2f( originX - halfThickness, originY - halfLength );
-				gl().glVertex2f( originX + halfThickness, originY - halfLength );
-				gl().glVertex2f( originX + halfThickness, originY + halfLength );
-				gl().glVertex2f( originX - halfThickness, originY + halfLength );
-				gl().glEnd();
+				context.vertex( originX - halfThickness, originY - halfLength );
+				context.vertex( originX + halfThickness, originY - halfLength );
+				context.vertex( originX + halfThickness, originY + halfLength );
+				context.vertex( originX - halfThickness, originY + halfLength );
+				context.end();
 			};
 			drawCross( arm + pad, thickness * 0.5f + pad, 0.0f, 0.0f, 0.0f, 0.9f );
 			drawCross( arm, thickness * 0.5f, 1.0f, 0.15f, 0.15f, 1.0f );
 			{
 				// vertical arm in green on top
-				gl().glColor4f( 0.15f, 0.95f, 0.15f, 1.0f );
-				gl().glBegin( GL_QUADS );
-				gl().glVertex2f( originX - thickness * 0.5f, originY - arm );
-				gl().glVertex2f( originX + thickness * 0.5f, originY - arm );
-				gl().glVertex2f( originX + thickness * 0.5f, originY + arm );
-				gl().glVertex2f( originX - thickness * 0.5f, originY + arm );
-				gl().glEnd();
+				context.colour = gfx::Colour( 0.15f, 0.95f, 0.15f, 1.0f );
+				context.begin( gfx::Primitive::Quads );
+				context.vertex( originX - thickness * 0.5f, originY - arm );
+				context.vertex( originX + thickness * 0.5f, originY - arm );
+				context.vertex( originX + thickness * 0.5f, originY + arm );
+				context.vertex( originX - thickness * 0.5f, originY + arm );
+				context.end();
 			}
-			gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
-			gl().glLineWidth( 1.0f );
-			gl().glDisable( GL_BLEND );
+			context.colour = gfx::Colour( 1.0f, 1.0f, 1.0f, 1.0f );
+			context.state.lineWidth = 1.0f;
+			context.state.blend = false;
 		}
 
-		GlobalOpenGL_debugAssertNoErrors();
 	}
 	void mousePressEvent( QMouseEvent *event ) override {
 		if ( event->button() == Qt::RightButton ) {

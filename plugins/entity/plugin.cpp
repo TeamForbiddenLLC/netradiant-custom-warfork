@@ -29,7 +29,7 @@
 #include "ientity.h"
 #include "iundo.h"
 #include "ieclass.h"
-#include "igl.h"
+#include "idraw.h"
 #include "ireference.h"
 #include "ifilter.h"
 #include "preferencesystem.h"
@@ -47,7 +47,7 @@
 
 class EntityDependencies :
 	public GlobalRadiantModuleRef,
-	public GlobalOpenGLModuleRef,
+	public GlobalDrawModuleRef,
 	public GlobalUndoModuleRef,
 	public GlobalSceneGraphModuleRef,
 	public GlobalShaderCacheModuleRef,

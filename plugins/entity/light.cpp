@@ -66,7 +66,7 @@
 
 
 #if 0 //old straight calculations + render
-void sphere_draw_fill( const Vector3& origin, float radius, int sides ){
+void sphere_draw_fill( gfx::DrawContext& context, const Vector3& origin, float radius, int sides ){
 	if ( radius <= 0 ) {
 		return;
 	}
@@ -74,7 +74,7 @@ void sphere_draw_fill( const Vector3& origin, float radius, int sides ){
 	const double dt = c_2pi / static_cast<double>( sides );
 	const double dp = c_pi / static_cast<double>( sides );
 
-	gl().glBegin( GL_TRIANGLES );
+	context.begin( gfx::Primitive::Triangles );
 	for ( int i = 0; i <= sides - 1; ++i )
 	{
 		for ( int j = 0; j <= sides - 2; ++j )
@@ -84,32 +84,32 @@ void sphere_draw_fill( const Vector3& origin, float radius, int sides ){
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t, p ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t, p + dp ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t + dt, p + dp ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t, p ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t + dt, p + dp ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t + dt, p ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 		}
 	}
@@ -122,37 +122,37 @@ void sphere_draw_fill( const Vector3& origin, float radius, int sides ){
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t, p ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t + dt, p + dp ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 
 			{
 				Vector3 v( vector3_added( origin, vector3_scaled( vector3_for_spherical( t + dt, p ), radius ) ) );
-				gl().glVertex3fv( vector3_to_array( v ) );
+				context.vertex( v );
 			}
 		}
 	}
-	gl().glEnd();
+	context.end();
 }
 
-void light_draw_radius_fill( const Vector3& origin, const std::array<float, 3>& envelope ){
+void light_draw_radius_fill( gfx::DrawContext& context, const Vector3& origin, const std::array<float, 3>& envelope ){
 	if ( envelope[0] > 0 ) {
-		sphere_draw_fill( origin, envelope[0], 16 );
+		sphere_draw_fill( context, origin, envelope[0], 16 );
 	}
 	if ( envelope[1] > 0 ) {
-		sphere_draw_fill( origin, envelope[1], 16 );
+		sphere_draw_fill( context, origin, envelope[1], 16 );
 	}
 	if ( envelope[2] > 0 ) {
-		sphere_draw_fill( origin, envelope[2], 16 );
+		sphere_draw_fill( context, origin, envelope[2], 16 );
 	}
 }
 #elif 1 //precalculated sphere
 
-	#if 1 //GL_TRIANGLE_STRIP
+	#if 1 //gfx::Primitive::TriangleStrip
 
 #define SPHERE_FILL_SIDES 12 //must be n*2
 
@@ -201,14 +201,14 @@ void sphere_construct_fill( Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
 	//globalOutputStream() << k << "!!!!!!!!!!!!\n";
 }
 
-void sphere_draw_fill( const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
+void sphere_draw_fill( gfx::DrawContext& context, const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
 	if( radius > 0 ){
-		gl().glBegin( GL_TRIANGLE_STRIP );
+		context.begin( gfx::Primitive::TriangleStrip );
 		for ( int i = 0; i < SPHERE_FILL_POINTS; ++i )
 		{
-			gl().glVertex3fv( vector3_to_array( vector3_added( origin, vector3_scaled( radiiPoints[i], radius ) ) ) );
+			context.vertex( vector3_added( origin, vector3_scaled( radiiPoints[i], radius ) ) );
 		}
-		gl().glEnd();
+		context.end();
 	}
 }
 
@@ -311,90 +311,90 @@ void sphere_construct_fill( Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
 
 		#endif
 
-void sphere_draw_fill( const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
-	gl().glBegin( GL_TRIANGLES );
+void sphere_draw_fill( gfx::DrawContext& context, const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
+	context.begin( gfx::Primitive::Triangles );
 	for ( int i = 0; i < SPHERE_FILL_POINTS; ++i )
 	{
-		gl().glVertex3fv( vector3_to_array( vector3_added( origin, vector3_scaled( radiiPoints[i], radius ) ) ) );
+		context.vertex( vector3_added( origin, vector3_scaled( radiiPoints[i], radius ) ) );
 	}
-	gl().glEnd();
+	context.end();
 }
 
 	#endif
 
-void light_draw_radius_fill( const Vector3& origin, const float envelopes[ 2 ], const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
-	sphere_draw_fill( origin, envelopes[ 0 ], radiiPoints );
-	sphere_draw_fill( origin, envelopes[ 1 ], radiiPoints );
+void light_draw_radius_fill( gfx::DrawContext& context, const Vector3& origin, const float envelopes[ 2 ], const Vector3 radiiPoints[SPHERE_FILL_POINTS] ){
+	sphere_draw_fill( context, origin, envelopes[ 0 ], radiiPoints );
+	sphere_draw_fill( context, origin, envelopes[ 1 ], radiiPoints );
 }
 #endif
 
 
 #if 0 //old straight calculations + render
-void sphere_draw_wire( const Vector3& origin, float radius, int sides ){
+void sphere_draw_wire( gfx::DrawContext& context, const Vector3& origin, float radius, int sides ){
 	{
-		gl().glBegin( GL_LINE_LOOP );
+		context.begin( gfx::Primitive::LineLoop );
 
 		for ( int i = 0; i <= sides; ++i )
 		{
 			double ds = sin( ( i * 2 * c_pi ) / sides );
 			double dc = cos( ( i * 2 * c_pi ) / sides );
 
-			gl().glVertex3f(
+			context.vertex(
 			    static_cast<float>( origin[0] + radius * dc ),
 			    static_cast<float>( origin[1] + radius * ds ),
 			    origin[2]
 			);
 		}
 
-		gl().glEnd();
+		context.end();
 	}
 
 	{
-		gl().glBegin( GL_LINE_LOOP );
+		context.begin( gfx::Primitive::LineLoop );
 
 		for ( int i = 0; i <= sides; ++i )
 		{
 			double ds = sin( ( i * 2 * c_pi ) / sides );
 			double dc = cos( ( i * 2 * c_pi ) / sides );
 
-			gl().glVertex3f(
+			context.vertex(
 			    static_cast<float>( origin[0] + radius * dc ),
 			    origin[1],
 			    static_cast<float>( origin[2] + radius * ds )
 			);
 		}
 
-		gl().glEnd();
+		context.end();
 	}
 
 	{
-		gl().glBegin( GL_LINE_LOOP );
+		context.begin( gfx::Primitive::LineLoop );
 
 		for ( int i = 0; i <= sides; ++i )
 		{
 			double ds = sin( ( i * 2 * c_pi ) / sides );
 			double dc = cos( ( i * 2 * c_pi ) / sides );
 
-			gl().glVertex3f(
+			context.vertex(
 			    origin[0],
 			    static_cast<float>( origin[1] + radius * dc ),
 			    static_cast<float>( origin[2] + radius * ds )
 			);
 		}
 
-		gl().glEnd();
+		context.end();
 	}
 }
 
-void light_draw_radius_wire( const Vector3& origin, const std::array<float, 3>& envelope ){
+void light_draw_radius_wire( gfx::DrawContext& context, const Vector3& origin, const std::array<float, 3>& envelope ){
 	if ( envelope[0] > 0 ) {
-		sphere_draw_wire( origin, envelope[0], 24 );
+		sphere_draw_wire( context, origin, envelope[0], 24 );
 	}
 	if ( envelope[1] > 0 ) {
-		sphere_draw_wire( origin, envelope[1], 24 );
+		sphere_draw_wire( context, origin, envelope[1], 24 );
 	}
 	if ( envelope[2] > 0 ) {
-		sphere_draw_wire( origin, envelope[2], 24 );
+		sphere_draw_wire( context, origin, envelope[2], 24 );
 	}
 }
 
@@ -431,58 +431,58 @@ void sphere_construct_wire( Vector3 radiiPoints[SPHERE_WIRE_POINTS] ){
 	}
 }
 
-void sphere_draw_wire( const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_WIRE_POINTS] ){
+void sphere_draw_wire( gfx::DrawContext& context, const Vector3& origin, float radius, const Vector3 radiiPoints[SPHERE_WIRE_POINTS] ){
 	if( radius > 0 ){
 		for( int j = 0, k = 0; j < 3; ++j )
 		{
-			gl().glBegin( GL_LINE_LOOP );
+			context.begin( gfx::Primitive::LineLoop );
 
 			for ( int i = 0; i < SPHERE_WIRE_SIDES; ++i )
 			{
-				gl().glVertex3fv( vector3_to_array( vector3_added( origin, vector3_scaled( radiiPoints[k++], radius ) ) ) );
+				context.vertex( vector3_added( origin, vector3_scaled( radiiPoints[k++], radius ) ) );
 			}
 
-			gl().glEnd();
+			context.end();
 		}
 	}
 }
 
-void light_draw_radius_wire( const Vector3& origin, const float envelopes[ 2 ], const Vector3 radiiPoints[SPHERE_WIRE_POINTS] ){
-	sphere_draw_wire( origin, envelopes[ 0 ], radiiPoints );
-	sphere_draw_wire( origin, envelopes[ 1 ], radiiPoints );
+void light_draw_radius_wire( gfx::DrawContext& context, const Vector3& origin, const float envelopes[ 2 ], const Vector3 radiiPoints[SPHERE_WIRE_POINTS] ){
+	sphere_draw_wire( context, origin, envelopes[ 0 ], radiiPoints );
+	sphere_draw_wire( context, origin, envelopes[ 1 ], radiiPoints );
 }
 #endif
 
 
-void light_draw_box_lines( const Vector3& origin, const std::array<Vector3, 8>& points ){
+void light_draw_box_lines( gfx::DrawContext& context, const Vector3& origin, const std::array<Vector3, 8>& points ){
 	//draw lines from the center of the bbox to the corners
-	gl().glBegin( GL_LINES );
+	context.begin( gfx::Primitive::Lines );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[1] ) );
+	context.vertex( origin );
+	context.vertex( points[1] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[5] ) );
+	context.vertex( origin );
+	context.vertex( points[5] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[2] ) );
+	context.vertex( origin );
+	context.vertex( points[2] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[6] ) );
+	context.vertex( origin );
+	context.vertex( points[6] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[0] ) );
+	context.vertex( origin );
+	context.vertex( points[0] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[4] ) );
+	context.vertex( origin );
+	context.vertex( points[4] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[3] ) );
+	context.vertex( origin );
+	context.vertex( points[3] );
 
-	gl().glVertex3fv( vector3_to_array( origin ) );
-	gl().glVertex3fv( vector3_to_array( points[7] ) );
+	context.vertex( origin );
+	context.vertex( points[7] );
 
-	gl().glEnd();
+	context.end();
 }
 
 void light_vertices( const AABB& aabb_light, Vector3 points[6] ){
@@ -515,7 +515,7 @@ inline void light_testselect( const AABB& aabb, SelectionTest& test, SelectionIn
 	test.TestTriangles( VertexPointer( reinterpret_cast<VertexPointer::pointer>( points ), sizeof( Vector3 ) ), IndexPointer( indices, 24 ), best );
 }
 
-void light_draw( const AABB& aabb_light, RenderStateFlags state ){
+void light_draw( gfx::DrawContext& context, const AABB& aabb_light, RenderStateFlags state ){
 	Vector3 points[6];
 	light_vertices( aabb_light, points );
 
@@ -534,66 +534,66 @@ void light_draw( const AABB& aabb_light, RenderStateFlags state ){
 		};
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glBegin( GL_TRIANGLES );
+		context.begin( gfx::Primitive::Triangles );
 #else
-		gl().glBegin( GL_TRIANGLE_FAN );
+		context.begin( gfx::Primitive::TriangleFan );
 #endif
-		gl().glVertex3fv( vector3_to_array( points[0] ) );
-		gl().glVertex3fv( vector3_to_array( points[2] ) );
-		gl().glNormal3fv( vector3_to_array( normals[0] ) );
-		gl().glVertex3fv( vector3_to_array( points[3] ) );
+		context.vertex( points[0] );
+		context.vertex( points[2] );
+		context.setNormal( normals[0] );
+		context.vertex( points[3] );
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[0] ) );
-		gl().glVertex3fv( vector3_to_array( points[3] ) );
+		context.vertex( points[0] );
+		context.vertex( points[3] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[1] ) );
-		gl().glVertex3fv( vector3_to_array( points[4] ) );
+		context.setNormal( normals[1] );
+		context.vertex( points[4] );
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[0] ) );
-		gl().glVertex3fv( vector3_to_array( points[4] ) );
+		context.vertex( points[0] );
+		context.vertex( points[4] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[2] ) );
-		gl().glVertex3fv( vector3_to_array( points[5] ) );
+		context.setNormal( normals[2] );
+		context.vertex( points[5] );
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[0] ) );
-		gl().glVertex3fv( vector3_to_array( points[5] ) );
+		context.vertex( points[0] );
+		context.vertex( points[5] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[3] ) );
-		gl().glVertex3fv( vector3_to_array( points[2] ) );
+		context.setNormal( normals[3] );
+		context.vertex( points[2] );
 #if defined( USE_TRIANGLE_FAN )
-		gl().glEnd();
-		gl().glBegin( GL_TRIANGLE_FAN );
+		context.end();
+		context.begin( gfx::Primitive::TriangleFan );
 #endif
 
-		gl().glVertex3fv( vector3_to_array( points[1] ) );
-		gl().glVertex3fv( vector3_to_array( points[2] ) );
-		gl().glNormal3fv( vector3_to_array( normals[7] ) );
-		gl().glVertex3fv( vector3_to_array( points[5] ) );
+		context.vertex( points[1] );
+		context.vertex( points[2] );
+		context.setNormal( normals[7] );
+		context.vertex( points[5] );
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[1] ) );
-		gl().glVertex3fv( vector3_to_array( points[5] ) );
+		context.vertex( points[1] );
+		context.vertex( points[5] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[6] ) );
-		gl().glVertex3fv( vector3_to_array( points[4] ) );
+		context.setNormal( normals[6] );
+		context.vertex( points[4] );
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[1] ) );
-		gl().glVertex3fv( vector3_to_array( points[4] ) );
+		context.vertex( points[1] );
+		context.vertex( points[4] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[5] ) );
-		gl().glVertex3fv( vector3_to_array( points[3] ) );
+		context.setNormal( normals[5] );
+		context.vertex( points[3] );
 
 #if !defined( USE_TRIANGLE_FAN )
-		gl().glVertex3fv( vector3_to_array( points[1] ) );
-		gl().glVertex3fv( vector3_to_array( points[3] ) );
+		context.vertex( points[1] );
+		context.vertex( points[3] );
 #endif
-		gl().glNormal3fv( vector3_to_array( normals[4] ) );
-		gl().glVertex3fv( vector3_to_array( points[2] ) );
+		context.setNormal( normals[4] );
+		context.vertex( points[2] );
 
-		gl().glEnd();
+		context.end();
 	}
 	else
 	{
@@ -608,54 +608,10 @@ void light_draw( const AABB& aabb_light, RenderStateFlags state ){
 			1, 4, 3,
 			1, 3, 2
 		};
-#if 1
-		gl().glVertexPointer( 3, GL_FLOAT, 0, points );
-		gl().glDrawElements( GL_TRIANGLES, sizeof( indices ) / sizeof( index_t ), RenderIndexTypeID, indices );
-#else
-		gl().glBegin( GL_TRIANGLES );
-		for ( unsigned int i = 0; i < sizeof( indices ) / sizeof( index_t ); ++i )
-		{
-			gl().glVertex3fv( points[indices[i]] );
-		}
-		gl().glEnd();
-#endif
+		gfx::Arrays arrays;
+		arrays.position = { points, sizeof( points[0] ), gfx::Attribute::Float3 };
+		context.drawIndexed( gfx::Primitive::Triangles, arrays, indices, std::size( indices ) );
 	}
-
-
-	// NOTE: prolly not relevant until some time..
-	// check for DOOM lights
-#if 0
-	if ( strlen( ValueForKey( e, "light_right" ) ) > 0 ) {
-		vec3_t vRight, vUp, vTarget, vTemp;
-		GetVectorForKey( e, "light_right", vRight );
-		GetVectorForKey( e, "light_up", vUp );
-		GetVectorForKey( e, "light_target", vTarget );
-
-		gl().glColor3f( 0, 1, 0 );
-		gl().glBegin( GL_LINE_LOOP );
-		VectorAdd( vTarget, e->origin, vTemp );
-		VectorAdd( vTemp, vRight, vTemp );
-		VectorAdd( vTemp, vUp, vTemp );
-		gl().glVertex3fv( e->origin );
-		gl().glVertex3fv( vTemp );
-		VectorAdd( vTarget, e->origin, vTemp );
-		VectorAdd( vTemp, vUp, vTemp );
-		VectorSubtract( vTemp, vRight, vTemp );
-		gl().glVertex3fv( e->origin );
-		gl().glVertex3fv( vTemp );
-		VectorAdd( vTarget, e->origin, vTemp );
-		VectorAdd( vTemp, vRight, vTemp );
-		VectorSubtract( vTemp, vUp, vTemp );
-		gl().glVertex3fv( e->origin );
-		gl().glVertex3fv( vTemp );
-		VectorAdd( vTarget, e->origin, vTemp );
-		VectorSubtract( vTemp, vUp, vTemp );
-		VectorSubtract( vTemp, vRight, vTemp );
-		gl().glVertex3fv( e->origin );
-		gl().glVertex3fv( vTemp );
-		gl().glEnd();
-	}
-#endif
 }
 
 inline void write_intensity( const float intensity, Entity* entity ){
@@ -875,10 +831,10 @@ public:
 
 	RenderLightRadiiWire( LightRadii& radii, const Vector3& origin ) : m_radii( radii ), m_origin( origin ){
 	}
-	void render( RenderStateFlags state ) const override {
-		//light_draw_radius_wire( m_origin, m_radii.m_radii );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		//light_draw_radius_wire( context, m_origin, m_radii.m_radii );
 		// draw two practically useful radiuses
-		light_draw_radius_wire( m_origin, m_radii.m_radii_transformed.data() + !m_radii.isLinear(), m_radiiPoints );
+		light_draw_radius_wire( context, m_origin, m_radii.m_radii_transformed.data() + !m_radii.isLinear(), m_radiiPoints );
 	}
 };
 Vector3 RenderLightRadiiWire::m_radiiPoints[SPHERE_WIRE_POINTS] = {g_vector3_identity};
@@ -893,10 +849,10 @@ public:
 
 	RenderLightRadiiFill( LightRadii& radii, const Vector3& origin ) : m_radii( radii ), m_origin( origin ){
 	}
-	void render( RenderStateFlags state ) const override {
-		//light_draw_radius_fill( m_origin, m_radii.m_radii );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		//light_draw_radius_fill( context, m_origin, m_radii.m_radii );
 		// draw two practically useful radiuses
-		light_draw_radius_fill( m_origin, m_radii.m_radii_transformed.data() + !m_radii.isLinear(), m_radiiPoints );
+		light_draw_radius_fill( context, m_origin, m_radii.m_radii_transformed.data() + !m_radii.isLinear(), m_radiiPoints );
 	}
 };
 //Shader* RenderLightRadiiFill::m_state = 0;
@@ -911,18 +867,18 @@ public:
 
 	RenderLightRadiiBox( const Vector3& origin ) : m_origin( origin ){
 	}
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		//draw the bounding box of light based on light_radius key
 		if ( ( state & RENDER_FILL ) != 0 ) {
-			aabb_draw_flatshade( m_points );
+			aabb_draw_flatshade( context, m_points );
 		}
 		else
 		{
-			aabb_draw_wire( m_points );
+			aabb_draw_wire( context, m_points );
 		}
 
 #if 1    //disable if you dont want lines going from the center of the light bbox to the corners
-		light_draw_box_lines( m_origin, m_points );
+		light_draw_box_lines( context, m_origin, m_points );
 #endif
 	}
 };
@@ -936,11 +892,11 @@ public:
 
 	RenderLightCenter( const Vector3& center, EntityClass& eclass ) : m_center( center ), m_eclass( eclass ){
 	}
-	void render( RenderStateFlags state ) const override {
-		gl().glBegin( GL_POINTS );
-		gl().glColor3fv( vector3_to_array( m_eclass.color ) );
-		gl().glVertex3fv( vector3_to_array( m_center ) );
-		gl().glEnd();
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		context.begin( gfx::Primitive::Points );
+		context.setColour( gfx::Colour( m_eclass.color ) );
+		context.vertex( m_center );
+		context.end();
 	}
 };
 
@@ -953,7 +909,7 @@ public:
 
 	RenderLightProjection( const Matrix4& projection ) : m_projection( projection ){
 	}
-	void render( RenderStateFlags state ) const override {
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
 		Matrix4 unproject( matrix4_full_inverse( m_projection ) );
 		std::array<Vector3, 8> points = aabb_corners( AABB( Vector3( 0.5f, 0.5f, 0.5f ), Vector3( 0.5f, 0.5f, 0.5f ) ) );
 		points[0] = vector4_projected( matrix4_transformed_vector4( unproject, Vector4( points[0], 1 ) ) );
@@ -966,7 +922,7 @@ public:
 		points[7] = vector4_projected( matrix4_transformed_vector4( unproject, Vector4( points[7], 1 ) ) );
 		//Vector4 test1 = matrix4_transformed_vector4( unproject, Vector4( 0.5f, 0.5f, 0.5f, 1 ) );
 		//Vector3 test2 = vector4_projected( test1 );
-		aabb_draw_wire( points );
+		aabb_draw_wire( context, points );
 	}
 };
 /*
@@ -1403,8 +1359,8 @@ public:
 		m_traverseObservers.detach( *observer );
 	}
 
-	void render( RenderStateFlags state ) const override {
-		light_draw( m_aabb_light, state );
+	void render( gfx::DrawContext& context, RenderStateFlags state ) const override {
+		light_draw( context, m_aabb_light, state );
 	}
 
 	VolumeIntersectionValue intersectVolume( const VolumeTest& volume, const Matrix4& localToWorld ) const override {
