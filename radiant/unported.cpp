@@ -147,32 +147,6 @@ void SurfaceInspector_Construct(){
 void SurfaceInspector_Destroy(){
 }
 
-// 3D: model and prefab browsers
-
-#define UNPORTED_BROWSER( Name, Setting ) \
-static Vector3 g_background##Name( .25f, .25f, .25f ); \
-void Name##Browser_Construct(){ \
-	GlobalPreferenceSystem().registerPreference( Setting, Vector3ImportStringCaller( g_background##Name ), Vector3ExportStringCaller( g_background##Name ) ); \
-} \
-void Name##Browser_Destroy(){ \
-} \
-Panel* Name##Browser_constructWindow(){ \
-	static UnportedPanel panel( #Name " browser" ); \
-	return &panel; \
-} \
-void Name##Browser_destroyWindow(){ \
-} \
-void Name##Browser_flushReferences(){ \
-} \
-const Vector3& Name##Browser_getBackgroundColour(){ \
-	return g_background##Name; \
-} \
-void Name##Browser_setBackgroundColour( const Vector3& colour ){ \
-	g_background##Name = colour; \
-}
-UNPORTED_BROWSER( Model, "ColorModBroBackground" )
-UNPORTED_BROWSER( Prefab, "ColorPrefabBroBackground" )
-
 // 3E: layers and issues
 
 Panel* LayersBrowser_constructWindow(){

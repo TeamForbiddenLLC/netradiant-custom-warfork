@@ -1040,6 +1040,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/environment.o \
 	radiant/error.o \
 	radiant/feedback.o \
+	radiant/filebrowser.o \
 	radiant/filetypes.o \
 	radiant/filterbar.o \
 	radiant/filters.o \
@@ -1053,6 +1054,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/mainframe.o \
 	radiant/main.o \
 	radiant/map.o \
+	radiant/modelwindow.o \
 	radiant/mru.o \
 	radiant/nullmodel.o \
 	radiant/parse.o \
@@ -1067,6 +1069,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/points.o \
 	radiant/prefab.o \
 	radiant/prefab_test.o \
+	radiant/prefabwindow.o \
 	radiant/preferencedictionary.o \
 	radiant/preferences.o \
 	radiant/qe3.o \

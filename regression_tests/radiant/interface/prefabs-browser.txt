@@ -1,0 +1,68 @@
+# the prefab browser: directories, inserting, assigning and turning. 'cam' moves the mouse out of the camera to the window in front of it
+window 1600 1000
+camera -300 -420 260 -25 50
+command TogglePrefabBrowser
+press prefabs
+key Right
+press double editortest
+expect prefabs/editortest/arch.map
+expect prefabs/editortest/empty.map
+press double prefabs/editortest/block.map
+save inserted.map
+expect-file inserted.map 1 "classname" "misc_prefab"
+expect-file inserted.map 1 "prefab" "prefabs/editortest/block.map"
+expect-file inserted.map 1 "origin" "-300 -420 260"
+wait 600
+press prefabs/editortest/arch.map
+save assigned.map
+expect-file assigned.map 1 "prefab" "prefabs/editortest/arch.map"
+expect-file assigned.map 0 "prefab" "prefabs/editortest/block.map"
+wait 600
+cam down .602 .145
+cam look 60 30
+cam up .602 .145
+grab turned main
+save turned.map
+expect-file turned.map 1 "prefab" "prefabs/editortest/arch.map"
+press right prefabs/editortest/block.map
+grab reset main
+command Undo
+save undo.map
+expect-file undo.map 1 "prefab" "prefabs/editortest/block.map"
+# only assigned to prefabs
+command UnSelectSelection
+click -32 -32 shift
+wait 600
+press prefabs/editortest/arch.map
+save brush.map
+expect-file brush.map 0 prefabs/editortest/arch.map
+# another directory, larger thumbnails
+press editortest
+key Right
+press double many
+expect prefabs/editortest/many/wall12.map
+expect-not prefabs/editortest/arch.map
+command Preferences
+press Prefab Browser
+press beside Prefab View Size
+key Ctrl+A
+type 160
+press OK
+expect prefabs/editortest/many/wall01.map
+expect-not prefabs/editortest/many/wall12.map
+cam move .602 .3
+cam wheel 0 -40
+expect prefabs/editortest/many/wall12.map
+grab scrolled main
+command Preferences
+press beside List of *folderToLoad/depth*
+key Ctrl+A
+type *prefabs/editortest/1*
+press OK
+press prefabs
+key Right
+press editortest
+key Right
+expect-not many
+press double editortest
+expect prefabs/editortest/arch.map

@@ -1,0 +1,94 @@
+# the model browser: directories, inserting, assigning, turning and scrolling. 'cam' moves the mouse out of the camera to the window in front of it
+window 1600 1000
+camera -300 -420 260 -25 50
+command ToggleModelBrowser
+press models
+key Right
+expect editortest
+expect-not models/editortest/crate.obj
+press double editortest
+expect models/editortest/broken.obj
+expect models/editortest/crate.obj
+expect-not models/editortest/many/box01.obj
+press double models/editortest/crate.obj
+save inserted.map
+expect-file inserted.map 1 "classname" "misc_model"
+expect-file inserted.map 1 "model" "models/editortest/crate.obj"
+expect-file inserted.map 1 "origin" "-224 -336 208"
+wait 600
+press models/editortest/steps.obj
+save assigned.map
+expect-file assigned.map 1 "model" "models/editortest/steps.obj"
+expect-file assigned.map 0 "model" "models/editortest/crate.obj"
+# turning is not a click, so it doesn't assign the model
+wait 600
+cam down .602 .145
+cam look 60 30
+cam up .602 .145
+save turned.map
+expect-file turned.map 1 "model" "models/editortest/steps.obj"
+grab turned main
+press right models/editortest/crate.obj
+grab reset main
+# a small move is still a click
+wait 600
+cam down .602 .145
+cam look 3 3
+cam up .602 .145
+save moved.map
+expect-file moved.map 1 "model" "models/editortest/crate.obj"
+command Undo
+save undo.map
+expect-file undo.map 1 "model" "models/editortest/steps.obj"
+command Undo
+command Undo
+save undo2.map
+expect-file undo2.map 0 misc_model
+# another directory, larger thumbnails
+press editortest
+key Right
+press double many
+expect models/editortest/many/box12.obj
+expect-not models/editortest/crate.obj
+command Preferences
+press Model Browser
+press beside Model View Size
+key Ctrl+A
+type 160
+grab preferences main
+press OK
+expect models/editortest/many/box01.obj
+expect-not models/editortest/many/box12.obj
+cam move .602 .3
+cam wheel 0 -40
+expect-not models/editortest/many/box01.obj
+expect models/editortest/many/box12.obj
+grab scrolled main
+cam wheel 0 40
+expect models/editortest/many/box01.obj
+cam down .602 .3 right
+cam look 0 -900
+cam up .602 .3 right
+expect-not models/editortest/many/box01.obj
+wait 600
+cam down .602 .3 right
+cam look 0 300 shift
+cam up .602 .3 right
+expect models/editortest/many/box01.obj
+# only the listed directories
+command Preferences
+press beside List of *folderToLoad/depth*
+key Ctrl+A
+type *models/editortest/1*
+press OK
+expect-not models/editortest/many/box01.obj
+press models
+key Right
+press editortest
+key Right
+expect-not many
+press double editortest
+expect models/editortest/crate.obj
+press refresh_modelstree.png
+expect-not editortest
+expect-not models/editortest/crate.obj

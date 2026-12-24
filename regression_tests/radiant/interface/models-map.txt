@@ -1,0 +1,20 @@
+# a new map frees the shown models and prefabs
+window 1600 1000
+command ToggleModelBrowser
+press models
+key Right
+press double editortest
+expect models/editortest/crate.obj
+command TogglePrefabBrowser
+press prefabs
+key Right
+press double editortest
+expect prefabs/editortest/arch.map
+command NewMap
+expect-not prefabs/editortest/arch.map
+press double editortest
+expect prefabs/editortest/arch.map
+command ToggleModelBrowser
+expect-not models/editortest/crate.obj
+press double editortest
+expect models/editortest/crate.obj
