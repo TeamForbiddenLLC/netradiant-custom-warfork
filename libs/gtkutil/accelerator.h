@@ -13,8 +13,8 @@ struct Accelerator : ui::Key
 	Accelerator() = default;
 	Accelerator( ui::Key key ) : ui::Key( key ){
 	}
-	explicit Accelerator( const char* text ) : ui::Key( ui::Key::fromString( text ) ){
-	}
+	/// \brief Understands what this and the Qt editor have written.
+	explicit Accelerator( const char* text );
 	bool isEmpty() const {
 		return !valid();
 	}

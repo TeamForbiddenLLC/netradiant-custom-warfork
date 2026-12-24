@@ -1,0 +1,107 @@
+window 1200 800
+command Shortcuts
+expect Mapped Commands
+expect ArbitraryRotation
+expect-not :dot
+grab list main
+
+# search in names and keys
+press by command name
+type toggleg
+expect ToggleGridSnap
+expect-not ArbitraryRotation
+press ToggleGridSnap
+grab search main
+
+# double click waits for the key; it is free
+press double ToggleGridSnap
+expect Press shortcut
+grab edit main
+key Ctrl+Alt+F7
+expect-not Press shortcut
+expect Ctrl+Alt+F7
+expect :dot
+
+# a click cancels
+press Edit
+expect Press shortcut
+press Mapped Commands
+expect-not Press shortcut
+expect Ctrl+Alt+F7
+
+# the key of another command: cancel, keep both, unassign the other
+press Edit
+key Shift+R
+expect Key already used
+grab conflict main
+press Cancel
+expect Ctrl+Alt+F7
+press Edit
+key Shift+R
+press No
+expect-not Ctrl+Alt+F7
+expect Shift+R
+press Reset
+expect-not Shift+R
+expect-not :dot
+press Edit
+key Shift+R
+press Yes
+expect Shift+R
+press :close
+press by command name
+type arbitraryrot
+expect ArbitraryRotation
+expect-not Shift+R
+
+# Escape and Tab can be shortcuts too
+press ArbitraryRotation
+press Edit
+key Escape
+expect Mapped Commands
+expect Key already used
+press Cancel
+press Edit
+key Shift+Tab
+expect Shift+Tab
+press Clear
+expect-not Shift+Tab
+expect :dot
+
+# sorted by keys, descending
+press :close
+press Key
+press Key
+grab sorted main
+expect Command
+
+# reset all
+press Reset All
+grab reset main
+expect Boo!
+press No
+expect :dot
+press Reset All
+press Yes
+expect-not :dot
+press by keys
+type shift+r
+expect ArbitraryRotation
+key Escape
+expect-not Mapped Commands
+
+# a changed shortcut works at once, also in the menus
+command Shortcuts
+press by command name
+type SetGrid64
+press SetGrid64
+press Edit
+key Ctrl+Alt+F8
+key Escape
+key 7
+expect-not G:64
+key Ctrl+Alt+F8
+expect G:64
+press Grid
+expect Ctrl+Alt+F8
+key Escape

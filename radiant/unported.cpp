@@ -307,9 +307,6 @@ void DoSides( EBrushPrefab type ){
 void DoAbout(){
 	message_box( "NetRadiant-Custom " RADIANT_VERSION "\n" __DATE__ "\n\n" RADIANT_ABOUTMSG, "About NetRadiant" );
 }
-void DoCommandListDlg(){
-	Unported_show( "Command list" );
-}
 void build_set_variable( const char* name, const char* value ){
 }
 std::vector<CopiedString> build_construct_commands( size_t buildIdx, bool* allowRunEngine ){
