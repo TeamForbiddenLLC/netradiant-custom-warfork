@@ -72,6 +72,9 @@ public:
 	const ObservedSelectable(& getSelectables() const )[6] {
 		return m_selectables;
 	}
+	ObservedSelectable(& getSelectables())[6] {
+		return m_selectables;
+	}
 	void selectPlanes( const AABB& aabb, Selector& selector, SelectionTest& test, const PlaneCallback& selectedPlaneCallback, const Matrix4& rotation = g_matrix4_identity ){
 		const std::array<Vector3, 8> corners = aabb_corners_oriented( aabb, rotation );
 

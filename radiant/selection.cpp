@@ -30,6 +30,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include "tools.h"
 #include "selection_.h"
 #include "selection_render.h"
 #include "selection_volume.h"
@@ -1100,6 +1101,10 @@ private:
 		std::set<scene::Node*> selectedNodes;
 		std::set<scene::Node*> componentNodes;
 		std::map<scene::Node*, ComponentSelectionState> componentStates;
+		// node -> which of its components were selected, ComponentSelectionTestable
+		// byte-state encoding (empty when the instance has no byte-state support);
+		// kept alongside the ComponentSelectionRestorable state above (trisoups)
+		std::map<scene::Node*, std::vector<unsigned char>> componentByteStates;
 
 		bool operator==( const SelectionSnapshot& other ) const = default;
 	};
@@ -1111,6 +1116,7 @@ private:
 		std::vector<SelectionSnapshot> m_redo;
 		std::optional<SelectionSnapshot> m_before;
 		std::optional<SelectionSnapshot> m_pendingBefore;
+		bool m_pushedDuringCommand = false;
 		bool m_restoring = false;
 		std::optional<SelectionSnapshot> m_pendingRestore;
 		std::size_t m_restoreGeneration = 0;
@@ -1125,19 +1131,33 @@ private:
 			m_redo.clear();
 			m_before.reset();
 			m_pendingBefore.reset();
+			m_pushedDuringCommand = false;
 			m_pendingRestore.reset();
 			++m_restoreGeneration;
 		}
 		void begin() override {
 			m_before = m_system.captureSelectionSnapshot();
 			m_pendingBefore = m_before;
+			m_pushedDuringCommand = false;
 		}
 		bool finish() override {
 			const SelectionSnapshot after = m_system.captureSelectionSnapshot();
 			const bool changed = m_before.has_value() && !( *m_before == after );
-			m_before.reset();
 			m_pendingBefore.reset();
 			return changed;
+		}
+		// every undo entry needs exactly one selection snapshot so undo/redo stay in
+		// sync with the undo/redo stacks: selection changes push their own snapshot in
+		// onSelectionChanged(); commands that only changed map state get the unchanged
+		// "before" snapshot here, so undoing them keeps the current selection
+		void commit( bool operationAdded ) override {
+			if ( operationAdded && m_before.has_value() && !m_pushedDuringCommand ) {
+				m_undo.push_back( *m_before );
+				m_redo.clear();
+			}
+			m_before.reset();
+			m_pendingBefore.reset();
+			m_pushedDuringCommand = false;
 		}
 		void undo() override {
 			if ( m_undo.empty() ) {
@@ -1167,6 +1187,7 @@ private:
 			m_undo.push_back( *m_pendingBefore );
 			m_redo.clear();
 			m_pendingBefore.reset();
+			m_pushedDuringCommand = true;
 		}
 	private:
 		void scheduleRestore( SelectionSnapshot&& snapshot ){
@@ -1397,14 +1418,19 @@ public:
 					snapshot.componentStates.emplace( node, restorable->exportComponentSelection() );
 				}
 			}
+			std::vector<unsigned char> state;
+			if ( ComponentSelectionTestable* component = Instance_getComponentSelectionTestable( *instance ) ) {
+				component->exportComponentSelection( snapshot.componentMode, state );
+			}
+			snapshot.componentByteStates[node] = std::move( state );
 		}
 
 		return snapshot;
 	}
 	void restoreSelectionSnapshot( const SelectionSnapshot& snapshot ){
-		SetMode( snapshot.mode );
-		SetComponentMode( snapshot.componentMode );
-
+		// deselect/select first: clearing a component selection while in component
+		// mode fires ComponentMode_SelectionChanged, which resets the mode to default
+		// when nothing is selected yet, so the snapshot's mode is restored last
 		setSelectedAllComponents( false );
 		setSelectedAll( false );
 
@@ -1424,14 +1450,22 @@ public:
 				if ( ComponentSelectionTestable* component = Instance_getComponentSelectionTestable( instance ) ) {
 					scene::Node* node = path.top().get_pointer();
 					if ( m_snapshot.componentNodes.find( node ) != m_snapshot.componentNodes.end() ) {
+						bool handled = false;
 						const auto state = m_snapshot.componentStates.find( node );
 						if ( state != m_snapshot.componentStates.end() ) {
 							if ( ComponentSelectionRestorable* restorable = InstanceTypeCast<ComponentSelectionRestorable>::cast( instance ) ) {
 								restorable->importComponentSelection( state->second );
+								handled = true;
 							}
 						}
-						else
-						{
+						if ( !handled ) {
+							const auto byteIt = m_snapshot.componentByteStates.find( node );
+							if ( byteIt != m_snapshot.componentByteStates.end() && !byteIt->second.empty() ) {
+								component->importComponentSelection( m_snapshot.componentMode, byteIt->second );
+								handled = true;
+							}
+						}
+						if ( !handled ) {
 							component->setSelectedComponents( true, m_snapshot.componentMode );
 						}
 					}
@@ -1441,6 +1475,11 @@ public:
 		};
 
 		GlobalSceneGraph().traverse( RestoreSelectionWalker( snapshot ) );
+
+		SetMode( snapshot.mode );
+		SetComponentMode( snapshot.componentMode );
+		ComponentModeChanged();
+		SceneChangeNotify();
 	}
 
 	void foreachSelected( const Visitor& visitor ) const override {

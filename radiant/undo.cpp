@@ -297,7 +297,9 @@ public:
 	}
 	void finish( const char* command ) override {
 		const bool trackedChange = trackersFinish();
-		if ( finishUndo( command, trackedChange ) ) {
+		const bool operationAdded = finishUndo( command, trackedChange );
+		trackersCommit( operationAdded );
+		if ( operationAdded ) {
 			globalOutputStream() << command << '\n';
 		}
 	}
@@ -366,6 +368,12 @@ public:
 			changed |= tr->finish();
 		}
 		return changed;
+	}
+	void trackersCommit( bool operationAdded ) const {
+		for ( auto *tr : m_trackers )
+		{
+			tr->commit( operationAdded );
+		}
 	}
 	void trackersUndo() const {
 		for ( auto *tr : m_trackers )
