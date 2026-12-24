@@ -1035,6 +1035,8 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/eclass.o \
 	radiant/eclass_xml.o \
 	radiant/entity.o \
+	radiant/entityinspector.o \
+	radiant/entitylist.o \
 	radiant/environment.o \
 	radiant/error.o \
 	radiant/feedback.o \
@@ -1088,6 +1090,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/texturetools.o \
 	radiant/theme.o \
 	radiant/tools.o \
+	radiant/treemodel.o \
 	radiant/undo.o \
 	radiant/unported.o \
 	radiant/url.o \
