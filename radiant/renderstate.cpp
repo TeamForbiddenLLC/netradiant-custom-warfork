@@ -208,7 +208,9 @@ void GLSLProgram_validate( GLuint program ){
 		printProgramLog( program );
 	}
 
+#ifndef __APPLE__ // OS X fails validation when no framebuffer is bound yet, which is the case during creation
 	ASSERT_MESSAGE( validated, "program validation failed" );
+#endif
 }
 
 bool g_bumpGLSLPass_enabled = false;

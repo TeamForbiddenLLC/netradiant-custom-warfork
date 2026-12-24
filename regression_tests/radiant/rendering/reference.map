@@ -1,0 +1,45 @@
+{
+"classname" "worldspawn"
+{
+( -256 -256 -16 ) ( -256 256 -16 ) ( -256 -256 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 256 -256 -16 ) ( 256 -256 0 ) ( 256 256 -16 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 -256 -16 ) ( -256 -256 0 ) ( 256 -256 -16 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 256 -16 ) ( 256 256 -16 ) ( -256 256 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 -256 -16 ) ( 256 -256 -16 ) ( -256 256 -16 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 -256 0 ) ( -256 256 0 ) ( 256 -256 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+}
+{
+( -256 240 0 ) ( -256 256 0 ) ( -256 240 192 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 256 240 0 ) ( 256 240 192 ) ( 256 256 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 240 0 ) ( -256 240 192 ) ( 256 240 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 256 0 ) ( 256 256 0 ) ( -256 256 192 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 240 0 ) ( 256 240 0 ) ( -256 256 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -256 240 192 ) ( -256 256 192 ) ( 256 240 192 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+}
+{
+( -64 -64 0 ) ( -64 0 0 ) ( -64 -64 64 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 0 -64 0 ) ( 0 -64 64 ) ( 0 0 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -64 -64 0 ) ( -64 -64 64 ) ( 0 -64 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -64 0 0 ) ( 0 0 0 ) ( -64 0 64 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -64 -64 0 ) ( 0 -64 0 ) ( -64 0 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( -64 -64 64 ) ( -64 0 64 ) ( 0 -64 64 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+}
+{
+( 64 32 0 ) ( 64 96 0 ) ( 64 32 128 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 128 32 0 ) ( 128 32 128 ) ( 128 96 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 64 32 0 ) ( 64 32 128 ) ( 128 32 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 64 96 0 ) ( 128 96 0 ) ( 64 96 128 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 64 32 0 ) ( 128 32 0 ) ( 64 96 0 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+( 64 32 128 ) ( 64 96 128 ) ( 128 32 128 ) blx_grey/blx_grey_wall_2b 0 0 0 0.5 0.5 0 0 0
+}
+}
+{
+"classname" "info_player_deathmatch"
+"origin" "-128 -128 32"
+"angle" "45"
+}
+{
+"classname" "light"
+"origin" "0 0 144"
+"light" "300"
+}
