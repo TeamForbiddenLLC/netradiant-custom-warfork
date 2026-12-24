@@ -398,52 +398,52 @@ void Paths_registerPreferencesPage(){
 }
 
 
-/// \brief Asks for the engine path until it is confirmed.
-static void EnginePath_ask(){
-	const char* engine;
+class PathsDialog : public Dialog
+{
+	std::string m_text;
+public:
+	void BuildDialog() override {
+		title = "Engine Path Configuration";
+		width = 620;
+		height = 150;
+		const char* engine;
 #if defined( WIN32 )
-	engine = g_pGameDescription->getRequiredKeyValue( "engine_win32" );
+		engine = g_pGameDescription->getRequiredKeyValue( "engine_win32" );
 #elif defined( __linux__ ) || defined ( __FreeBSD__ )
-	engine = g_pGameDescription->getRequiredKeyValue( "engine_linux" );
+		engine = g_pGameDescription->getRequiredKeyValue( "engine_linux" );
 #elif defined( __APPLE__ )
-	engine = g_pGameDescription->getRequiredKeyValue( "engine_macos" );
+		engine = g_pGameDescription->getRequiredKeyValue( "engine_macos" );
 #else
 #error "unsupported platform"
 #endif
-	shell::Shell& shell = shell::globalShell();
-	if ( shell.offscreen() ) {
-		return;
+		m_text = StringStream( "Select directory, where game executable sits (typically ", Quoted( engine ), ")" ).c_str();
+		PreferencesPage page( *this, addForm( "Path settings" ) );
+		Paths_constructPreferences( page );
 	}
-	const std::string text = StringStream( "Select directory, where game executable sits (typically ", Quoted( engine ), ")" ).c_str();
-	std::string path = g_strEnginePath.c_str();
-	ui::Ui& ui = shell.ui();
-	ui.runModal( [&]{
-		ui::beginDialog( ui, "Engine Path Configuration", 560, 150 );
-		ui::paragraph( ui, text );
-		ui::row( ui, { ui.px( -90 ), -1 } );
-		ui::textField( ui, "!path", path );
-		if ( ui::button( ui, "Browse..." ) ) {
-			ui.post( [&path]{
-				if ( const std::string folder = dir_dialog( path_is_absolute( path.c_str() ) ? path : std::string() ); !folder.empty() ) {
-					path = folder;
-				}
-			} );
-		}
+	void build( ui::Ui& ui ) override {
+		ui::paragraph( ui, m_text );
+		for ( const auto& form : forms() )
+			form->build( ui );
 		ui::row( ui, { ui.px( -90 ), -1 } );
 		ui::label( ui, "" );
-		const bool done = ui::button( ui, "OK" );
-		ui::endDialog( ui );
-		return !done;
-	} );
-	setEnginePath( g_strEnginePath, path.c_str() );
-}
+		if ( ui::button( ui, "OK" ) ) {
+			EndModal( DialogCode::Accepted );
+		}
+	}
+};
+
+PathsDialog g_PathsDialog;
 
 static bool g_strEnginePath_was_empty_1st_start = false;
 
 void EnginePath_verify(){
 	if ( !file_exists( g_strEnginePath.c_str() ) || g_strEnginePath_was_empty_1st_start ) {
 		g_installedDevFilesPath = ""; // trigger install for non existing engine path case
-		EnginePath_ask();
+		if ( !shell::globalShell().offscreen() ) {
+			g_PathsDialog.Create();
+			g_PathsDialog.DoModal();
+			g_PathsDialog.Destroy();
+		}
 	}
 	installDevFiles(); // try this anytime, as engine path may be set via command line or -gamedetect
 }

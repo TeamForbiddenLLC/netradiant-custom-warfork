@@ -528,7 +528,10 @@ bool Ui::beginPopup( Id id, int minWidth ){
 	mu_Container* container = mu_get_container( m_mu.get(), name.c_str() );
 	container->rect = rect;
 	container->open = 1;
-	if ( popup.openedPass == m_pass || !measured || ( m_popupDepth > 0 && m_popups[m_popupDepth - 1].container != nullptr && container->zindex < m_popups[m_popupDepth - 1].container->zindex ) ) {
+	bool covered = false; // a click brings the window of the popup to the front, after the popup was opened
+	for ( int i = 0; i < m_mu->container_stack.idx; ++i )
+		covered |= container->zindex < m_mu->container_stack.items[i]->zindex;
+	if ( popup.openedPass == m_pass || !measured || covered || ( m_popupDepth > 0 && m_popups[m_popupDepth - 1].container != nullptr && container->zindex < m_popups[m_popupDepth - 1].container->zindex ) ) {
 		mu_bring_to_front( m_mu.get(), container );
 	}
 	mu_begin_window_ex( m_mu.get(), name.c_str(), rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | ( popup.height > m_height ? 0 : MU_OPT_NOSCROLL ) );
@@ -587,8 +590,21 @@ void Ui::drawTooltip(){
 		return;
 	}
 	const int padding = px( 5 );
-	const int width = std::min( m_font.width( m_tooltip ) + padding * 2, m_width );
-	const int height = m_font.height() + padding * 2;
+	std::vector<std::string_view> lines;
+	for ( std::string_view rest = m_tooltip; ; )
+	{
+		const size_t end = rest.find( '\n' );
+		lines.push_back( rest.substr( 0, end ) );
+		if ( end == std::string_view::npos ) {
+			break;
+		}
+		rest.remove_prefix( end + 1 );
+	}
+	int textWidth = 0;
+	for ( const std::string_view line : lines )
+		textWidth = std::max( textWidth, m_font.width( line ) );
+	const int width = std::min( textWidth + padding * 2, m_width );
+	const int height = m_font.height() * int( lines.size() ) + padding * 2;
 	Rect rect{ std::min( mouseX() + px( 12 ), m_width - width ), mouseY() + px( 18 ), width, height };
 	if ( rect.y + height > m_height ) {
 		rect.y = mouseY() - height - px( 4 );
@@ -602,7 +618,9 @@ void Ui::drawTooltip(){
 	mu_push_clip_rect( m_mu.get(), rect );
 	drawRect( rect, m_theme.tooltip );
 	drawBox( rect, m_theme.border );
-	drawText( inset( rect, padding ), m_tooltip, m_theme.text );
+	Rect text = inset( rect, padding );
+	for ( const std::string_view line : lines )
+		drawText( cutTop( text, m_font.height() ), line, m_theme.text );
 	mu_end_window( m_mu.get() );
 	restoreInput( input );
 }

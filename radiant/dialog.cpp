@@ -317,8 +317,6 @@ DialogCode Dialog::DoModal(){
 				}
 		}
 		ui::beginDialog( ui, title, width, height );
-		// a click puts the dialog in front of everything, also of the list that the click has opened
-		mu_get_current_container( &ui.mu() )->zindex = int( ui.modalDepth() );
 		build( ui );
 		if ( m_running && ( accept || reject ) ) {
 			EndModal( reject ? DialogCode::Rejected : DialogCode::Accepted );

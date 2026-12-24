@@ -110,6 +110,9 @@ void label( Ui& ui, std::string_view text, int align ){
 void paragraph( Ui& ui, const std::string& text ){
 	row( ui, { -1 } );
 	mu_text( &ui.mu(), text.c_str() );
+	if ( ui.onShown ) {
+		ui.onShown( text, ui.mu().last_rect ); // drawn by microui
+	}
 }
 
 void heading( Ui& ui, std::string_view text ){
