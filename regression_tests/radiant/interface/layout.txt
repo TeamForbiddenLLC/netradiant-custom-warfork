@@ -5,5 +5,5 @@ grab maximized main
 key F12
 expect Texture browser
 key N
-expect Entity inspector is not ported yet
+expect Clear All
 grab group main
