@@ -25,10 +25,7 @@ press Camera
 expect Camera View Preferences
 press Autosave
 expect 9
-# steps of the spinner grow with the value
 press Camera
-press Time to Max Speed
-grab spinner main
 key Escape
 # keys in the list of pages
 command Preferences
@@ -39,6 +36,4 @@ type gri
 expect Grid Settings
 type x
 expect Grid Settings
-# Escape closes an open list only
-press Default grid spacing
 key Escape

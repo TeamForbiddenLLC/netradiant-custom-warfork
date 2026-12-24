@@ -1,0 +1,13 @@
+window 1200 800
+# the command line sets the game, its engine path and the map
+command Preferences
+press Paths
+expect /engine/
+grab paths main
+key Home
+key Down
+expect Select the game
+expect Warfork
+grab game main
+press Cancel
+save loaded.map
