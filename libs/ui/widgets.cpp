@@ -719,12 +719,21 @@ ListEvent list( Ui& ui, std::string_view name, Rect rect, int count, int& select
 	if ( rowHeight == 0 ) {
 		rowHeight = ui.px( 20 );
 	}
+	const auto wanted = ui.listScroll.find( ui.id( name ) );
 	const int padding = std::exchange( mu.style->padding, 0 );
 	beginRegion( ui, name, rect );
 	mu.style->padding = padding;
 	mu_Container& container = *mu_get_current_container( &mu );
 	const Rect body = container.body;
 	const Rect content = layout( ui ).body;
+	if ( wanted != ui.listScroll.end() ) {
+		if ( container.content_size.y > 0 || count == 0 ) {
+			const int top = std::clamp( wanted->second, 0, std::max( 0, count - 1 ) ) * rowHeight;
+			container.scroll.y = std::max( 0, std::clamp( container.scroll.y, std::min( top, top + rowHeight - body.h ), top ) );
+			ui.listScroll.erase( wanted );
+		}
+		ui.requestRedraw();
+	}
 	mutableLayout( ui ).max = { content.x + contentWidth, content.y + count * rowHeight };
 
 	const Id id = ui.id( "!rows" );
@@ -797,6 +806,11 @@ void listScrollTo( Ui& ui, std::string_view name, int index, int rowHeight ){
 		rowHeight = ui.px( 20 );
 	}
 	mu_Container& container = *mu_get_container( &ui.mu(), std::string( name ).c_str() );
+	if ( container.content_size.y == 0 ) { // not built yet
+		ui.listScroll[ui.id( name )] = index;
+		ui.requestRedraw();
+		return;
+	}
 	const int top = index * rowHeight;
 	container.scroll.y = std::max( 0, std::clamp( container.scroll.y, std::min( top, top + rowHeight - container.body.h ), top ) );
 	ui.requestRedraw();

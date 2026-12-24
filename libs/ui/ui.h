@@ -16,6 +16,7 @@
 #include "textedit.h"
 
 #include <functional>
+#include <unordered_map>
 #include <memory>
 #include <span>
 #include <string>
@@ -266,6 +267,7 @@ public:
 		Id focusRequest{};
 		bool focusNext{};
 	} field;
+	std::unordered_map<Id, int> listScroll; ///< rows that lists have to show as soon as their size is known
 	struct Drag
 	{
 		Id id{};

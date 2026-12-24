@@ -1,0 +1,8 @@
+# the class of the selection is visible in the list as soon as the inspector is shown
+view XY 0 0 0 1.2
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+command ToggleEntityInspector
+expect worldspawn class
+expect-not _decal class
