@@ -1,0 +1,11 @@
+window 1200 800
+view XY 0 0 0 1
+# right click runs the command, left click filters
+click -40 -40 shift
+grab before main
+press right f-details.png
+grab detail main
+press right f-funcgroups.png
+save funcgroup.map
+press f-funcgroups.png
+grab filtered main

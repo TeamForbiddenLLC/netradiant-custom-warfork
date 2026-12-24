@@ -47,12 +47,50 @@ int ToolBar_size( ui::Ui& ui ){
 	return ui.px( 28 );
 }
 
+/// \brief Shows the buttons beginning with \p first as a menu.
+static void ToolBar_showRest( ToolBar& toolbar, size_t first ){
+	static std::unique_ptr<Menu> menu;
+	menu = std::make_unique<Menu>();
+	for ( size_t i = first; i < toolbar.actions.size(); ++i )
+	{
+		const Action& action = *toolbar.actions[i];
+		if ( !action.visible ) {
+			continue;
+		}
+		if ( action.separator ) {
+			menu->addSeparator();
+			continue;
+		}
+		Action* item = menu->addAction( "", action.triggered );
+		item->text = action.tooltip.substr( 0, action.tooltip.find( '\n' ) );
+		item->icon = action.icon;
+		item->accelerator = action.accelerator;
+		item->checked = action.checked;
+		item->triggeredRight = action.triggeredRight;
+		item->enabled = action.enabled;
+	}
+	Menu_popup( *menu );
+}
+
 bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rect& rect, bool vertical ){
 	const int size = ui.px( 26 );
 	const int gap = ui.px( 7 );
 	const int length = vertical ? rect.h : rect.w;
 	int position = ui.px( 1 );
 	bool separator = false, any = false;
+	int needed = position;
+	for ( const auto& action : toolbar.actions )
+		if ( action->visible ) {
+			if ( action->separator ) {
+				separator = any;
+			}
+			else{
+				needed += size + ( std::exchange( separator, false ) ? gap : 0 );
+				any = true;
+			}
+		}
+	separator = any = false;
+	const int end = needed > length ? length - ui.px( 18 ) : length; // space for the button that shows the rest
 	ui.drawRect( rect, ui.theme().panel );
 	const bool hovered = ui::contains( rect, ui.mouseX(), ui.mouseY() );
 	if ( hovered && !std::exchange( toolbar.hovered, hovered ) && toolbar.entered ) {
@@ -76,7 +114,12 @@ bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rec
 			                      : ui::Rect{ rect.x + middle, rect.y + ui.px( 4 ), 1, rect.h - ui.px( 8 ) }, ui.theme().border );
 			position += gap;
 		}
-		if ( position + size > length ) {
+		if ( position + size > end ) {
+			mu_layout_set_next( &ui.mu(), vertical ? ui::Rect{ rect.x + ( rect.w - size ) / 2, rect.y + end, size, length - end }
+			                                       : ui::Rect{ rect.x + end, rect.y + ( rect.h - size ) / 2, length - end, size }, 0 );
+			if ( ui::iconButton( ui, vertical ? ":down" : ":right", "More" ) ) {
+				ui.post( [&toolbar, i]{ ToolBar_showRest( toolbar, i ); } );
+			}
 			break;
 		}
 		any = true;

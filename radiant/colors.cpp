@@ -90,7 +90,7 @@ public:
 	}
 private:
 	void updateIcon( const Vector3& colour ) const {
-		m_action->colour = 0xff000000u | uint32_t( colour[0] * 255 ) << 16 | uint32_t( colour[1] * 255 ) << 8 | uint32_t( colour[2] * 255 );
+		m_action->colour = 0xff000000u | uint32_t( colour[0] * 255 + .5f ) << 16 | uint32_t( colour[1] * 255 + .5f ) << 8 | uint32_t( colour[2] * 255 + .5f );
 	}
 	void updateIcon() const {
 		updateIcon( m_get() );

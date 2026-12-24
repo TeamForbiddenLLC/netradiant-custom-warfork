@@ -23,6 +23,7 @@
 
 #include <SDL3/SDL_misc.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -32,10 +33,20 @@
 void OpenURL( const char *url ){
 	// let's put a little comment
 	globalOutputStream() << "OpenURL: " << url << '\n';
-	// local paths need the scheme, and spaces have to be escaped
-	std::string address = strstr( url, "://" ) != nullptr ? url : std::string( "file://" ) + ( url[0] == '/' ? "" : "/" ) + url;
-	for ( size_t i = 0; ( i = address.find( ' ', i ) ) != std::string::npos; )
-		address.replace( i, 1, "%20" );
+	// local paths need the scheme and must not contain special characters of addresses
+	const bool local = strstr( url, "://" ) == nullptr;
+	std::string address = local ? url[0] == '/' ? "file://" : "file:///" : "";
+	for ( const char* c = url; *c != '\0'; ++c )
+	{
+		if ( *c == ' ' || ( local && strchr( "%#?", *c ) != nullptr ) ) {
+			char escaped[4];
+			snprintf( escaped, sizeof( escaped ), "%%%02X", *c );
+			address += escaped;
+		}
+		else{
+			address += *c;
+		}
+	}
 	if ( !SDL_OpenURL( address.c_str() ) ) {
 		message_box( "Failed to launch browser!" );
 	}

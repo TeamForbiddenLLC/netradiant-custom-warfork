@@ -22,6 +22,8 @@
 #pragma once
 
 extern int g_GuiFontOffset;
+/// \brief Has to be called after g_GuiFontOffset has changed.
+void gui_font_apply();
 
 void theme_construct_menu( class Menu *menu );
 void theme_construct();

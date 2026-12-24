@@ -1,0 +1,31 @@
+# the list of a combo box is in front of the dialog
+window 1200 800
+command Preferences
+press Camera
+press Textured
+grab open main
+press Flatshade
+expect-not Textured
+expect Flatshade
+press Orthographic
+press Camera
+expect Flatshade
+grab closed main
+# Escape closes the list only
+press Flatshade
+expect Textured+Wire
+key Escape
+expect-not Textured+Wire
+expect NetRadiant Preferences
+# steps depend on the value
+press :up
+expect 110
+press :down
+expect-not 110
+press :down
+expect 99
+press OK
+command Preferences
+expect 99
+expect Flatshade
+press Cancel

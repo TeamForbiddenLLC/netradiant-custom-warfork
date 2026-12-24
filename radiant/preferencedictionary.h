@@ -164,7 +164,8 @@ public:
 
 			importer.popElement( epair_element.name() );
 			importer.write( "\n", 1 );
-		}		for ( const auto& [ key, value ] : m_preferences.unknown() )
+		}
+		for ( const auto& [ key, value ] : m_preferences.unknown() )
 		{
 			XMLPreferenceElement epair_element( key.c_str() );
 
@@ -173,7 +174,6 @@ public:
 			importer.popElement( epair_element.name() );
 			importer.write( "\n", 1 );
 		}
-
 
 		importer.popElement( qpref_element.name() );
 		importer.write( "\n", 1 );

@@ -1,0 +1,49 @@
+window 1200 800
+# no shortcuts while a menu is open
+press Grid
+key 7
+expect-not G:64
+# arrow keys
+key Down
+key Down
+key Down
+key Return
+expect-not Grid64
+expect G:0.5
+press Grid
+key Up
+key Return
+expect G:1024
+# submenus
+press Misc
+key Down
+key Right
+expect GUI Theme
+key Down
+key Right
+expect GreyBlue2
+grab submenu main
+key Left
+expect-not GreyBlue2
+expect GUI Theme
+key Left
+expect-not GUI Theme
+expect Find Entity/Brush...
+key Down
+key Up
+key Return
+expect GUI Theme
+press GUI Theme
+key Down
+key Down
+key Return
+expect-not GUI Theme
+# mnemonics
+press Edit
+key I
+expect-not Invert Selection
+expect-not Shortcuts...
+press Edit
+key S
+expect Mapped Commands
+key Escape

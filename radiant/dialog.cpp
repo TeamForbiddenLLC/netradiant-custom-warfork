@@ -50,7 +50,101 @@ void DialogForm::exportData() const {
 		item->exportData( *item );
 }
 
-static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
+/// \brief Step of a spin box in the position after the first digit of the value, like QAbstractSpinBox::AdaptiveDecimalStepType.
+static double spinner_step( double value, int decimals, bool up ){
+	const double smallest = std::pow( 10., -decimals );
+	const bool towardsZero = ( value < 0 ) == up;
+	value = std::abs( value );
+	if ( decimals == 0 ) {
+		return value < 100 ? 1 : std::pow( 10., std::floor( std::log10( towardsZero ? value - 1 : value ) ) - 1 );
+	}
+	if ( value < smallest ) {
+		return smallest;
+	}
+	if ( towardsZero ) {
+		value /= 1.01;
+	}
+	const double shift = std::pow( 10., 1 - std::floor( std::log10( value ) ) );
+	return std::max( smallest, std::pow( 10., std::floor( std::log10( std::round( value * shift ) / shift ) ) - 1 ) );
+}
+
+static std::string spinner_text( const DialogItem& item ){
+	char text[64];
+	snprintf( text, sizeof( text ), "%.*f", item.decimals, item.number );
+	return text;
+}
+
+/// \param label place of the name, which can be dragged to change the value
+static void Spinner_build( ui::Ui& ui, DialogItem& item, const ui::Rect& label ){
+	mu_Context& mu = ui.mu();
+	const ui::Rect rect = ui::next( ui );
+	const ui::Id id = ui.id( "!value" );
+	const bool editing = ui.field.id == id;
+	if ( editing ) {
+		const char* text = ui.field.edit.text().c_str();
+		char* end;
+		const double number = strtod( text, &end );
+		if ( end != text && std::isfinite( number ) ) {
+			item.number = number;
+		}
+	}
+	const auto stepBy = [&]( int steps, double factor ){
+		item.number = std::clamp( item.number + steps * factor * spinner_step( item.number, item.decimals, steps > 0 ), item.min, item.max );
+		item.number = strtod( spinner_text( item ).c_str(), nullptr );
+		if ( editing ) {
+			ui.field.edit.selectAll();
+			ui.field.edit.insert( spinner_text( item ) );
+			ui.field.edit.selectAll();
+		}
+	};
+	const auto factor = [&item]( uint8_t modifiers ){
+		const bool ctrl = modifiers & ui::ModCtrl;
+		return ( modifiers & ui::ModShift ) && item.decimals != 0 ? ctrl ? .01 : .1 : ctrl ? 10. : 1.;
+	};
+
+	static int dragged; // rest of the distance
+	const ui::Id drag = ui.id( "!drag" );
+	mu_update_control( &mu, drag, label, 0 );
+	if ( ui.pressed( drag ) ) {
+		dragged = 0;
+	}
+	else if ( mu.focus == drag && mu.mouse_down == ui::MouseLeft ) {
+		dragged += mu.mouse_delta.x;
+		if ( const int steps = dragged / ui.px( 20 ) ) {
+			dragged %= ui.px( 20 );
+			stepBy( steps, factor( ui.modifiers() ) );
+		}
+	}
+	if ( mu.focus == drag || mu.hover == drag ) {
+		shell::globalShell().setCursor( shell::Shell::Cursor::SizeH );
+	}
+
+	bool down = ui.mouseY() >= rect.y + rect.h / 2;
+	if ( editing ) {
+		for ( ui::Event& event : ui.events() )
+		{
+			if ( event.consumed ) {
+				continue;
+			}
+			if ( event.type == ui::Event::KeyDown && ( event.key.code == ui::KeyPageUp || event.key.code == ui::KeyPageDown ) ) {
+				event.consumed = true;
+				stepBy( event.key.code == ui::KeyPageUp ? 10 : -10, 1 );
+			}
+			else if ( event.type == ui::Event::Wheel && event.wheel != 0 && mu_mouse_over( &mu, rect ) ) {
+				event.consumed = true;
+				mu.scroll_delta = {}; // the page stays
+				stepBy( event.wheel > 0 ? 1 : -1, factor( event.key.mods ) );
+			}
+			else if ( event.type == ui::Event::KeyDown && ( event.key.code == ui::KeyUp || event.key.code == ui::KeyDown ) ) {
+				down = event.key.code == ui::KeyDown;
+			}
+		}
+	}
+	mu_layout_set_next( &mu, rect, 0 );
+	ui::spinBox( ui, "!value", item.number, { .min = item.min, .max = item.max, .step = spinner_step( item.number, item.decimals, !down ), .decimals = item.decimals } );
+}
+
+static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth ){
 	const bool enabled = item.enabled();
 	// widgets without an own disabled state work on a copy, so they show the value and don't change it
 	DialogItem copy;
@@ -58,7 +152,7 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
 		copy = item;
 	}
 	DialogItem& value = enabled ? item : copy;
-	const int labelWidth = ui.px( 190 );
+	ui::Rect label;
 	const auto field = [&]( std::initializer_list<int> widths, int height = 0 ){
 		std::vector<int> all{ labelWidth };
 		all.insert( all.end(), widths );
@@ -69,6 +163,7 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
 		else{
 			ui.drawText( ui::next( ui ), item.name, ui.theme().textDisabled, MU_OPT_ALIGNRIGHT );
 		}
+		label = ui.mu().last_rect;
 	};
 	switch ( item.type )
 	{
@@ -78,7 +173,13 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
 		break;
 	case DialogItem::Combo:
 		field( { -1 } );
-		ui::combo( ui, "!value", value.index, item.options );
+		if ( enabled ) {
+			ui::combo( ui, "!value", item.index, item.options );
+		}
+		else{
+			std::string text = item.index >= 0 && item.index < int( item.options.size() ) ? item.options[item.index] : std::string();
+			ui::textField( ui, "!value", text, { .enabled = false } );
+		}
 		break;
 	case DialogItem::Slider: {
 		field( { -1 } );
@@ -139,18 +240,38 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
 		}
 		break;
 	case DialogItem::Spinner:
-		field( { ui.px( 120 ) } );
-		ui::spinBox( ui, "!value", value.number, { .min = item.min, .max = item.max, .step = item.step, .decimals = item.decimals } );
+		field( { ui.px( 120 ), -1 } );
+		if ( enabled ) {
+			Spinner_build( ui, item, label );
+		}
+		else{
+			std::string text = spinner_text( item );
+			ui::textField( ui, "!value", text, { .enabled = false } );
+		}
+		ui::label( ui, item.suffix );
 		break;
+	}
+	const ui::Rect last = ui.mu().last_rect;
+	const ui::Rect line{ label.x, last.y, last.x + last.w - label.x, last.h };
+	if ( !enabled && ( item.type == DialogItem::CheckBox || item.type == DialogItem::Slider ) ) { // fade it
+		ui::Color colour = ui.theme().panel;
+		colour.a = 150;
+		ui.drawRect( last, colour );
+	}
+	if ( !item.tooltip.empty() && mu_mouse_over( &ui.mu(), line ) ) {
+		ui.tooltip( item.tooltip );
 	}
 }
 
 void DialogForm::build( ui::Ui& ui ){
+	int labelWidth = std::min( ui.px( 190 ), mu_get_current_container( &ui.mu() )->body.w * 2 / 5 );
+	for ( const auto& item : items )
+		labelWidth = std::max( labelWidth, ui.font().width( item->name ) );
 	for ( const auto& item : items )
 	{
 		const DialogItem* key = item.get(); // names may be empty or repeat
 		mu_push_id( &ui.mu(), &key, sizeof( key ) );
-		DialogItem_build( ui, *item );
+		DialogItem_build( ui, *item, labelWidth );
 		mu_pop_id( &ui.mu() );
 	}
 }
@@ -183,13 +304,24 @@ DialogCode Dialog::DoModal(){
 		form->importData();
 
 	ui::Ui& ui = shell::globalShell().ui();
-	m_running = true;
+	m_running = m_opened = true;
 	m_code = DialogCode::Rejected;
 	ui.runModal( [&]{
+		// widgets use these keys too, but they always close the dialog, except while a list is open
+		bool accept = false, reject = false;
+		if ( !ui.popupOpen() ) {
+			for ( const ui::Event& event : ui.events() )
+				if ( event.type == ui::Event::KeyDown && !event.consumed && ( event.key.mods & ~ui::ModKeypad ) == 0 ) {
+					accept |= event.key.code == ui::KeyReturn || event.key.code == ui::KeyEnter;
+					reject |= event.key.code == ui::KeyEscape;
+				}
+		}
 		ui::beginDialog( ui, title, width, height );
+		// a click puts the dialog in front of everything, also of the list that the click has opened
+		mu_get_current_container( &ui.mu() )->zindex = int( ui.modalDepth() );
 		build( ui );
-		if ( ui.keyPressed( { ui::KeyEscape } ) ) {
-			EndModal( DialogCode::Rejected );
+		if ( m_running && ( accept || reject ) ) {
+			EndModal( reject ? DialogCode::Rejected : DialogCode::Accepted );
 		}
 		ui::endDialog( ui );
 		return m_running;

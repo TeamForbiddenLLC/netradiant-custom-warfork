@@ -22,6 +22,7 @@ class Action
 {
 public:
 	std::string text; ///< without the & of mnemonics
+	char mnemonic{}; ///< upper case, 0 for none
 	std::string icon; ///< file in bitmaps/ or absolute path
 	uint32_t colour{}; ///< 0xffRRGGBB: shown instead of an icon
 	std::string tooltip;

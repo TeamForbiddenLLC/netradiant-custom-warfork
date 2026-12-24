@@ -1,0 +1,39 @@
+window 1200 800
+# Enter accepts, also from a field that is being edited
+command Preferences
+press Autosave
+press 5
+key Ctrl+A
+type 7
+key Return
+expect-not NetRadiant Preferences
+command Preferences
+expect 7
+# Escape rejects at once
+press 7
+key Ctrl+A
+type 9
+key Escape
+expect-not NetRadiant Preferences
+command Preferences
+expect 7
+# what was typed is not lost by another page
+press 7
+key Ctrl+A
+type 9
+press Camera
+expect Camera View Preferences
+press Autosave
+expect 9
+press Camera
+key Escape
+# keys in the list of pages
+command Preferences
+key Home
+key Down
+grab list main
+type gri
+expect Grid Settings
+type x
+expect Grid Settings
+key Escape

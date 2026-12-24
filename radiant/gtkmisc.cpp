@@ -41,6 +41,11 @@
 #include "stream/textstream.h"
 #include "string/string.h"
 
+#include <SDL3/SDL_keyboard.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <map>
 
 
@@ -49,27 +54,62 @@ void process_gui(){
 }
 
 bool color_dialog( Vector3& color, const char* title ){
-	shell::Shell& shell = shell::globalShell();
-	if ( shell.offscreen() ) {
-		return false; // nobody can answer
-	}
-	ui::Ui& ui = shell.ui();
+	ui::Ui& ui = shell::globalShell().ui();
 	float rgb[3] = { color[0], color[1], color[2] };
+	std::string hex;
+	const auto toHex = [&rgb]{
+		char text[8];
+		snprintf( text, sizeof( text ), "#%02x%02x%02x", int( rgb[0] * 255 + .5f ), int( rgb[1] * 255 + .5f ), int( rgb[2] * 255 + .5f ) );
+		return std::string( text );
+	};
+	hex = toHex();
 	bool running = true, accepted = false;
 	ui.runModal( [&]{
-		ui::beginDialog( ui, title, 320, 330 );
+		// text fields use these keys too
+		bool accept = false, reject = false;
+		for ( const ui::Event& event : ui.events() )
+			if ( event.type == ui::Event::KeyDown && !event.consumed && ( event.key.mods & ~ui::ModKeypad ) == 0 ) {
+				accept |= event.key.code == ui::KeyReturn || event.key.code == ui::KeyEnter;
+				reject |= event.key.code == ui::KeyEscape;
+			}
+		ui::beginDialog( ui, title, 380, 365 );
 		ui::row( ui, { -1 }, ui.px( 240 ) );
-		ui::colourPicker( ui, "!colour", rgb );
+		bool changed = ui::colourPicker( ui, "!colour", rgb );
+		ui::row( ui, { ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), -1 } );
+		constexpr const char* channels[] = { "R", "G", "B" };
+		for ( int i = 0; i < 3; ++i )
+		{
+			ui::label( ui, channels[i] );
+			double value = int( rgb[i] * 255 + .5f );
+			mu_push_id( &ui.mu(), &i, sizeof( i ) );
+			if ( ui::spinBox( ui, "!channel", value, { .min = 0, .max = 255 } ) ) {
+				rgb[i] = value / 255;
+				changed = true;
+			}
+			mu_pop_id( &ui.mu() );
+		}
+		if ( changed ) {
+			hex = toHex();
+		}
+		if ( ui::textField( ui, "!hex", hex ) & ui::Changed ) {
+			const char* digits = hex.c_str() + ( hex.starts_with( '#' ) ? 1 : 0 );
+			unsigned value;
+			int length = 0;
+			if ( strlen( digits ) == 6 && sscanf( digits, "%6x%n", &value, &length ) == 1 && length == 6 ) {
+				rgb[0] = ( value >> 16 & 255 ) / 255.f;
+				rgb[1] = ( value >> 8 & 255 ) / 255.f;
+				rgb[2] = ( value & 255 ) / 255.f;
+			}
+		}
 		ui::row( ui, { ui.px( -170 ), ui.px( -85 ), -1 } );
 		ui::label( ui, "" );
-		if ( ui::button( ui, "OK" ) || ui.keyPressed( { ui::KeyReturn } ) || ui.keyPressed( { ui::KeyEnter } ) ) {
-			running = false;
-			accepted = true;
-		}
-		if ( ui::button( ui, "Cancel" ) || ui.keyPressed( { ui::KeyEscape } ) ) {
-			running = false;
-		}
+		accept |= ui::button( ui, "OK" );
+		reject |= ui::button( ui, "Cancel" );
 		ui::endDialog( ui );
+		if ( accept || reject ) {
+			running = false;
+			accepted = !reject;
+		}
 		return running;
 	} );
 	if ( accepted ) {
@@ -114,14 +154,48 @@ void toggle_remove_accelerator( const char* name ){
 	g_connected.erase( name );
 }
 
+static bool shortcut_activate( const Accelerator& accelerator ){
+	for ( const auto& [ name, command ] : g_connected )
+		if ( command->m_accelerator == accelerator ) {
+			const Callback<void()> callback = command->m_callback; // it may change the shortcuts
+			callback();
+			return true;
+		}
+	return false;
+}
+
+/// \brief The character that Shift makes of the key of \p character.
+static uint16_t shifted( uint16_t character ){
+	const SDL_Scancode scancode = SDL_GetScancodeFromKey( character, nullptr );
+	const SDL_Keycode key = scancode == SDL_SCANCODE_UNKNOWN ? SDLK_UNKNOWN : SDL_GetKeyFromScancode( scancode, SDL_KMOD_SHIFT, false );
+	return key > ' ' && key < 0x100 ? key : 0;
+}
+
 bool GlobalShortcuts_activate( const Accelerator& accelerator ){
-	if ( accelerator.valid() ) {
-		for ( const auto& [ name, command ] : g_connected )
-			if ( command->m_accelerator == accelerator ) {
-				const Callback<void()> callback = command->m_callback; // it may change the shortcuts
-				callback();
+	if ( !accelerator.valid() ) {
+		return false;
+	}
+	if ( shortcut_activate( accelerator ) ) {
+		return true;
+	}
+	// like Qt: shortcuts may name the character that is typed with Shift, and keys of the keypad may stand for the others
+	Accelerator key = accelerator;
+	if ( ( key.mods & ui::ModShift ) != 0 && ( key.mods & ui::ModKeypad ) == 0 && key.code > ' ' && key.code < 0x100 && !( key.code >= 'A' && key.code <= 'Z' ) ) {
+		if ( const uint16_t character = shifted( key.code ) ) {
+			key.code = character;
+			if ( shortcut_activate( key ) ) {
 				return true;
 			}
+			key.mods &= ~ui::ModShift;
+			if ( shortcut_activate( key ) ) {
+				return true;
+			}
+		}
+	}
+	if ( ( accelerator.mods & ui::ModKeypad ) != 0 ) {
+		key = accelerator;
+		key.mods &= ~ui::ModKeypad;
+		return shortcut_activate( key );
 	}
 	return false;
 }
@@ -206,6 +280,7 @@ void toolbar_construct_control_menu( Menu *menu ){
 					item->text = action->commandName;
 					item->icon = action->icon;
 					item->checked = [button = action.get()]{ return button->visible; };
+					item->keepOpen = []( uint8_t ){ return true; };
 					item->triggered = [button = action.get()]{
 						button->visible = !button->visible;
 						toolbar_exportState( button->commandName.c_str(), button->visible );

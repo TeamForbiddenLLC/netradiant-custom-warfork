@@ -33,6 +33,7 @@
 #include "debugging/debugging.h"
 #include "dialog.h"
 #include <list>
+#include <chrono>
 #include <map>
 
 /// \brief Enables \p self only while \p toggleButton is checked and enabled.
@@ -364,6 +365,9 @@ private:
 	};
 	std::vector<Page> m_pages; ///< one for each form
 	int m_page{};
+	std::string m_search;
+	std::chrono::steady_clock::time_point m_searched{};
+	int findPage( const std::string& typed );
 };
 
 extern PrefsDlg g_Preferences;

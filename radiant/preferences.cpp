@@ -54,7 +54,9 @@ void Global_constructPreferences( PreferencesPage& page ){
 
 void Interface_constructPreferences( PreferencesPage& page ){
 	page.appendPathEntry( "Shader Editor Command", g_TextEditor_editorCommand, false );
-	page.appendSpinner( "Input widgets font size", g_GuiFontOffset, 0, 8 );
+	DialogItem* fontSize = page.appendSpinner( "Input widgets font size", g_GuiFontOffset, 0, 8 );
+	fontSize->tooltip = "Point-size offset from the theme/default font. 0 keeps the theme size.";
+	fontSize->suffix = "pt";
 	page.appendSpinner( "Context menu hold delay", g_camwindow_globals.m_contextMenuHoldDelayMs, 25, 1000 );
 }
 
@@ -333,8 +335,8 @@ void CGameDialog::Init(){
 			currentGameDescription = *found;
 	}
 	if ( !currentGameDescription ) {
-		if ( shell::globalShell().offscreen() ) {
-			GameFileAssign( 0 );
+		if ( shell::globalShell().offscreen() ) { // as if the dialog was confirmed
+			GameFileExport( IntImportCallback( MemberCaller<CGameDialog, void(int), &CGameDialog::GameFileAssign>( *this ) ) );
 		}
 		else{
 			DoGameDialog();
@@ -548,25 +550,26 @@ void PrefsDlg::build( ui::Ui& ui ){
 	ui::Rect buttons = ui::cutBottom( area, ui.px( 26 ) );
 	ui::cutBottom( area, ui.px( 6 ) );
 
-	ui::beginRegion( ui, "!pages", tree );
-	for ( size_t i = 0; i < m_pages.size(); ++i )
-	{
-		mu_push_id( &ui.mu(), &i, sizeof( i ) ); // names repeat
-		ui::row( ui, { -1 } );
-		ui::Rect rect = ui::next( ui );
-		const ui::Id id = ui.id( "!page" );
-		mu_update_control( &ui.mu(), id, rect, 0 );
-		if ( ui.pressed( id ) ) {
-			m_page = int( i );
-		}
-		if ( m_page == int( i ) ) {
-			ui.drawRect( rect, ui.theme().selection );
-		}
-		ui::cutLeft( rect, ui.px( m_pages[i].child ? 20 : 4 ) );
-		ui.drawText( rect, m_pages[i].name, ui.theme().text );
-		mu_pop_id( &ui.mu() );
+	int page = m_page; // changes after the current one has taken what was typed
+	mu_push_id( &ui.mu(), "!pages", 6 );
+	const ui::Id list = ui.id( "!rows" );
+	mu_pop_id( &ui.mu() );
+	if ( std::exchange( m_opened, false ) ) { // to have it immediately available for text search
+		ui.field.focusRequest = list;
+		ui.requestRedraw();
 	}
-	ui::endRegion( ui );
+	if ( ui.mu().focus == list ) {
+		for ( ui::Event& event : ui.events() )
+			if ( event.type == ui::Event::Text && !event.consumed ) {
+				event.consumed = true;
+				page = findPage( event.text );
+			}
+	}
+	ui::list( ui, "!pages", tree, int( m_pages.size() ), page, [&]( const ui::ListRow& row ){
+		ui::Rect rect = row.rect;
+		ui::cutLeft( rect, ui.px( m_pages[row.index].child ? 22 : 6 ) );
+		ui.drawText( rect, m_pages[row.index].name, ui.theme().text );
+	}, ui.rowHeight() );
 
 	mu_push_id( &ui.mu(), &m_page, sizeof( m_page ) ); // own scroll position
 	ui::beginRegion( ui, "!page", area );
@@ -589,6 +592,31 @@ void PrefsDlg::build( ui::Ui& ui ){
 	if ( button( "OK", false ) ) {
 		EndModal( DialogCode::Accepted );
 	}
+	if ( std::exchange( m_page, page ) != page ) {
+		ui.requestRedraw();
+	}
+}
+
+/// \brief Page whose name begins with what was typed in quick succession.
+int PrefsDlg::findPage( const std::string& typed ){
+	const auto now = std::chrono::steady_clock::now();
+	if ( now - m_searched > std::chrono::seconds( 1 ) ) {
+		m_search.clear();
+	}
+	m_searched = now;
+	const bool again = !m_search.empty() && m_search == typed; // the same letter goes to the next one
+	if ( !again ) {
+		m_search += typed;
+	}
+	const int count = int( m_pages.size() );
+	for ( int i = 0; i < count; ++i )
+	{
+		const int page = ( m_page + i + ( m_search.size() == typed.size() ? 1 : 0 ) ) % count;
+		if ( string_equal_nocase_n( m_pages[page].name.c_str(), m_search.c_str(), m_search.size() ) ) {
+			return page;
+		}
+	}
+	return m_page;
 }
 
 preferences_globals_t g_preferences_globals;
@@ -655,6 +683,7 @@ void Preferences_Reset(){
 void PrefsDlg::PostModal( DialogCode code ){
 	if ( code == DialogCode::Accepted ) {
 		Preferences_Save();
+		gui_font_apply();
 		UpdateAllWindows();
 	}
 }

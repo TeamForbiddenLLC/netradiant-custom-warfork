@@ -6,6 +6,25 @@
 #include <map>
 #include <set>
 
+Accelerator::Accelerator( const char* text ) : ui::Key( ui::Key::fromString( text ) ){
+	const std::string_view name = text;
+	constexpr std::string_view backtab = "Backtab"; // Qt has an own key for Shift+Tab
+	if ( name.ends_with( backtab ) ) {
+		static_cast<ui::Key&>( *this ) = ui::Key::fromString( std::string( name.substr( 0, name.size() - backtab.size() ) ) + "Tab" );
+		mods |= ui::ModShift;
+	}
+	else if ( const auto last = name.empty() ? '\0' : static_cast<unsigned char>( name.back() );
+	          last >= 0x80 && ( name.size() == 1 || static_cast<unsigned char>( name[name.size() - 2] ) < 0x80 ) ) { // Latin-1
+		static_cast<ui::Key&>( *this ) = ui::Key::fromString( std::string( name.substr( 0, name.size() - 1 ) ) + 'A' );
+		code = last;
+	}
+#if defined( __APPLE__ ) // Qt treats the arrow keys as a part of the keypad here
+	if ( code == ui::KeyLeft || code == ui::KeyRight || code == ui::KeyUp || code == ui::KeyDown ) {
+		mods &= ~ui::ModKeypad;
+	}
+#endif
+}
+
 void accelerator_write( const Accelerator& accelerator, TextOutputStream& ostream ){
 	ostream << accelerator.toString().c_str();
 }

@@ -93,6 +93,8 @@ struct DialogItem
 	enum Type { CheckBox, Combo, Slider, Radio, RadioIcons, Text, Path, Spinner } type{};
 	std::string name; ///< label on the left
 	std::string text; ///< of the check box
+	std::string tooltip;
+	std::string suffix; ///< Spinner: unit of the value
 	std::vector<std::string> options; ///< names, or icon files with RadioIcons
 	double min{}, max{}, step{ 1 };
 	int decimals{};
@@ -133,6 +135,8 @@ class Dialog
 	std::vector<std::unique_ptr<DialogForm>> m_forms;
 	bool m_running{};
 	DialogCode m_code{};
+protected:
+	bool m_opened{}; ///< set when the dialog is shown
 public:
 	std::string title;
 	int width{ 560 }, height{ 200 };
