@@ -1,0 +1,55 @@
+# the texture in the surface inspector: the selected face is moved, scaled and rotated in it
+# needs WARFORK_DATA
+window 1200 800
+camera 150 -150 200 -85 20
+command UnSelectSelection
+command SurfaceInspector
+wait 100
+grab empty !surfaceTexture
+camclick 0.5 0.5 ctrl
+wait 100
+grab face !surfaceTexture
+# drag in the middle: move
+in !surfaceTexture move 0.6 0.62
+in !surfaceTexture down 0.6 0.62
+in !surfaceTexture move 0.65 0.64
+in !surfaceTexture move 0.7 0.66
+in !surfaceTexture up 0.7 0.66
+wait 50
+expect 113.40
+expect 45.36
+grab moved !surfaceTexture
+save moved.map
+# it is one undo step, which clears the selection of faces
+command Undo
+wait 50
+save undone.map
+camclick 0.5 0.5 ctrl
+wait 50
+expect-not 113.40
+expect-not 45.36
+expect 0.50000
+# double click: the whole face. Drag of the right handle: scale
+in !surfaceTexture down 0.3 0.3 double
+in !surfaceTexture up 0.3 0.3
+in !surfaceTexture move 0.95 0.5
+in !surfaceTexture down 0.95 0.5
+in !surfaceTexture move 0.9 0.5
+in !surfaceTexture move 0.85 0.5
+in !surfaceTexture up 0.85 0.5
+wait 50
+expect 0.64225
+save scaled.map
+command Undo
+camclick 0.5 0.5 ctrl
+wait 50
+# drag of the knob next to the pivot: rotation, with shift in steps
+in !surfaceTexture move 0.57309 0.57309
+in !surfaceTexture down 0.57309 0.57309 shift
+in !surfaceTexture move 0.511545 0.636545 shift
+in !surfaceTexture move 0.45 0.7 shift
+in !surfaceTexture up 0.45 0.7 shift
+wait 50
+expect-not 0.64225
+expect 60.00
+save rotated.map

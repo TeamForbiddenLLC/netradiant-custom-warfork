@@ -1,0 +1,137 @@
+# every field and button of the surface inspector changes the selected brush
+window 1200 800
+view XY -270 0 0 1.2
+command UnSelectSelection
+click -32 -32 shift
+expect-not Horizontal stretch
+key S
+expect Horizontal stretch
+wait 100
+expect blx_grey/blx_grey_wall_2b
+grab inspector main
+# Return applies what was typed. The fields show what the brush has got
+press Horizontal shift
+type 12.5
+key Return
+wait 50
+expect 12.50
+press Vertical stretch
+type 0.75
+key Return
+wait 50
+expect 0.75000
+command Undo
+wait 50
+expect-not 0.75000
+expect 12.50
+# so does leaving the field; Escape doesn't
+press Vertical shift
+type 7
+press Rotate
+key Escape
+wait 50
+expect 7.00
+press Vertical shift
+type 9
+key Escape
+wait 50
+expect-not 9.00
+expect 7.00
+# steps: 8 is the size of one
+press Horizontal shift
+key Up
+key Escape
+wait 50
+expect 20.50
+press #1 :up
+wait 50
+expect 28.50
+press #1 :down
+press #1 :down
+wait 50
+expect-not 28.50
+expect 12.50
+# each step can be undone. The field leaves the shortcut to the editor
+press Horizontal shift
+key Up
+key Up
+key PgUp
+wait 50
+key Ctrl+Z
+wait 50
+key Escape
+wait 50
+expect 28.50
+command Undo
+command Undo
+wait 50
+expect 12.50
+# size of the steps: Tab goes through the values, then through the steps
+press Rotate
+key Tab
+key Ctrl+A
+type 3
+key Return
+press Horizontal shift
+key Up
+key Escape
+wait 50
+expect 15.50
+# rotation wraps
+press Rotate
+type 360
+key Return
+key Escape
+press Rotate
+type 30
+key Return
+wait 50
+expect 30.00
+# a selection without texture has default values
+command UnSelectSelection
+wait 50
+expect-not 30.00
+click -32 -32 shift
+wait 50
+expect 30.00
+expect 15.50
+# buttons
+press Reset
+wait 50
+expect-not 30.00
+expect-not 15.50
+press #1 -
+wait 50
+expect -0.50000
+press #1 -
+wait 50
+expect-not -0.50000
+press Fit
+wait 50
+expect-not 0.50000
+command Undo
+wait 50
+expect 0.50000
+press right Width
+wait 50
+expect 0.50000
+command Undo
+press Width
+wait 50
+expect-not 0.50000
+command Undo
+wait 50
+# Match Grid: 16 units are 32 pixels
+press Match Grid
+expect 32
+press Horizontal shift
+key Shift+Tab
+key Ctrl+A
+type common/caulk
+key Return
+wait 50
+expect common/caulk
+command Undo
+wait 50
+expect blx_grey/blx_grey_wall_2b
+save result.map

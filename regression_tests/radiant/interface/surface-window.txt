@@ -1,0 +1,45 @@
+# the surface inspector stays open while the views and shortcuts are used
+window 1200 800
+view XY -270 0 0 1.2
+camera 0 0 100 0 0
+command UnSelectSelection
+key S
+expect Match Grid
+# Escape and Return belong to the fields. They neither close it nor are they shortcuts
+key Escape
+expect Match Grid
+key Return
+expect Match Grid
+# neither are these keys, as long as it is active
+key Up
+cam expect 0 0 100 0 0
+key PgDown
+cam expect 0 0 100 0 0
+# but others are
+key S
+expect-not Match Grid
+key S
+click -32 -32 shift
+wait 50
+expect blx_grey/blx_grey_wall_2b
+expect Match Grid
+close Surface Inspector
+expect-not Match Grid
+key S
+expect Match Grid
+press :close
+expect-not Match Grid
+# the page of the preferences
+command Preferences
+press Surface Inspector
+expect Surface Inspector Preferences
+press Surface Inspector Increments Match Grid
+grab page main
+press OK
+key S
+command SetGrid8
+wait 50
+expect 16
+command SetGrid64
+wait 50
+expect 128

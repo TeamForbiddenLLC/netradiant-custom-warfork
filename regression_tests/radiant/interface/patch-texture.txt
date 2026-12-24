@@ -1,0 +1,45 @@
+# the surface inspector with a patch
+window 1200 800
+view XY -400 0 0 1.2
+command UnSelectSelection
+drag -300 -200 -200 -100
+command PatchCylinder
+command SurfaceInspector
+wait 100
+expect -16.00
+expect-not 12.00
+press Horizontal shift
+type 12
+key Return
+wait 50
+expect 12.00
+expect-not -16.00
+save shift.map
+press Horizontal stretch
+type 2
+key Return
+wait 50
+expect 2.00000
+save stretch.map
+press Rotate
+type 30
+key Return
+wait 50
+expect 30.00
+save rotate.map
+command Undo
+wait 50
+expect-not 30.00
+expect 2.00000
+press Natural
+wait 50
+expect -16.00
+expect-not 2.00000
+save natural.map
+press #1 Fit
+wait 50
+expect -42.29
+expect 7.00000
+expect -2.00000
+grab inspector main
+save fit.map
