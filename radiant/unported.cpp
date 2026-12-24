@@ -92,9 +92,6 @@ static void unportedToggle( const char* name, const Accelerator& accelerator = {
 }
 
 void Unported_registerCommands(){
-	// layerswindow.cpp
-	unportedCommand( "ExpandSelectionToLayers", Accelerator( "Ctrl+Q" ) );
-	unportedCommand( "LayersMenu", Accelerator( "Shift+Q" ) );
 	// surfacedialog.cpp
 	unportedCommand( "SurfaceInspector", Accelerator( "S" ) );
 }
@@ -172,25 +169,3 @@ void Name##Browser_setBackgroundColour( const Vector3& colour ){ \
 }
 UNPORTED_BROWSER( Model, "ColorModBroBackground" )
 UNPORTED_BROWSER( Prefab, "ColorPrefabBroBackground" )
-
-// 3E: layers and issues
-
-Panel* LayersBrowser_constructWindow(){
-	static UnportedPanel panel( "Layers browser" );
-	return &panel;
-}
-void LayersBrowser_destroyWindow(){
-}
-Menu* LayersBrowser_createMoveSelectionMenu( Menu* parent ){
-	return parent->addMenu( "Move to layer" );
-}
-void Layers_registerCommands(){
-}
-void Layers_registerShortcuts(){
-}
-Panel* IssueBrowser_constructWindow(){
-	static UnportedPanel panel( "Issue browser" );
-	return &panel;
-}
-void IssueBrowser_destroyWindow(){
-}

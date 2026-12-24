@@ -1,0 +1,44 @@
+// entity 0
+{
+"classname" "worldspawn"
+}
+// entity 1
+{
+"classname" "trigger_relay"
+"target" "nowhere"
+"origin" "-128 0 0"
+}
+// entity 2
+{
+"classname" "trigger_relay"
+"target" "nowhere"
+"origin" "0 0 0"
+}
+// entity 3
+{
+"classname" "trigger_relay"
+"target" "elsewhere"
+"origin" "128 0 0"
+}
+// entity 4
+{
+"classname" "trigger_relay"
+"target" "door"
+"origin" "128 128 0"
+}
+// entity 5
+{
+"classname" "info_notnull"
+"targetname" "door"
+"origin" "0 128 0"
+}
+// entity 6
+{
+"target" "door"
+"origin" "-128 128 0"
+}
+// entity 7
+{
+"classname" " "
+"origin" "-128 -128 0"
+}

@@ -1050,6 +1050,8 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/gtkmisc.o \
 	radiant/help.o \
 	radiant/image.o \
+	radiant/issuebrowser.o \
+	radiant/layerswindow.o \
 	radiant/mainframe.o \
 	radiant/main.o \
 	radiant/map.o \

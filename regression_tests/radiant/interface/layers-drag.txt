@@ -1,0 +1,64 @@
+# layers browser: order and parents are changed by dragging. See layers.txt for the places
+window 1200 800
+answer-file basewf/maps/layers.map
+command OpenMap
+command ToggleLayersBrowser
+# lights into walls, behind deep
+cam down 0.54 0.1758
+cam move 0.54 0.15
+cam move 0.54 0.069
+grab on main
+cam up 0.54 0.069
+save on.map
+expect-file on.map 1 layerdef "deep" 1
+expect-file on.map 1 layerdef "lights" 1
+expect-file on.map 1 //@$& layer 3
+# lights above base: is the first one now
+cam down 0.54 0.1758
+cam move 0.54 0.1
+cam move 0.54 -0.006
+grab above main
+cam up 0.54 -0.006
+save above.map
+expect-file above.map 1 layerdef "lights" -1
+expect-file above.map 1 layerdef "base" -1
+expect-file above.map 1 layerdef "walls" 1
+expect-file above.map 1 layerdef "deep" 2
+# its objects follow: brush 0 in base, 1, 2 below it, 3 and the light in lights
+expect-file above.map 1 //@$& layer 0
+expect-file above.map 1 //@$& layer 1
+expect-file above.map 1 //@$& layer 2
+# deep below lights: between lights and base
+cam down 0.54 0.1758
+cam move 0.54 0.1
+cam move 0.54 0.0355
+cam up 0.54 0.0355
+save below.map
+expect-file below.map 1 layerdef "deep" -1
+expect-file below.map 1 layerdef "base" -1
+expect-file below.map 1 layerdef "walls" 2
+# not into itself, or below it
+cam down 0.54 0.1224
+cam move 0.54 0.15
+cam move 0.54 0.1758
+cam up 0.54 0.1758
+save itself.map
+expect-file itself.map 1 layerdef "walls" 2
+# the free place is the end of the root
+cam down 0.54 0.1758
+cam move 0.54 0.3
+cam move 0.54 0.6
+cam up 0.54 0.6
+cam down 0.54 0.0156
+cam move 0.54 0.3
+cam move 0.54 0.6
+cam up 0.54 0.6
+save end.map
+expect-file end.map 4 -1 
+expect-file end.map 1 layerdef "deep" -1 0 0 0
+grab end main
+# dragging the eye hides nothing, and a short way is a click
+command InvertSelection
+command DeleteSelection
+save visible.map
+expect-file visible.map 0 // brush

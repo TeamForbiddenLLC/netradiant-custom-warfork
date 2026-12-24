@@ -1,0 +1,76 @@
+//@$& layerdef "base" -1 0 0 0
+//@$& layerdef "walls" 0 200 60 60
+//@$& layerdef "deep" 1 0 0 0
+//@$& layerdef "lights" -1 60 200 60
+// entity 0
+{
+"classname" "worldspawn"
+// brush 0
+{
+( -256 0 0 ) ( -256 64 0 ) ( -256 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -192 0 0 ) ( -192 0 64 ) ( -192 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -256 0 0 ) ( -256 0 64 ) ( -192 0 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -256 64 0 ) ( -192 64 0 ) ( -256 64 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -256 0 0 ) ( -192 0 0 ) ( -256 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -256 0 64 ) ( -256 64 64 ) ( -192 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+// brush 1
+//@$& layer 1
+{
+( -128 0 0 ) ( -128 64 0 ) ( -128 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -64 0 0 ) ( -64 0 64 ) ( -64 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -128 0 0 ) ( -128 0 64 ) ( -64 0 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -128 64 0 ) ( -64 64 0 ) ( -128 64 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -128 0 0 ) ( -64 0 0 ) ( -128 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( -128 0 64 ) ( -128 64 64 ) ( -64 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+// brush 2
+//@$& layer 2
+{
+( 0 0 0 ) ( 0 64 0 ) ( 0 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 64 0 0 ) ( 64 0 64 ) ( 64 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 0 0 64 ) ( 64 0 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 64 0 ) ( 64 64 0 ) ( 0 64 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 0 64 ) ( 0 64 64 ) ( 64 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+// brush 3
+//@$& layer 3
+{
+( 128 0 0 ) ( 128 64 0 ) ( 128 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 192 0 0 ) ( 192 0 64 ) ( 192 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 128 0 0 ) ( 128 0 64 ) ( 192 0 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 128 64 0 ) ( 192 64 0 ) ( 128 64 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 128 0 0 ) ( 192 0 0 ) ( 128 64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 128 0 64 ) ( 128 64 64 ) ( 192 0 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+}
+// entity 1
+{
+"classname" "light"
+"origin" "160 160 32"
+"light" "300"
+}
+// entity 2
+{
+"classname" "func_group"
+// brush 0
+//@$& layer 2
+{
+( 0 128 0 ) ( 0 192 0 ) ( 0 128 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 64 128 0 ) ( 64 128 64 ) ( 64 192 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 128 0 ) ( 0 128 64 ) ( 64 128 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 192 0 ) ( 64 192 0 ) ( 0 192 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 128 0 ) ( 64 128 0 ) ( 0 192 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 128 64 ) ( 0 192 64 ) ( 64 128 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+// brush 1
+{
+( 0 -128 0 ) ( 0 -64 0 ) ( 0 -128 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 64 -128 0 ) ( 64 -128 64 ) ( 64 -64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 -128 0 ) ( 0 -128 64 ) ( 64 -128 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 -64 0 ) ( 64 -64 0 ) ( 0 -64 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 -128 0 ) ( 64 -128 0 ) ( 0 -64 0 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+( 0 -128 64 ) ( 0 -64 64 ) ( 64 -128 64 ) test/editor_shader 0 0 0 0.5 0.5 0 0 0
+}
+}

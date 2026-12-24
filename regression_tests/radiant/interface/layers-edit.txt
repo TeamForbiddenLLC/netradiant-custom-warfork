@@ -1,0 +1,115 @@
+# layers browser: new, renamed, coloured and deleted layers; the current one is for new objects. See layers.txt for the places
+window 1200 800
+view XY 0 0 0 1
+answer-file basewf/maps/layers.map
+command OpenMap
+command ToggleLayersBrowser
+# current layer
+cam down 0.431 0.1224
+cam up 0.431 0.1224
+drag -400 -400 -300 -300
+command UnSelectSelection
+save current.map
+expect-file current.map 7 // brush
+# brush 2, the new one, and the group
+expect-file current.map 3 //@$& layer 2
+# a new one at the end becomes the current one
+press plus.png
+expect Enter layer name:
+type "my" layer
+press OK
+expect my layer
+drag -400 200 -300 300
+command UnSelectSelection
+save new.map
+expect-file new.map 1 layerdef "my layer" -1 0 0 0
+expect-file new.map 1 //@$& layer 4
+# cancelled, and without a name
+press plus.png
+type never
+key Escape
+expect-not never
+press plus.png
+key Ctrl+A
+key Backspace
+key Return
+save cancelled.map
+expect-file cancelled.map 5 layerdef
+# below another one
+press right lights
+expect Move Selection to This Layer
+expect Rename
+expect Color
+grab menu main
+press New Layer
+type child
+key Return
+press right child
+press Rename
+expect Enter layer name:
+type renamed
+key Return
+expect-not child
+press right renamed
+press Color
+expect Choose Color
+press #000000
+key Ctrl+A
+type #102030
+press OK
+expect-not Choose Color
+save child.map
+expect-file child.map 1 layerdef "renamed" 3 16 32 48
+# menu on the empty place: only New Layer is possible
+cam down 0.54 0.774 right
+cam up 0.54 0.774 right
+expect Rename
+press Rename
+press New Layer
+type root
+key Return
+save root.map
+expect-file root.map 1 layerdef "root" -1 0 0 0
+expect-file root.map 7 layerdef
+# move the selection by the menu of the layer
+click -224 32 shift
+press right root
+press Move Selection to This Layer
+command UnSelectSelection
+save menu.map
+expect-file menu.map 1 //@$& layer 6
+# delete the current one: its objects go to the first one
+press right root
+press Delete
+expect-not root
+save deleted.map
+expect-file deleted.map 6 layerdef
+expect-file deleted.map 0 //@$& layer 6
+expect-file deleted.map 8 // brush
+# with children, whose objects go to the current one
+press right my layer
+press Move Selection to This Layer
+cam down 0.431 0.1758
+cam up 0.431 0.1758
+press right base
+press Delete
+expect-not walls
+save tree.map
+expect-file tree.map 3 layerdef
+expect-file tree.map 1 layerdef "lights" -1 60 200 60
+expect-file tree.map 1 layerdef "renamed" 0 16 32 48
+expect-file tree.map 8 // brush
+grab tree main
+# the last one of the root stays
+press right my layer
+press Delete
+press right lights
+press Delete
+key Escape
+save last.map
+expect-file last.map 2 layerdef
+# a new map starts with one layer
+command NewMap
+expect-not renamed
+save none.map
+expect-file none.map 1 layerdef "0" -1 0 0 0
