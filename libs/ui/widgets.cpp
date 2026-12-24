@@ -618,7 +618,8 @@ bool colourPicker( Ui& ui, std::string_view name, float ( &colour )[3] ){
 
 bool beginMenuBar( Ui& ui, Rect rect ){
 	ui.drawRect( rect, ui.theme().title );
-	ui.menuBar = { true, rect };
+	ui.menuBar.active = true;
+	ui.menuBar.rest = rect;
 	return true;
 }
 
@@ -646,7 +647,7 @@ static Rect popupRow( Ui& ui, Id id, std::string_view text, int extraWidth, bool
 	return place;
 }
 
-bool beginMenu( Ui& ui, std::string_view text ){
+bool beginMenu( Ui& ui, std::string_view text, bool openNow ){
 	const Id id = ui.id( text );
 	if ( ui.menuBar.active && ui.popupDepth() == 0 ) {
 		const Rect rect = cutLeft( ui.menuBar.rest, ui.font().width( text ) + ui.px( 16 ) );
@@ -658,9 +659,11 @@ bool beginMenu( Ui& ui, std::string_view text ){
 		ui.drawText( rect, text, ui.theme().text, MU_OPT_ALIGNCENTER );
 		if ( ui.pressed( id ) ) {
 			open ? ui.closePopups() : ui.openPopup( id, rect );
+			ui.menuBar.opened = id;
 		}
-		else if ( !open && ui.popupOpen() && over( ui, rect ) ) {
+		else if ( !open && ( openNow || ( ui.isPopupOpen( ui.menuBar.opened ) && movedOver( ui, rect ) ) ) ) {
 			ui.openPopup( id, rect );
+			ui.menuBar.opened = id;
 		}
 	}
 	else{

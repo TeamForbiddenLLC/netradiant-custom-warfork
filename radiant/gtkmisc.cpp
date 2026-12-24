@@ -262,15 +262,29 @@ static void toolbar_exportState( const char *commandName, bool enable ){
 
 void toolbar_importState( const char *commandNames ){
 	for ( ToolBar* toolbar : ToolBar::all() )
+	{
+		toolbar->visible = strstr( commandNames, StringStream<64>( '%', toolbar->title.c_str(), '%' ) ) == nullptr;
 		for ( const auto& action : toolbar->actions )
 			if ( !action->commandName.empty() ) {
 				action->visible = strstr( commandNames, StringStream<64>( '%', action->commandName.c_str(), '%' ) ) == nullptr;
 			}
+	}
 }
 
 void toolbar_construct_control_menu( Menu *menu ){
 	menu->aboutToShow = [menu]{
 		menu->clear();
+		for ( ToolBar* toolbar : ToolBar::all() )
+		{
+			Action* item = menu->addAction( "" );
+			item->text = toolbar->title;
+			item->checked = [toolbar]{ return toolbar->visible; };
+			item->keepOpen = []( uint8_t ){ return true; };
+			item->triggered = [toolbar]{
+				toolbar->visible = !toolbar->visible;
+				toolbar_exportState( toolbar->title.c_str(), toolbar->visible );
+			};
+		}
 		for ( ToolBar* toolbar : ToolBar::all() )
 		{
 			menu->addSeparator(); // separate different toolbars

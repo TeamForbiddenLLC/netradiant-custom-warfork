@@ -1,0 +1,18 @@
+# whole toolbars are hidden and shown in their menu, which the menu bar has too
+window 1200 800
+expect select_mousescale.png
+press right select_mousescale.png
+press Main Toolbar
+expect-not select_mousescale.png
+press Filter Toolbar
+key Escape
+expect-not f-world.png
+expect-not Filter Toolbar
+grab hidden main
+press right Edit
+press Main Toolbar
+press Filter Toolbar
+key Escape
+expect select_mousescale.png
+expect f-world.png
+expect-not Main Toolbar

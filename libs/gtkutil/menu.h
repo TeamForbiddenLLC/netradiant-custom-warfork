@@ -4,6 +4,7 @@
 /// \brief Menus and what is in them. They are constructed once and drawn by Menu_build().
 
 #include "accelerator.h"
+#include "microui/microui.h"
 
 #include <functional>
 #include <memory>
@@ -55,6 +56,7 @@ class Menu
 {
 public:
 	std::string title;
+	char mnemonic{}; ///< upper case, 0 for none
 	std::vector<std::unique_ptr<Action>> actions;
 	/// \brief Runs each time before the menu is shown.
 	std::function<void()> aboutToShow;
@@ -77,6 +79,7 @@ class MenuBar
 {
 public:
 	std::vector<std::unique_ptr<Menu>> menus;
+	int openNext{ -1 }; ///< menu to open by the keyboard
 
 	Menu* addMenu( const char* mnemonic );
 };
@@ -88,6 +91,11 @@ Action* create_menu_item_with_mnemonic( Menu* menu, const char* mnemonic, const 
 
 /// \brief Builds the items of \p menu into the current popup. Actions are passed to Ui::post().
 void Menu_build( ui::Ui& ui, Menu& menu );
+/// \return true if the bar was clicked with the right mouse button
+bool MenuBar_build( ui::Ui& ui, MenuBar& bar, const mu_Rect& rect );
+/// \brief Opens the menu with this mnemonic.
+/// \return false if there is none
+bool MenuBar_open( MenuBar& bar, uint16_t key );
 /// \brief Shows \p menu at the mouse until something is chosen. It has to stay alive meanwhile.
 void Menu_popup( Menu& menu );
 /// \brief Has to be called at the end of the main build function; draws the menu of Menu_popup().

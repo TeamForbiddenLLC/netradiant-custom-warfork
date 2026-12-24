@@ -1489,11 +1489,11 @@ void MainFrame::Create(){
 	m_menuBar = std::make_unique<MenuBar>();
 	create_main_menu( m_menuBar.get(), CurrentStyle() );
 
-	m_toolbar = std::make_unique<ToolBar>();
+	m_toolbar = std::make_unique<ToolBar>( "Main Toolbar" );
 	create_main_toolbar( m_toolbar.get(), CurrentStyle() );
-	m_filterToolbar = std::make_unique<ToolBar>();
+	m_filterToolbar = std::make_unique<ToolBar>( "Filter Toolbar" );
 	create_filter_toolbar( m_filterToolbar.get() );
-	m_pluginToolbar = std::make_unique<ToolBar>();
+	m_pluginToolbar = std::make_unique<ToolBar>( "Plugin Toolbar" );
 	create_plugin_toolbar( m_pluginToolbar.get() );
 	m_toolbarMenu = std::make_unique<Menu>();
 	toolbar_construct_control_menu( m_toolbarMenu.get() );
@@ -1563,7 +1563,9 @@ void MainFrame::Create(){
 		}
 		shell::globalShell().ui().post( [key, down]{
 			if ( !GlobalPressedKeys_key( key, down ) && down && !shell::globalShell().mouseDown() ) { // no shortcuts while mouse buttons are pressed
-				GlobalShortcuts_activate( key );
+				if ( !GlobalShortcuts_activate( key ) && key.mods == ui::ModAlt && g_pParentWnd != nullptr ) {
+					g_pParentWnd->openMenu( key.code );
+				}
 			}
 		} );
 		return true;
@@ -1714,21 +1716,18 @@ void MainFrame::BuildStatusBar( ui::Ui& ui, const ViewArea& area ){
 
 void MainFrame::Build( ui::Ui& ui ){
 	ui::Rect area = ui.screen();
-	if ( ui::beginMenuBar( ui, ui::cutTop( area, ui.rowHeight() ) ) ) {
-		for ( const auto& menu : m_menuBar->menus )
-			if ( ui::beginMenu( ui, menu->title ) ) {
-				Menu_build( ui, *menu );
-				ui::endMenu( ui );
-			}
-		ui::endMenuBar( ui );
-	}
+	bool toolbarMenu = MenuBar_build( ui, *m_menuBar, ui::cutTop( area, ui.rowHeight() ) ); // the way back if all toolbars are hidden
 	const int size = ToolBar_size( ui );
-	bool toolbarMenu = ToolBar_build( ui, "!toolbar", *m_toolbar, ui::cutTop( area, size ) );
+	if ( m_toolbar->visible ) {
+		toolbarMenu |= ToolBar_build( ui, "!toolbar", *m_toolbar, ui::cutTop( area, size ) );
+	}
 	BuildStatusBar( ui, { ui::cutBottom( area, ui.rowHeight() ) } );
-	if ( !m_pluginToolbar->actions.empty() ) {
+	if ( m_pluginToolbar->visible && !m_pluginToolbar->actions.empty() ) {
 		toolbarMenu |= ToolBar_build( ui, "!pluginToolbar", *m_pluginToolbar, ui::cutRight( area, size ), true );
 	}
-	toolbarMenu |= ToolBar_build( ui, "!filterToolbar", *m_filterToolbar, ui::cutRight( area, size ), true );
+	if ( m_filterToolbar->visible ) {
+		toolbarMenu |= ToolBar_build( ui, "!filterToolbar", *m_filterToolbar, ui::cutRight( area, size ), true );
+	}
 	if ( toolbarMenu ) {
 		ui.post( [this]{ Menu_popup( *m_toolbarMenu ); } );
 	}
@@ -1739,6 +1738,10 @@ void MainFrame::Build( ui::Ui& ui ){
 	}
 	Menu_buildPopup( ui );
 	WaitDialog_build( ui );
+}
+
+void MainFrame::openMenu( uint16_t key ){
+	MenuBar_open( *m_menuBar, key );
 }
 
 void MainFrame::SetStatusText( int status_n, const char* status ){

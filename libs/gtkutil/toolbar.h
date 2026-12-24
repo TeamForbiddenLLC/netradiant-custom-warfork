@@ -15,12 +15,14 @@ class Ui;
 class ToolBar
 {
 public:
+	const std::string title;
+	bool visible{ true };
 	std::vector<std::unique_ptr<Action>> actions;
 
 	std::function<void()> entered; ///< the mouse has come to the toolbar
 	bool hovered{};
 
-	ToolBar();
+	explicit ToolBar( const char* title );
 	~ToolBar();
 	ToolBar( const ToolBar& ) = delete;
 	ToolBar& operator=( const ToolBar& ) = delete;

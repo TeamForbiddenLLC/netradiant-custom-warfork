@@ -1,0 +1,45 @@
+# menus of the bar by the keyboard; the mouse rests on the first one
+window 1200 800
+press Edit
+expect Undo
+key Right
+expect-not Undo
+expect Show
+key Left
+expect Undo
+key Left
+expect Save as...
+# around the end
+key Left
+expect About
+expect-not Save as...
+# its first item is a submenu
+key Right
+expect Mouse Shortcuts
+key Right
+expect Save as...
+key Right
+key Down
+key Up
+key Return
+expect-not Redo
+# out of a submenu, to the next menu of the bar
+press Misc
+key Down
+key Right
+expect GUI Theme
+key Right
+key Escape
+key Escape
+key Escape
+expect-not Find Entity/Brush...
+# by the mnemonic, but shortcuts are first
+key Alt+E
+expect Redo
+key Escape
+expect-not Redo
+key Alt+G
+expect Grid64
+key Escape
+key Alt+M
+expect-not Find Entity/Brush...

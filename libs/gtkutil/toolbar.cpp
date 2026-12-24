@@ -4,7 +4,7 @@
 
 static std::vector<ToolBar*> g_toolbars;
 
-ToolBar::ToolBar(){
+ToolBar::ToolBar( const char* title ) : title( title ){
 	g_toolbars.push_back( this );
 }
 

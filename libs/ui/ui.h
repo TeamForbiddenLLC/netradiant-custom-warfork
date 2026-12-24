@@ -273,6 +273,7 @@ public:
 	{
 		bool active{};
 		Rect rest{};
+		Id opened{}; ///< the last menu that was opened
 	} menuBar;
 	struct Picker
 	{
@@ -402,7 +403,8 @@ bool colourPicker( Ui& ui, std::string_view name, float ( &rgb )[3] );
 /// \brief Starts a menu in a menu bar or a submenu in a menu. Call endMenu() if true.
 bool beginMenuBar( Ui& ui, Rect rect );
 void endMenuBar( Ui& ui );
-bool beginMenu( Ui& ui, std::string_view text );
+/// \param open opens the menu, if it is in a menu bar
+bool beginMenu( Ui& ui, std::string_view text, bool open = false );
 void endMenu( Ui& ui );
 struct ItemOptions
 {

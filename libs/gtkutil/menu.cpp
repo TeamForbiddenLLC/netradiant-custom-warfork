@@ -22,17 +22,20 @@ std::string mnemonic_strip( const char* mnemonic ){
 	return text;
 }
 
-void Action::setText( const char* mnemonic ){
-	text = mnemonic_strip( mnemonic );
-	this->mnemonic = 0;
+static char mnemonic_key( const char* mnemonic ){
 	for ( const char* c = mnemonic; ( c = strchr( c, '&' ) ) != nullptr && c[1] != '\0'; c += 2 )
 		if ( c[1] != '&' ) {
-			this->mnemonic = char( toupper( static_cast<unsigned char>( c[1] ) ) );
-			break;
+			return char( toupper( static_cast<unsigned char>( c[1] ) ) );
 		}
+	return 0;
 }
 
-Menu::Menu( const char* mnemonic ) : title( mnemonic_strip( mnemonic ) ){
+void Action::setText( const char* mnemonic ){
+	text = mnemonic_strip( mnemonic );
+	this->mnemonic = mnemonic_key( mnemonic );
+}
+
+Menu::Menu( const char* mnemonic ) : title( mnemonic_strip( mnemonic ) ), mnemonic( mnemonic_key( mnemonic ) ){
 }
 
 Action* Menu::addAction( const char* mnemonic, std::function<void()> triggered ){
@@ -70,6 +73,9 @@ static struct Highlight
 	int frame; ///< when the menu was built
 	bool shown;
 } g_highlights[16];
+static constexpr int c_firstItem = -2;
+static bool g_inMenuBar; ///< building a menu of the menu bar
+static int g_menuStep; ///< to the next or previous menu of the menu bar
 static bool g_closeSubmenu; ///< asked for by the submenu that is being built
 
 /// \brief Selects items by the keyboard.
@@ -105,6 +111,9 @@ static int Menu_handleKeys( ui::Ui& ui, const Menu& menu, int& highlighted, bool
 		       && ( code == ui::KeyReturn || code == ui::KeyEnter || ( code == ui::KeyRight && menu.actions[highlighted]->submenu ) ) ) {
 			activate = highlighted;
 		}
+		else if ( code == ui::KeyRight && g_inMenuBar ) {
+			g_menuStep = 1;
+		}
 		else if ( ( event.key.mods & ~ui::ModShift ) == 0 ) {
 			for ( int i = 0; i < count; ++i )
 				if ( usable( i ) && menu.actions[i]->mnemonic != 0 && static_cast<unsigned char>( menu.actions[i]->mnemonic ) == code ) {
@@ -125,6 +134,10 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 	highlight.frame = ui.mu().frame;
 	if ( !std::exchange( highlight.shown, true ) && menu.aboutToShow ) {
 		menu.aboutToShow();
+	}
+	if ( highlight.index == c_firstItem ) {
+		const auto first = std::ranges::find_if( menu.actions, []( const auto& item ){ return item->visible && !item->separator && item->enabled; } );
+		highlight.index = first == menu.actions.end() ? -1 : int( first - menu.actions.begin() );
 	}
 	if ( std::ranges::any_of( ui.events(), []( const ui::Event& event ){ return event.type == ui::Event::MouseMove; } ) ) {
 		highlight.index = -1; // the mouse chooses again
@@ -165,9 +178,7 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 		if ( action.submenu ) {
 			if ( activate == int( i ) ) {
 				ui.openPopup( ui.id( action.text ), rect, true );
-				const auto& items = action.submenu->actions;
-				const auto first = std::ranges::find_if( items, []( const auto& item ){ return item->visible && !item->separator && item->enabled; } );
-				g_highlights[depth + 1] = { action.submenu.get(), first == items.end() ? -1 : int( first - items.begin() ), ui.mu().frame };
+				g_highlights[depth + 1] = { action.submenu.get(), c_firstItem, ui.mu().frame };
 			}
 			if ( ui::beginMenu( ui, action.text ) ) {
 				g_closeSubmenu = false;
@@ -230,6 +241,50 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 		mu_pop_id( &ui.mu() );
 	}
 	g_closeSubmenu = close;
+	if ( close && g_inMenuBar && depth == 1 ) {
+		g_menuStep = -1;
+	}
+}
+
+bool MenuBar_build( ui::Ui& ui, MenuBar& bar, const mu_Rect& rect ){
+	const int count = int( bar.menus.size() );
+	const int openNext = std::exchange( bar.openNext, -1 );
+	ui::beginMenuBar( ui, rect );
+	for ( int i = 0; i < count; ++i )
+	{
+		Menu& menu = *bar.menus[i];
+		if ( i == openNext ) {
+			g_highlights[1] = { &menu, c_firstItem, ui.mu().frame };
+		}
+		if ( ui::beginMenu( ui, menu.title, i == openNext ) ) {
+			g_inMenuBar = true;
+			g_menuStep = 0;
+			Menu_build( ui, menu );
+			g_inMenuBar = false;
+			ui::endMenu( ui );
+			if ( const int step = std::exchange( g_menuStep, 0 ) ) {
+				bar.openNext = ( i + step + count ) % count;
+				ui.requestRedraw();
+			}
+		}
+	}
+	ui::endMenuBar( ui );
+	for ( ui::Event& event : ui.events() )
+		if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && ui::contains( rect, event.x, event.y ) ) {
+			event.consumed = true;
+			return true;
+		}
+	return false;
+}
+
+bool MenuBar_open( MenuBar& bar, uint16_t key ){
+	for ( size_t i = 0; i < bar.menus.size(); ++i )
+		if ( bar.menus[i]->mnemonic != 0 && static_cast<unsigned char>( bar.menus[i]->mnemonic ) == key ) {
+			bar.openNext = int( i );
+			shell::globalShell().ui().requestRedraw();
+			return true;
+		}
+	return false;
 }
 
 static Menu* g_popup;

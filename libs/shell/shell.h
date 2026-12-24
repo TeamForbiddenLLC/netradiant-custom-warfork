@@ -38,6 +38,12 @@ public:
 	bool offscreen() const {
 		return m_offscreen;
 	}
+	/// \brief Shows a picture (SVG) in the middle of the screen until show(). Call before init().
+	void showSplash( const std::string& path );
+	/// \brief Icon of the window and the application: a PNG image in an .ico file. Call after init().
+	void setIcon( const std::string& path );
+	/// \brief The window is hidden until this is called, or until something is drawn: run(), processEvents() or a dialog.
+	void show();
 	bool initialized() const {
 		return m_initialized;
 	}
@@ -156,6 +162,8 @@ private:
 	bool m_running{};
 	bool m_drawing{};
 	bool m_visible{ true };
+	bool m_shown{};
+	SDL_Window* m_splash{};
 	bool m_mouseCaptured{};
 	int m_captureX{}, m_captureY{};
 	float m_motionX{}, m_motionY{}; // fractions that were not reported yet

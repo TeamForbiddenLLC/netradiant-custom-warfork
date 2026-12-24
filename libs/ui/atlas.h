@@ -104,6 +104,10 @@ private:
 };
 
 /// \brief SVG icons, rasterized at the sizes they are used in.
+/// \brief Draws an SVG file into a square of RGBA8 with straight alpha. Embedded bitmaps are ignored.
+/// \return empty if it can't be loaded
+std::vector<uint8_t> rasterizeSvg( const std::string& path, int size );
+
 class Icons
 {
 public:

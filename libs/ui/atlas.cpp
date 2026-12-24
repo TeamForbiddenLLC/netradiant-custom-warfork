@@ -190,6 +190,32 @@ static const char* builtinIcon( const std::string& name ){
 	return nullptr;
 }
 
+/// \param file text of the image, terminated by '\0'
+static std::vector<uint8_t> rasterize( std::vector<uint8_t>& file, int size ){
+	std::vector<uint8_t> pixels;
+	NSVGimage* image = nsvgParse( reinterpret_cast<char*>( file.data() ), "px", 96 );
+	if ( image != nullptr && image->width > 0 && image->height > 0 && size > 0 ) {
+		const float scale = size / std::max( image->width, image->height );
+		pixels.resize( size_t( size ) * size * 4 );
+		NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+		nsvgRasterize( rasterizer, image, ( size - image->width * scale ) / 2, ( size - image->height * scale ) / 2, scale, pixels.data(), size, size, size * 4 );
+		nsvgDeleteRasterizer( rasterizer );
+	}
+	if ( image != nullptr ) {
+		nsvgDelete( image );
+	}
+	return pixels;
+}
+
+std::vector<uint8_t> rasterizeSvg( const std::string& path, int size ){
+	std::vector<uint8_t> file;
+	if ( !readFile( path, file ) ) {
+		return {};
+	}
+	file.push_back( '\0' );
+	return rasterize( file, size );
+}
+
 AtlasRegion Icons::get( const std::string& name, int size ){
 	const auto key = std::make_pair( name, size );
 	const auto found = m_regions.find( key );
@@ -197,8 +223,7 @@ AtlasRegion Icons::get( const std::string& name, int size ){
 		return found->second;
 	}
 	AtlasRegion region;
-	NSVGimage* image{};
-	std::vector<uint8_t> file;
+	std::vector<uint8_t> file, pixels;
 	if ( const char* builtin = builtinIcon( name ) ) {
 		file.assign( builtin, builtin + strlen( builtin ) );
 	}
@@ -210,21 +235,13 @@ AtlasRegion Icons::get( const std::string& name, int size ){
 	}
 	if ( !file.empty() ) {
 		file.push_back( '\0' );
-		image = nsvgParse( reinterpret_cast<char*>( file.data() ), "px", 96 );
+		pixels = rasterize( file, size );
 	}
-	if ( image != nullptr && image->width > 0 && image->height > 0 && size > 0 ) {
-		const float scale = size / std::max( image->width, image->height );
-		std::vector<uint8_t> pixels( size_t( size ) * size * 4 );
-		NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
-		nsvgRasterize( rasterizer, image, ( size - image->width * scale ) / 2, ( size - image->height * scale ) / 2, scale, pixels.data(), size, size, size * 4 );
-		nsvgDeleteRasterizer( rasterizer );
+	if ( !pixels.empty() ) {
 		region = m_atlas.add( size, size, pixels.data() );
 	}
 	else{
 		globalWarningStream() << "ui: failed to load icon " << name.c_str() << '\n';
-	}
-	if ( image != nullptr ) {
-		nsvgDelete( image );
 	}
 	m_regions.emplace( key, region ); // failures too, to warn once
 	return region;

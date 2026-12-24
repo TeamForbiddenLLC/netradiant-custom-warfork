@@ -398,9 +398,13 @@ int main( int argc, char* argv[] ){
 	Sys_LogFile( true );
 
 	shell::Shell& shell = shell::globalShell();
+	if ( !offscreen ) {
+		shell.showSplash( StringStream( AppPath_get(), "bitmaps/splash.svg" ).c_str() );
+	}
 	if ( offscreen ? !shell.initOffscreen( 1924, 960, 2, AppPath_get() ) : !shell.init( "NetRadiant", 1280, 800, AppPath_get() ) ) {
 		Error( "Could not initialise the graphics device" );
 	}
+	shell.setIcon( StringStream( AppPath_get(), "bitmaps/radiant.ico" ).c_str() );
 	if ( !Draw_init() ) {
 		Error( "Could not load the shaders in %s", AppPath_get() );
 	}
@@ -426,6 +430,8 @@ int main( int argc, char* argv[] ){
 	GlobalDraw_created();
 
 	g_pParentWnd = new MainFrame();
+
+	shell.show();
 
 	if( !g_openMapByCmd.empty() ){
 		Map_LoadFile( g_openMapByCmd.c_str() );

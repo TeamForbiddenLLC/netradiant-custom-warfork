@@ -77,6 +77,10 @@ private:
 	std::unique_ptr<MenuBar> m_menuBar;
 	std::unique_ptr<ToolBar> m_toolbar, m_filterToolbar, m_pluginToolbar;
 	std::unique_ptr<Menu> m_toolbarMenu;
+public:
+	/// \brief Opens a menu of the menu bar by its mnemonic.
+	void openMenu( uint16_t key );
+private:
 	Panel* m_console{};
 	Panel* m_textures{};
 

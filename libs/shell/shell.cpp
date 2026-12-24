@@ -114,6 +114,80 @@ int mouseButton( int button ){
 }
 }
 
+void Shell::showSplash( const std::string& path ){
+	constexpr int size = 512;
+	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
+		return; // init() reports it
+	}
+	const SDL_WindowFlags flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_TRANSPARENT | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_NOT_FOCUSABLE;
+	SDL_Renderer* renderer;
+	if ( !SDL_CreateWindowAndRenderer( "NetRadiant", size, size, flags, &m_splash, &renderer ) ) {
+		return;
+	}
+	int width, height;
+	SDL_GetWindowSizeInPixels( m_splash, &width, &height );
+	std::vector<uint8_t> pixels = ui::rasterizeSvg( path, width );
+	if ( pixels.empty() ) {
+		SDL_DestroyWindow( std::exchange( m_splash, nullptr ) );
+		return;
+	}
+	SDL_PumpEvents(); // the window has to exist
+	if ( SDL_Surface* surface = SDL_CreateSurfaceFrom( width, width, SDL_PIXELFORMAT_RGBA32, pixels.data(), width * 4 ) ) {
+		SDL_Texture* texture = SDL_CreateTextureFromSurface( renderer, surface );
+		SDL_SetRenderDrawColor( renderer, 0, 0, 0, 0 );
+		SDL_RenderClear( renderer );
+		SDL_RenderTexture( renderer, texture, nullptr, nullptr );
+		SDL_RenderPresent( renderer );
+		SDL_DestroySurface( surface );
+	}
+	SDL_PumpEvents();
+}
+
+void Shell::setIcon( const std::string& path ){
+#if SDL_VERSION_ATLEAST( 3, 4, 0 )
+	if ( m_offscreen ) {
+		return;
+	}
+	size_t size = 0;
+	uint8_t* data = static_cast<uint8_t*>( SDL_LoadFile( path.c_str(), &size ) );
+	if ( data == nullptr ) {
+		return;
+	}
+	const auto read = [&]( size_t at, int bytes ){
+		size_t value = 0;
+		for ( int i = 0; i < bytes; ++i )
+			value |= size_t( data[at + i] ) << i * 8;
+		return value;
+	};
+	const size_t count = size >= 6 ? read( 4, 2 ) : 0;
+	for ( size_t i = 0; i < count && 6 + ( i + 1 ) * 16 <= size; ++i )
+	{
+		const size_t length = read( 6 + i * 16 + 8, 4 ), offset = read( 6 + i * 16 + 12, 4 );
+		if ( offset > size || length > size - offset || length < 4 || memcmp( data + offset, "\x89PNG", 4 ) != 0 ) {
+			continue;
+		}
+		if ( SDL_Surface* surface = SDL_LoadPNG_IO( SDL_IOFromConstMem( data + offset, length ), true ) ) {
+			SDL_SetWindowIcon( m_window, surface );
+			SDL_DestroySurface( surface );
+		}
+		break;
+	}
+	SDL_free( data );
+#endif
+}
+
+void Shell::show(){
+	if ( m_offscreen || std::exchange( m_shown, true ) ) {
+		return;
+	}
+	SDL_ShowWindow( m_window );
+	SDL_RaiseWindow( m_window );
+	if ( m_splash != nullptr ) {
+		SDL_DestroyWindow( std::exchange( m_splash, nullptr ) ); // with its renderer
+	}
+	m_ui.requestRedraw();
+}
+
 bool Shell::init( const char* title, int width, int height, const std::string& dataPath ){
 	const auto failed = []( const char* what ){
 		globalErrorStream() << "shell: " << what << ": " << SDL_GetError() << '\n';
@@ -124,7 +198,7 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
 		return failed( "failed to initialize SDL" );
 	}
-	SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+	SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
 #if defined( __APPLE__ )
 	flags |= SDL_WINDOW_METAL;
 #endif
@@ -326,6 +400,9 @@ void Shell::handle( const SDL_Event& event ){
 	if ( m_offscreen ) {
 		return;
 	}
+	if ( event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST && event.window.windowID != SDL_GetWindowID( m_window ) ) {
+		return; // of the splash screen
+	}
 	const float density = SDL_GetWindowPixelDensity( m_window );
 	ui::Event out;
 	out.key.mods = modifiers( SDL_GetModState() );
@@ -516,6 +593,7 @@ const std::vector<uint8_t>& Shell::capture(){
 }
 
 void Shell::step( bool wait ){
+	show();
 	SDL_Event event;
 	bool redraw = m_ui.takeRedraw();
 	if ( !redraw && SDL_WaitEventTimeout( &event, wait ? waitTime() : 0 ) ) {
