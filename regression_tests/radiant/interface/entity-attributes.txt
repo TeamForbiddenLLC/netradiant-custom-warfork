@@ -29,9 +29,9 @@ expect-not radius row 99
 # a click in a view applies to the entity that was selected
 press radius field
 type 55
-click -128 -128 shift
+click 0 0 shift
 wait 100
-command UnSelectSelection
+expect-not radius row
 click 0 0 shift
 wait 100
 expect radius row 55
@@ -39,7 +39,10 @@ expect radius row 55
 press radius field
 type 66
 press Layers
+command UnSelectSelection
 press Entities
+click 0 0 shift
+wait 100
 expect radius row 66
 # buttons
 press dir down
