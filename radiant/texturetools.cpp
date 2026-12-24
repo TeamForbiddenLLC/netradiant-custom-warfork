@@ -58,19 +58,9 @@
 float g_fitHorizontal = 1;
 float g_fitVertical = 1;
 
-enum EProjectTexture
-{
-	eProjectAxial = 0,
-	eProjectOrtho = 1,
-	eProjectCam = 2,
-};
-
-void SurfaceInspector_ProjectTexture( EProjectTexture type ){
+void SurfaceInspector_ProjectTexture( EProjectTexture type, const texdef_t& texdef ){
 	if ( g_bp_globals.m_texdefTypeId == TEXDEFTYPEID_QUAKE )
 		globalWarningStream() << "function doesn't work for *brushes*, having Axial Projection type\n"; //works for patches
-
-	texdef_t texdef;
-	texdef.scale[0] = texdef.scale[1] = Texdef_getDefaultTextureScale();
 
 	const auto str = StringStream<32>( "textureProject", ( type == eProjectAxial? "Axial" : type == eProjectOrtho? "Ortho" : "Cam" ) );
 	UndoableCommand undo( str );
@@ -91,6 +81,12 @@ void SurfaceInspector_ProjectTexture( EProjectTexture type ){
 	}
 
 	Select_ProjectTexture( texdef, &direction );
+}
+
+static void SurfaceInspector_ProjectTexture( EProjectTexture type ){
+	texdef_t texdef;
+	texdef.scale[0] = texdef.scale[1] = Texdef_getDefaultTextureScale();
+	SurfaceInspector_ProjectTexture( type, texdef );
 }
 
 void SurfaceInspector_ProjectTexture_eProjectAxial(){
@@ -114,26 +110,31 @@ void SurfaceInspector_ResetTexture(){
 
 void SurfaceInspector_FitTexture(){
 	UndoableCommand undo( "textureAutoFit" );
+	SurfaceInspector_exportData();
 	Select_FitTexture( g_fitHorizontal, g_fitVertical );
 }
 
 void SurfaceInspector_FaceFitWidth(){
 	UndoableCommand undo( "textureAutoFitWidth" );
+	SurfaceInspector_exportData();
 	Select_FitTexture( g_fitHorizontal, 0 );
 }
 
 void SurfaceInspector_FaceFitHeight(){
 	UndoableCommand undo( "textureAutoFitHeight" );
+	SurfaceInspector_exportData();
 	Select_FitTexture( 0, g_fitVertical );
 }
 
 void SurfaceInspector_FaceFitWidthOnly(){
 	UndoableCommand undo( "textureAutoFitWidthOnly" );
+	SurfaceInspector_exportData();
 	Select_FitTexture( g_fitHorizontal, 0, true );
 }
 
 void SurfaceInspector_FaceFitHeightOnly(){
 	UndoableCommand undo( "textureAutoFitHeightOnly" );
+	SurfaceInspector_exportData();
 	Select_FitTexture( 0, g_fitVertical, true );
 }
 

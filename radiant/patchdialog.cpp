@@ -29,12 +29,8 @@
 
 #include "debugging/debugging.h"
 
-#include <QGroupBox>
-#include <QHBoxLayout>
-#include "gtkutil/spinbox.h"
-#include "gtkutil/nonmodal.h"
-#include "dialog.h"
-#include "gtkdlgs.h"
+#include "nonmodal.h"
+#include "shell/shell.h"
 #include "mainframe.h"
 #include "patchmanip.h"
 #include "patch.h"
@@ -118,75 +114,60 @@ void Scene_PatchSetFixedSubdivisions( const PatchFixedSubdivisions& subdivisions
 class Subdivisions
 {
 public:
-	QGroupBox* m_enabled;
-	NonModalSpinner* m_horizontal;
-	NonModalSpinner* m_vertical;
-	Subdivisions() : m_enabled( 0 ), m_horizontal( 0 ), m_vertical( 0 ){
-	}
+	bool m_enabled{};
+	NonModalSpinner m_horizontal{ 1, double( MAX_PATCH_SUBDIVISIONS ), 4, 0, 1, false, [this]{ apply(); }, [this]{ cancel(); } };
+	NonModalSpinner m_vertical{ 1, double( MAX_PATCH_SUBDIVISIONS ), 4, 0, 1, false, [this]{ apply(); }, [this]{ cancel(); } };
+
 	void update(){
 		PatchFixedSubdivisions subdivisions;
 		Scene_PatchGetFixedSubdivisions( subdivisions );
 
-		m_enabled->setChecked( subdivisions.m_enabled );
+		m_enabled = subdivisions.m_enabled;
 
-		m_horizontal->setValue( subdivisions.m_x );
-		m_vertical->setValue( subdivisions.m_y );
+		m_horizontal.setValue( subdivisions.m_x );
+		m_vertical.setValue( subdivisions.m_y );
 	}
 	void cancel(){
 		update();
 	}
-	typedef MemberCaller<Subdivisions, void(), &Subdivisions::cancel> CancelCaller;
 	void apply(){
 		Scene_PatchSetFixedSubdivisions(
 		    PatchFixedSubdivisions(
-		        m_enabled->isChecked(),
-		        static_cast<std::size_t>( m_horizontal->value() ),
-		        static_cast<std::size_t>( m_vertical->value() )
+		        m_enabled,
+		        static_cast<std::size_t>( m_horizontal.value() ),
+		        static_cast<std::size_t>( m_vertical.value() )
 		    )
 		);
 	}
-	typedef MemberCaller<Subdivisions, void(), &Subdivisions::apply> ApplyCaller;
 };
 
+static Subdivisions g_subdivisions;
 
+bool patch_tesselation_enabled(){
+	return g_subdivisions.m_enabled;
+}
 
-static Subdivisions *g_subdivisions;
-
-QGroupBox* patch_tesselation_create(){
-	g_subdivisions = new Subdivisions;
-
-	auto *frame = g_subdivisions->m_enabled = new QGroupBox( "Fixed Tesselation" );
-
-	auto *hbox = new QHBoxLayout( frame );
-	hbox->setContentsMargins( 0, 0, 0, 0 );
-
-	auto *hspin = g_subdivisions->m_horizontal = new NonModalSpinner( 1, MAX_PATCH_SUBDIVISIONS, 4, 0, 1 );
-	hspin->setCallbacks( Subdivisions::ApplyCaller( *g_subdivisions ), Subdivisions::CancelCaller( *g_subdivisions ) );
-	auto *wlabel = new SpinBoxLabel( "H", hspin );
-	hbox->addWidget( wlabel, 0, Qt::AlignmentFlag::AlignRight );
-	hbox->addWidget( hspin, 0, Qt::AlignmentFlag::AlignLeft );
-
-	auto *vspin = g_subdivisions->m_vertical = new NonModalSpinner( 1, MAX_PATCH_SUBDIVISIONS, 4, 0, 1 );
-	vspin->setCallbacks( Subdivisions::ApplyCaller( *g_subdivisions ), Subdivisions::CancelCaller( *g_subdivisions ) );
-	auto *hlabel = new SpinBoxLabel( "V", vspin );
-	hbox->addWidget( hlabel, 0, Qt::AlignmentFlag::AlignRight );
-	hbox->addWidget( vspin, 0, Qt::AlignmentFlag::AlignLeft );
-
-	QObject::connect( frame, &QGroupBox::toggled, [hspin, wlabel, vspin, hlabel]( bool on ){
-		hspin->setVisible( on );
-		wlabel->setVisible( on );
-		vspin->setVisible( on );
-		hlabel->setVisible( on );
-	} );
-	frame->setCheckable( true );
-	frame->setChecked( false );
-	QObject::connect( frame, &QGroupBox::clicked, Subdivisions::ApplyCaller( *g_subdivisions ) );
-
-	return frame;
+void patch_tesselation_build( ui::Ui& ui, const ui::Rect& title, ui::Rect rect ){
+	mu_layout_set_next( &ui.mu(), title, 0 );
+	if ( ui::checkbox( ui, "Fixed Tesselation", g_subdivisions.m_enabled ) ) {
+		ui.post( []{ g_subdivisions.apply(); } );
+	}
+	if ( !g_subdivisions.m_enabled || rect.w <= 0 ) {
+		return;
+	}
+	const int space = ui.px( 5 );
+	const int half = ( rect.w - space ) / 2;
+	struct { const char *name, *id; NonModalSpinner& spin; } fields[] = { { "H", "!subdivisionsH", g_subdivisions.m_horizontal }, { "V", "!subdivisionsV", g_subdivisions.m_vertical } };
+	for ( auto& field : fields )
+	{
+		ui::Rect part = ui::cutLeft( rect, half );
+		ui::cutLeft( rect, space );
+		const ui::Rect name = ui::cutLeft( part, ui.font().width( field.name ) + space );
+		ui.drawText( name, field.name, ui.theme().text );
+		field.spin.build( ui, field.id, part, &name );
+	}
 }
 
 void patch_tesselation_update(){
-	if( g_subdivisions != nullptr ){
-		g_subdivisions->update();
-	}
+	g_subdivisions.update();
 }

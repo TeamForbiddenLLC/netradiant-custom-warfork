@@ -250,6 +250,8 @@ static void postForAttribute( ui::Ui& ui, const Callback<void()>& callback, bool
 	first ? ui.postFirst( action ) : ui.post( action );
 }
 
+namespace // surfacedialog.cpp uses another class of this name
+{
 /// \brief Text field that applies its text when it is left, and restores it with Escape.
 class NonModalEntry
 {
@@ -323,6 +325,7 @@ public:
 		return pressed;
 	}
 };
+}
 
 
 class EntityAttribute

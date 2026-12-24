@@ -1,0 +1,37 @@
+# a value that is left by a click in a view belongs to what was selected before the click
+window 1200 800
+view XY -270 0 0 1.2
+command UnSelectSelection
+click -32 -32 shift
+key S
+wait 100
+press Horizontal shift
+type 12.5
+click 96 64 shift
+wait 100
+command UnSelectSelection
+click 96 64 shift
+wait 100
+expect Horizontal shift
+expect-not 12.50
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+expect 12.50
+# the same with the name of the texture. The names in the texture browser start with textures/
+press blx_grey/blx_grey_wall_2b
+key Ctrl+A
+type common/caulk
+click 96 64 shift
+wait 100
+command UnSelectSelection
+click 96 64 shift
+wait 100
+expect blx_grey/blx_grey_wall_2b
+press Horizontal shift
+key Escape
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+expect common/caulk
+save leave.map

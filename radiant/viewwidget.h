@@ -19,6 +19,9 @@ public:
 	ViewWidget( const ViewWidget& ) = delete;
 	ViewWidget& operator=( const ViewWidget& ) = delete;
 
+	/// \brief The view that was constructed with \p name; null if there is none. For scripts.
+	static ViewWidget* find( const std::string& name );
+
 	/// \brief Shows the view in \p rect and handles its input. Has to be called for each frame in which the view is visible.
 	void build( ui::Ui& ui, const ui::Rect& rect );
 	/// \brief Asks for paint(), which runs once before the next frame.

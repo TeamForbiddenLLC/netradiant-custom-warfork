@@ -20,9 +20,10 @@
 ///       expect X Y Z PITCH YAW [TOLERANCE]
 ///       expect-moved X Y Z DISTANCE TOLERANCE      distance of the camera from a place
 ///       expect-idle MILLISECONDS      fails if anything asks for a frame meanwhile
+///   in VIEW ACTION                    the same in another view, by its name in the program. BUTTON may be followed by 'double'
 ///   key KEYS                          to the main window, e.g. Ctrl+Z
-///   press [double] [beside] [left|middle|right] [ctrl] [shift] [alt] TEXT
-///                                     mouse button on the last shown text or icon that is TEXT, or contains it;
+///   press [double] [beside] [left|middle|right] [ctrl] [shift] [alt] [#N] TEXT
+///                                     mouse button on the last shown text or icon that is TEXT, or contains it. #N: on the Nth that is TEXT;
 ///                                     'beside' is right of it, for example the field of a label
 ///   type TEXT
 ///   expect TEXT                       fails unless this is shown
@@ -98,7 +99,8 @@ struct Shown
 };
 
 /// \brief Builds the interface and searches a text or an icon name in it.
-const Shown* findShown( const std::string& text ){
+/// \param index 0: the last one; N: the Nth that is equal
+const Shown* findShown( const std::string& text, int index = 0 ){
 	static std::vector<Shown> all;
 	all.clear();
 	ui::Ui& ui = shell().ui();
@@ -110,6 +112,13 @@ const Shown* findShown( const std::string& text ){
 	shell().processEvents();
 	ui.onShown = {};
 	const Shown* found = nullptr;
+	if ( index > 0 ) {
+		for ( const Shown& shown : all )
+			if ( shown.text == text && --index == 0 ) {
+				return &shown;
+			}
+		return nullptr;
+	}
 	for ( const Shown& shown : all )
 		if ( shown.text == text || ( ( found == nullptr || found->text != text ) && shown.text.find( text ) != std::string::npos ) ) {
 			found = &shown;
@@ -118,7 +127,7 @@ const Shown* findShown( const std::string& text ){
 }
 
 ViewWidget* findView( const std::string& name ){
-	return name == "camera" ? &CamWnd_getWidget( *g_pParentWnd->GetCamWnd() ) : name == "xy" ? &g_pParentWnd->ActiveXY()->GetWidget() : nullptr;
+	return name == "camera" ? &CamWnd_getWidget( *g_pParentWnd->GetCamWnd() ) : name == "xy" ? &g_pParentWnd->ActiveXY()->GetWidget() : ViewWidget::find( name );
 }
 
 ui::Rect viewRect( const ViewWidget& view ){
@@ -137,7 +146,7 @@ void readButton( std::istream& in, int& button, uint8_t& modifiers ){
 	}
 }
 
-void mouse( const ViewWidget& view, ui::Event::Type type, double x, double y, int button, uint8_t modifiers ){
+void mouse( const ViewWidget& view, ui::Event::Type type, double x, double y, int button, uint8_t modifiers, int clicks = 1 ){
 	const ui::Rect rect = viewRect( view );
 	ui::Event event;
 	event.type = type;
@@ -146,7 +155,7 @@ void mouse( const ViewWidget& view, ui::Event::Type type, double x, double y, in
 	event.x = rect.x + int( std::lround( x / scale ) * scale );
 	event.y = rect.y + int( std::lround( y / scale ) * scale );
 	event.button = type == ui::Event::MouseMove ? 0 : button;
-	event.clicks = 1;
+	event.clicks = clicks;
 	event.key.mods = modifiers;
 	shell().ui().push( event );
 	processEvents( 10 );
@@ -272,8 +281,15 @@ bool run( const std::string& line ){
 			mouse( view, type, x * view.width(), y * view.height(), button, modifiers );
 		return true;
 	}
-	if ( word == "cam" ) {
-		const ViewWidget& view = *findView( "camera" );
+	if ( word == "cam" || word == "in" ) {
+		std::string name = "camera";
+		if ( word == "in" ) {
+			in >> name;
+		}
+		if ( findView( name ) == nullptr || !findView( name )->visible() ) {
+			return false;
+		}
+		const ViewWidget& view = *findView( name );
 		const Vector3& origin = Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
 		in >> word;
 		int button = 0;
@@ -286,7 +302,7 @@ bool run( const std::string& line ){
 			}
 			readButton( in, button, event.key.mods );
 			mouse( view, word == "move" ? ui::Event::MouseMove : word == "down" ? ui::Event::MouseDown : ui::Event::MouseUp,
-			       x * view.width(), y * view.height(), button, event.key.mods );
+			       x * view.width(), y * view.height(), button, event.key.mods, line.find( " double" ) != std::string::npos ? 2 : 1 );
 			return true;
 		}
 		if ( word == "look" || word == "wheel" ) {
@@ -383,7 +399,12 @@ bool run( const std::string& line ){
 			in.clear();
 			in.str( text.substr( std::min( text.size(), first.size() + 1 ) ) );
 		}
-		const Shown* shown = findShown( text );
+		int index = 0;
+		if ( const size_t space = text.find( ' ' ); text[0] == '#' && space != std::string::npos ) { // else it is a colour
+			index = atoi( text.c_str() + 1 );
+			text.erase( 0, space + 1 );
+		}
+		const Shown* shown = findShown( text, index );
 		if ( shown == nullptr ) {
 			return false;
 		}
