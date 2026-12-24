@@ -129,15 +129,17 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 
 static Menu* g_popup;
 
+static constexpr ui::Id c_popupMenu = 0x706d656e; // not Ui::id(), which depends on the window that is being built
+
 void Menu_popup( Menu& menu ){
 	ui::Ui& ui = shell::globalShell().ui();
 	g_popup = &menu;
 	ui.closePopups();
-	ui.openPopup( ui.id( "!popupMenu" ), { ui.mouseX(), ui.mouseY(), 0, 0 } );
+	ui.openPopup( c_popupMenu, { ui.mouseX(), ui.mouseY(), 0, 0 } );
 }
 
 void Menu_buildPopup( ui::Ui& ui ){
-	const ui::Id id = ui.id( "!popupMenu" );
+	const ui::Id id = c_popupMenu;
 	if ( g_popup == nullptr ) {
 		return;
 	}
