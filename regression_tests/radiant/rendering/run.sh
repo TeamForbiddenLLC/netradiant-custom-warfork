@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs scripts/*.txt in the editor and collects the screenshots and maps they write.
 # Usage: WARFORK_DATA=/path/to/basewf run.sh <directory of the radiant executable> <output directory> [script name...]
-# Uses a temporary home, so your settings are neither read nor changed.
+# A script that takes longer than TIME_LIMIT seconds (60) fails. Uses a temporary home, so your settings are neither read nor changed.
 set -eu
 editor=$(cd "$1" && pwd)
 mkdir -p "$2"; output=$(cd "$2" && pwd)
@@ -17,7 +17,7 @@ echo common > "$work/engine/basewf/scripts/shaderlist.txt"
 pids=
 for name; do
 	mkdir -p "$output/$name" "$work/$name"
-	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" ./radiant \
+	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" exec perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
 		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" \
 		-script "$here/scripts/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 ) &
 	pids="$pids $!:$name"

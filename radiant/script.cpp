@@ -26,6 +26,7 @@
 #include "stream/stringstream.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMainWindow>
@@ -43,6 +44,7 @@ std::vector<std::string> g_lines;
 std::size_t g_next;
 int g_failures;
 int g_wait;
+bool g_dragging;
 
 QString outputPath( const std::string& name ){
 	const char* directory = getenv( "RADIANT_SCRIPT_OUTPUT" );
@@ -81,7 +83,13 @@ void mouse( QWidget* widget, QEvent::Type type, const QPointF& point, Qt::MouseB
 	const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : button;
 	QMouseEvent event( type, point, widget->mapToGlobal( point.toPoint() ), type == QEvent::MouseMove ? Qt::NoButton : button, buttons, modifiers );
 	QApplication::sendEvent( widget, &event );
-	QApplication::processEvents();
+	// the views handle motion later, in a timer: a button event right after it would discard it
+	QElapsedTimer timer;
+	timer.start();
+	g_dragging = true;
+	while ( timer.elapsed() < 30 )
+		QApplication::processEvents( QEventLoop::AllEvents, 5 );
+	g_dragging = false;
 }
 
 QPointF viewPoint( float x, float y ){
@@ -197,6 +205,13 @@ bool run( const std::string& line ){
 		in >> name;
 		std::getline( in >> std::ws, title );
 		QWidget* window = findWindow( title.empty() ? name : title );
+		if ( window != nullptr && window != MainFrame_getWindow() && window->isWindow() ) {
+			// whether the window is active depends on other programs, and changes how it looks
+			QApplication::setActiveWindow( window );
+			if ( window->focusWidget() != nullptr ) {
+				window->focusWidget()->clearFocus();
+			}
+		}
 		return window != nullptr && window->grab().save( outputPath( name + ".png" ) );
 	}
 	if ( word == "close" ) {
@@ -213,7 +228,12 @@ bool run( const std::string& line ){
 }
 
 void step(){
+	if ( g_dragging ) {
+		QTimer::singleShot( 20, step );
+		return;
+	}
 	if ( g_next == g_lines.size() ) {
+		QTimer::singleShot( 100, step ); // again, as it has no effect while a modal dialog closes
 		QCoreApplication::exit( g_failures != 0 );
 		return;
 	}
