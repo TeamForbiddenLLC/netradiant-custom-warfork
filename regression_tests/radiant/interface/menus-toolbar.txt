@@ -23,10 +23,14 @@ expect select_mouserotate.png
 window 420 400
 expect-not select_mousescale.png
 grab narrow main
+# not the arrows in the tree of the texture browser
+cam move .5 .5
+key F12
 press :right
 expect Transform (Q)
 grab rest main
 press Scale
 expect-not Transform (Q)
+key F12
 window 1200 800
 grab scale main

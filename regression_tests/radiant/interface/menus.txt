@@ -1,5 +1,5 @@
 window 1200 800
-expect Texture browser is not ported yet
+expect search.png
 press Edit
 expect Undo
 expect Ctrl+Z
