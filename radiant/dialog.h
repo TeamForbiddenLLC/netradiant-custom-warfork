@@ -95,7 +95,7 @@ struct DialogItem
 	std::string text; ///< of the check box
 	std::string tooltip;
 	std::string suffix; ///< Spinner: unit of the value
-	std::vector<std::string> options; ///< names, or icon files with RadioIcons
+	std::vector<std::string> options; ///< names, or icon files with RadioIcons; Text: for the autocompletion
 	double min{}, max{}, step{ 1 };
 	int decimals{};
 	bool directory{}; ///< Path: browse for a directory
@@ -107,10 +107,12 @@ struct DialogItem
 
 	std::function<void( DialogItem& )> importData; ///< setting to value
 	std::function<void( const DialogItem& )> exportData; ///< value to setting
+	std::function<void( const DialogItem& )> changed; ///< Combo: the user has chosen another one
 
+	bool disabled{};
 	const DialogItem* dependsOn{}; ///< check box that enables this item
 	bool enabled() const {
-		return dependsOn == nullptr || ( dependsOn->checked && dependsOn->enabled() );
+		return !disabled && ( dependsOn == nullptr || ( dependsOn->checked && dependsOn->enabled() ) );
 	}
 };
 
