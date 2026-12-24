@@ -21,6 +21,8 @@
 
 #pragma once
 
+#include "ui/ui.h"
+
 
 namespace scene
 {
@@ -30,3 +32,10 @@ class Graph;
 void Scene_PatchTranslateTexture_Selected( scene::Graph& graph, float s, float t );
 void Scene_PatchRotateTexture_Selected( scene::Graph& graph, float angle );
 void Scene_PatchScaleTexture_Selected( scene::Graph& graph, float s, float t );
+
+/// \brief Fixed tesselation of the selected patches: a part of the surface inspector for Doom 3.
+/// \param rect place of the numbers, only used while it is enabled
+void patch_tesselation_build( ui::Ui& ui, const ui::Rect& title, ui::Rect rect );
+bool patch_tesselation_enabled();
+/// \brief Shows the values of the selected patch.
+void patch_tesselation_update();

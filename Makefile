@@ -1050,8 +1050,10 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/main.o \
 	radiant/map.o \
 	radiant/mru.o \
+	radiant/nonmodal.o \
 	radiant/nullmodel.o \
 	radiant/parse.o \
+	radiant/patchdialog.o \
 	radiant/patchmanip.o \
 	radiant/patchmodule.o \
 	radiant/patch.o \
@@ -1083,6 +1085,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/server.o \
 	radiant/sockets.o \
 	radiant/stacktrace.o \
+	radiant/surfacedialog.o \
 	radiant/texmanip.o \
 	radiant/textures.o \
 	radiant/texturetools.o \

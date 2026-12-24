@@ -46,5 +46,23 @@ extern si_globals_t g_si_globals;
 /// how often the texture is repeated by the fit commands
 extern float g_fitHorizontal, g_fitVertical;
 
+/// \brief Takes them from the fields of the inspector.
+void SurfaceInspector_exportData();
+
+void SurfaceInspector_FitTexture();
+void SurfaceInspector_FaceFitWidth();
+void SurfaceInspector_FaceFitHeight();
+void SurfaceInspector_FaceFitWidthOnly();
+void SurfaceInspector_FaceFitHeightOnly();
+void SurfaceInspector_ResetTexture();
+
+enum EProjectTexture
+{
+	eProjectAxial = 0,
+	eProjectOrtho = 1,
+	eProjectCam = 2,
+};
+void SurfaceInspector_ProjectTexture( EProjectTexture type, const class texdef_t& texdef );
+
 /// \brief Commands that work without the inspector.
 void TextureTools_registerCommands();

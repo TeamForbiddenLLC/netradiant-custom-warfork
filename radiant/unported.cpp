@@ -117,8 +117,6 @@ static void Unported_registerCommands(){
 	// layerswindow.cpp
 	unportedCommand( "ExpandSelectionToLayers", Accelerator( "Ctrl+Q" ) );
 	unportedCommand( "LayersMenu", Accelerator( "Shift+Q" ) );
-	// surfacedialog.cpp
-	unportedCommand( "SurfaceInspector", Accelerator( "S" ) );
 }
 
 // 3A: entity inspector and list
@@ -215,23 +213,6 @@ void TextureBrowser_Destroy(){
 void FindTextureDialog_Construct(){
 }
 void FindTextureDialog_Destroy(){
-}
-
-// 3C: surface inspector
-
-si_globals_t g_si_globals;
-
-void SurfaceInspector_Construct(){
-	TextureTools_registerCommands();
-	FaceTextureClipboard_setDefault();
-
-	GlobalPreferenceSystem().registerPreference( "SI_SurfaceTexdef_Scale1", FloatImportStringCaller( g_si_globals.scale[0] ), FloatExportStringCaller( g_si_globals.scale[0] ) );
-	GlobalPreferenceSystem().registerPreference( "SI_SurfaceTexdef_Scale2", FloatImportStringCaller( g_si_globals.scale[1] ), FloatExportStringCaller( g_si_globals.scale[1] ) );
-	GlobalPreferenceSystem().registerPreference( "SI_SurfaceTexdef_Shift1", FloatImportStringCaller( g_si_globals.shift[0] ), FloatExportStringCaller( g_si_globals.shift[0] ) );
-	GlobalPreferenceSystem().registerPreference( "SI_SurfaceTexdef_Shift2", FloatImportStringCaller( g_si_globals.shift[1] ), FloatExportStringCaller( g_si_globals.shift[1] ) );
-	GlobalPreferenceSystem().registerPreference( "SI_SurfaceTexdef_Rotate", FloatImportStringCaller( g_si_globals.rotate ), FloatExportStringCaller( g_si_globals.rotate ) );
-}
-void SurfaceInspector_Destroy(){
 }
 
 // 3D: model and prefab browsers

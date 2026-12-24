@@ -34,25 +34,12 @@
 #include "iundo.h"
 #include "iselection.h"
 
-#include <QGridLayout>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QFormLayout>
-#include <QLineEdit>
-#include <QPushButton>
-#include <QToolButton>
-#include <QGroupBox>
-#include <QCheckBox>
-#include <QApplication>
-#include <QClipboard>
-#include <QOpenGLWidget>
 #include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
 #include <vector>
 
-#include "draw_gl.h"
 #include "signal/isignal.h"
 #include "math/vector.h"
 #include "math/matrix.h"
@@ -62,13 +49,10 @@
 #include "stringio.h"
 #include "os/path.h"
 
-#include "gtkutil/glwidget.h"
 #include "gtkutil/idledraw.h"
-#include "gtkutil/dialog.h"
-#include "gtkutil/entry.h"
-#include "gtkutil/nonmodal.h"
-#include "gtkutil/guisettings.h"
-#include "gtkutil/spinbox.h"
+#include "nonmodal.h"
+#include "panel.h"
+#include "viewwidget.h"
 #include "map.h"
 #include "select.h"
 #include "patchmanip.h"
@@ -87,25 +71,6 @@
 #include "textureentry.h"
 
 
-class Increment
-{
-	float& m_f;
-public:
-	QDoubleSpinBox* m_spin;
-	QLineEdit* m_entry;
-	Increment( float& f ) : m_f( f ), m_spin( 0 ), m_entry( 0 ){
-	}
-	void cancel(){
-		entry_set_float( m_entry, m_f );
-	}
-	typedef MemberCaller<Increment, void(), &Increment::cancel> CancelCaller;
-	void apply(){
-		m_f = entry_get_float( m_entry );
-		m_spin->setSingleStep( m_f );
-	}
-	typedef MemberCaller<Increment, void(), &Increment::apply> ApplyCaller;
-};
-
 void SurfaceInspector_GridChange();
 
 struct OverlayBounds
@@ -115,8 +80,22 @@ struct OverlayBounds
 	float MidV() const { return ( minV + maxV ) * 0.5f; }
 };
 
-class SurfaceTextureView final : public QOpenGLWidget
+class SurfaceTextureView final : public ViewWidget
 {
+	using Cursor = shell::Shell::Cursor;
+	// position in pixels
+	struct Point
+	{
+		double m_x, m_y;
+		Point( double x = 0, double y = 0 ) : m_x( x ), m_y( y ){
+		}
+		double x() const {
+			return m_x;
+		}
+		double y() const {
+			return m_y;
+		}
+	};
 	static constexpr float kMinZoom = 0.125f;
 	static constexpr float kMaxZoom = 32.0f;
 
@@ -129,11 +108,10 @@ class SurfaceTextureView final : public QOpenGLWidget
 	Vector2 m_originGrab{ 0.0f, 0.0f };
 	const Face* m_originFace = nullptr; // face whose UVs the auto-placed origin follows
 	float m_zoom = 1.0f;
-	bool m_glInitialized = false;
 	bool m_panning = false;
 	bool m_draggingOrigin = false;
-	QPointF m_lastMouse;
-	qreal m_scale = 1.0;
+	Point m_lastMouse;
+	double m_scale = 1.0;
 	int m_width = 0;
 	int m_height = 0;
 	float m_scaleX = 0.0f;
@@ -198,14 +176,14 @@ class SurfaceTextureView final : public QOpenGLWidget
 		m_dragDisplayPolygons = m_dragStartPolygons;
 	}
 
-	QPointF TileToScreen( const Vector2& p ) const {
-		return QPointF( m_width * 0.5 + ( p.x() - m_center.x() ) * m_scaleX,
+	Point TileToScreen( const Vector2& p ) const {
+		return Point( m_width * 0.5 + ( p.x() - m_center.x() ) * m_scaleX,
 		                m_height * 0.5 + ( p.y() - m_center.y() ) * m_scaleY );
 	}
-	QPointF OriginScreenPos() const {
+	Point OriginScreenPos() const {
 		return TileToScreen( m_origin );
 	}
-	Vector2 TileAt( const QPointF& devicePos ) const {
+	Vector2 TileAt( const Point& devicePos ) const {
 		return Vector2( m_center.x() + ( devicePos.x() - m_width * 0.5 ) / m_scaleX,
 		                m_center.y() + ( devicePos.y() - m_height * 0.5 ) / m_scaleY );
 	}
@@ -355,24 +333,24 @@ class SurfaceTextureView final : public QOpenGLWidget
 	}
 	// rotation knob next to the transformation origin (the pivot); kept close to the
 	// origin so it cannot be clipped by the view edge after the auto-fit framing
-	QPointF RotateHandlePos() const {
-		const QPointF origin = OriginScreenPos();
-		return QPointF( origin.x() + 22.0 * m_scale, origin.y() + 22.0 * m_scale );
+	Point RotateHandlePos() const {
+		const Point origin = OriginScreenPos();
+		return Point( origin.x() + 22.0 * m_scale, origin.y() + 22.0 * m_scale );
 	}
-	UVHandle HandleAt( const QPointF& devicePos, const OverlayBounds& b ) const {
+	UVHandle HandleAt( const Point& devicePos, const OverlayBounds& b ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return UVHandle::None;
 		}
-		const qreal rotateRadius = 9.0 * m_scale;
-		const QPointF rotatePos = RotateHandlePos();
-		const qreal rdx = devicePos.x() - rotatePos.x();
-		const qreal rdy = devicePos.y() - rotatePos.y();
+		const double rotateRadius = 9.0 * m_scale;
+		const Point rotatePos = RotateHandlePos();
+		const double rdx = devicePos.x() - rotatePos.x();
+		const double rdy = devicePos.y() - rotatePos.y();
 		if ( rdx * rdx + rdy * rdy <= rotateRadius * rotateRadius ) {
 			return UVHandle::Rotate;
 		}
-		const qreal half = 8.0 * m_scale;
+		const double half = 8.0 * m_scale;
 		const auto nearPos = [&]( const Vector2& tile ){
-			const QPointF screen = TileToScreen( tile );
+			const Point screen = TileToScreen( tile );
 			return std::fabs( devicePos.x() - screen.x() ) <= half
 			       && std::fabs( devicePos.y() - screen.y() ) <= half;
 		};
@@ -390,7 +368,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 		}
 		return UVHandle::None;
 	}
-	bool OverlayHit( const QPointF& devicePos ) const {
+	bool OverlayHit( const Point& devicePos ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return false;
 		}
@@ -399,7 +377,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 			return false;
 		}
 		const Vector2 tile = TileAt( devicePos );
-		const qreal edgeRadius = 6.0 * m_scale;
+		const double edgeRadius = 6.0 * m_scale;
 		for ( const auto& polygon : polygons ) {
 			const std::size_t n = polygon.size();
 			bool inside = false;
@@ -411,17 +389,17 @@ class SurfaceTextureView final : public QOpenGLWidget
 					inside = !inside;
 				}
 				// screen-space distance to the edge, so thin polygons are still easy to grab
-				const QPointF sa = TileToScreen( a );
-				const QPointF sb = TileToScreen( b );
-				const qreal vx = sb.x() - sa.x();
-				const qreal vy = sb.y() - sa.y();
-				const qreal wx = devicePos.x() - sa.x();
-				const qreal wy = devicePos.y() - sa.y();
-				const qreal len2 = vx * vx + vy * vy;
-				qreal t = len2 > 0.0 ? ( wx * vx + wy * vy ) / len2 : 0.0;
+				const Point sa = TileToScreen( a );
+				const Point sb = TileToScreen( b );
+				const double vx = sb.x() - sa.x();
+				const double vy = sb.y() - sa.y();
+				const double wx = devicePos.x() - sa.x();
+				const double wy = devicePos.y() - sa.y();
+				const double len2 = vx * vx + vy * vy;
+				double t = len2 > 0.0 ? ( wx * vx + wy * vy ) / len2 : 0.0;
 				t = std::clamp( t, 0.0, 1.0 );
-				const qreal dx = wx - t * vx;
-				const qreal dy = wy - t * vy;
+				const double dx = wx - t * vx;
+				const double dy = wy - t * vy;
 				if ( dx * dx + dy * dy <= edgeRadius * edgeRadius ) {
 					return true;
 				}
@@ -491,14 +469,14 @@ class SurfaceTextureView final : public QOpenGLWidget
 			face.transform_texdef( matrix, invariant );
 		} );
 		SceneChangeNotify();
-		update();
+		queueDraw();
 	}
 	void FinishUVDrag(){
 		if ( m_uvDrag == UVDrag::None ) {
 			return;
 		}
 		m_uvDrag = UVDrag::None;
-		unsetCursor();
+		setCursor( Cursor::Arrow );
 		if ( m_uvUndo ) {
 			const bool identity = m_uvDragIdentity;
 			g_SelectedFaceInstances.foreach( [&]( FaceInstance& faceInstance ){
@@ -530,7 +508,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 			Brush_textureChanged();
 			SceneChangeNotify();
 			m_uvUndo.reset();
-			update();
+			queueDraw();
 		}
 		m_dragStartFaces.clear();
 		m_dragStartPolygons.clear();
@@ -561,25 +539,24 @@ class SurfaceTextureView final : public QOpenGLWidget
 			m_zoom = std::clamp( fitZoom, kMinZoom, kMaxZoom );
 		}
 	}
-	bool OriginHit( const QPointF& devicePos ) const {
+	bool OriginHit( const Point& devicePos ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return false;
 		}
-		const QPointF o = OriginScreenPos();
-		const qreal dx = devicePos.x() - o.x();
-		const qreal dy = devicePos.y() - o.y();
-		const qreal radius = 10.0 * m_scale;
+		const Point o = OriginScreenPos();
+		const double dx = devicePos.x() - o.x();
+		const double dy = devicePos.y() - o.y();
+		const double radius = 10.0 * m_scale;
 		return dx * dx + dy * dy <= radius * radius;
 	}
 public:
-	SurfaceTextureView(){
-		setSizePolicy( QSizePolicy::Expanding, QSizePolicy::Fixed );
-		setFixedHeight( 160 );
+	SurfaceTextureView() : ViewWidget( "!surfaceTexture", false ){
 	}
-	~SurfaceTextureView() override {
-		if ( m_glInitialized ) {
-			glwidget_context_destroyed();
-		}
+	/// \brief Ends what is being dragged.
+	void stop(){
+		FinishUVDrag();
+		m_draggingOrigin = m_panning = false;
+		setCursor( Cursor::Arrow );
 	}
 	void SetShader( const char* name ){
 		name = name != nullptr ? name : "";
@@ -598,39 +575,16 @@ public:
 			m_dragStartPolygons.clear();
 			m_dragDisplayPolygons.clear();
 			m_dragFaceOffsets.clear();
-			unsetCursor();
+			setCursor( Cursor::Arrow );
 		}
-		update();
+		queueDraw();
 	}
 protected:
-	void resizeEvent( QResizeEvent* event ) override {
-		// keep the preview square: as tall as the dialog is wide; do this before the
-		// base handler so the framebuffer is recreated at the corrected size
-		const int side = width();
-		if ( height() != side ) {
-			setFixedHeight( side );
-		}
-		QOpenGLWidget::resizeEvent( event );
-		// Render immediately for the new geometry. Otherwise Qt can composite the
-		// previous, differently shaped framebuffer into the new widget rectangle
-		// before the queued paint runs, which stretches the whole image.
-		repaint();
-	}
-	void initializeGL() override {
-		if ( !m_glInitialized ) {
-			glwidget_context_created( *this );
-			m_glInitialized = true;
-		}
-	}
-	void paintGL() override {
+	void paint( gfx::DrawContext& context ) override {
+		m_scale = scale();
+		m_width = width();
+		m_height = height();
 
-		// resizeGL is not guaranteed to have run for the current size yet (the height
-		// follows the width from resizeEvent), so always derive the framebuffer size here
-		m_scale = devicePixelRatioF();
-		m_width = float_to_integer( static_cast<float>( width() ) * static_cast<float>( m_scale ) );
-		m_height = float_to_integer( static_cast<float>( height() ) * static_cast<float>( m_scale ) );
-
-		GLDrawContext context( m_width, m_height );
 		context.ortho( 0, m_width, m_height, 0, -1, 1 );
 		context.modelview = g_matrix4_identity;
 
@@ -758,7 +712,7 @@ protected:
 				OverlayBounds bounds;
 				if ( ComputeBounds( overlayPolygons, bounds ) ) {
 					const float s = static_cast<float>( m_scale );
-					const auto drawQuad = [&]( const QPointF& center, float half ){
+					const auto drawQuad = [&]( const Point& center, float half ){
 						const float x = static_cast<float>( center.x() );
 						const float y = static_cast<float>( center.y() );
 						context.begin( gfx::Primitive::Quads );
@@ -768,7 +722,7 @@ protected:
 						context.vertex( x - half, y + half );
 						context.end();
 					};
-					const auto drawDisk = [&]( const QPointF& center, float radius ){
+					const auto drawDisk = [&]( const Point& center, float radius ){
 						context.begin( gfx::Primitive::TriangleFan );
 						context.vertex( static_cast<float>( center.x() ), static_cast<float>( center.y() ) );
 						for ( int i = 0; i <= 20; ++i ) {
@@ -778,12 +732,12 @@ protected:
 						}
 						context.end();
 					};
-					const QPointF left = TileToScreen( Vector2( bounds.minU, bounds.MidV() ) );
-					const QPointF right = TileToScreen( Vector2( bounds.maxU, bounds.MidV() ) );
-					const QPointF top = TileToScreen( Vector2( bounds.MidU(), bounds.minV ) );
-					const QPointF bottom = TileToScreen( Vector2( bounds.MidU(), bounds.maxV ) );
-					const QPointF origin = OriginScreenPos();
-					const QPointF knob = RotateHandlePos();
+					const Point left = TileToScreen( Vector2( bounds.minU, bounds.MidV() ) );
+					const Point right = TileToScreen( Vector2( bounds.maxU, bounds.MidV() ) );
+					const Point top = TileToScreen( Vector2( bounds.MidU(), bounds.minV ) );
+					const Point bottom = TileToScreen( Vector2( bounds.MidU(), bounds.maxV ) );
+					const Point origin = OriginScreenPos();
+					const Point knob = RotateHandlePos();
 					// rotation stem: dark underlay then yellow line from the pivot to the knob
 					context.colour = gfx::Colour( 0.0f, 0.0f, 0.0f, 0.9f );
 					context.state.lineWidth = 3.0f * s;
@@ -799,12 +753,12 @@ protected:
 					context.end();
 					// handles: dark outline then yellow fill
 					context.colour = gfx::Colour( 0.0f, 0.0f, 0.0f, 0.9f );
-					for ( const QPointF& p : { left, right, top, bottom } ) {
+					for ( const Point& p : { left, right, top, bottom } ) {
 						drawQuad( p, 6.0f * s );
 					}
 					drawDisk( knob, 6.0f * s );
 					context.colour = gfx::Colour( 1.0f, 0.9f, 0.25f, 1.0f );
-					for ( const QPointF& p : { left, right, top, bottom } ) {
+					for ( const Point& p : { left, right, top, bottom } ) {
 						drawQuad( p, 4.0f * s );
 					}
 					drawDisk( knob, 4.0f * s );
@@ -859,21 +813,22 @@ protected:
 		}
 
 	}
-	void mousePressEvent( QMouseEvent *event ) override {
-		if ( event->button() == Qt::RightButton ) {
+	void mousePress( const MouseEvent& event ) override {
+		if ( event.button() == MouseButton::Left && shell::globalShell().ui().clicks() == 2 ) {
+			return mouseDoubleClick();
+		}
+		if ( event.button() == MouseButton::Right ) {
 			m_panning = true;
-			m_lastMouse = QPointF( event->pos() ) * m_scale;
-			setCursor( Qt::ClosedHandCursor );
-			event->accept();
+			m_lastMouse = Point( event.x(), event.y() );
+			setCursor( Cursor::Move );
 			return;
 		}
-		if ( event->button() == Qt::LeftButton && !m_panning ) {
-			const QPointF position = QPointF( event->pos() ) * m_scale;
+		if ( event.button() == MouseButton::Left && !m_panning ) {
+			const Point position( event.x(), event.y() );
 			if ( OriginHit( position ) ) {
 				m_draggingOrigin = true;
 				m_originGrab = m_origin - TileAt( position );
-				setCursor( Qt::ClosedHandCursor );
-				event->accept();
+				setCursor( Cursor::Move );
 				return;
 			}
 			OverlayBounds bounds;
@@ -887,8 +842,7 @@ protected:
 					m_rotateLastAngle = std::atan2( tile.y() - m_dragOrigin.y(), tile.x() - m_dragOrigin.x() );
 					m_rotateAccum = 0.0f;
 					m_uvDragIdentity = true;
-					setCursor( Qt::ClosedHandCursor );
-					event->accept();
+					setCursor( Cursor::Move );
 					return;
 				}
 				if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
@@ -899,8 +853,7 @@ protected:
 					m_dragEdge = handle == UVHandle::ScaleLeft ? bounds.minU : bounds.maxU;
 					m_dragGrab = Vector2( m_dragEdge - tile.x(), 0.0f );
 					m_uvDragIdentity = true;
-					setCursor( Qt::SizeHorCursor );
-					event->accept();
+					setCursor( Cursor::SizeH );
 					return;
 				}
 				if ( handle == UVHandle::ScaleTop || handle == UVHandle::ScaleBottom ) {
@@ -911,8 +864,7 @@ protected:
 					m_dragEdge = handle == UVHandle::ScaleTop ? bounds.minV : bounds.maxV;
 					m_dragGrab = Vector2( 0.0f, m_dragEdge - tile.y() );
 					m_uvDragIdentity = true;
-					setCursor( Qt::SizeVerCursor );
-					event->accept();
+					setCursor( Cursor::SizeV );
 					return;
 				}
 				if ( OverlayHit( position ) ) {
@@ -922,25 +874,22 @@ protected:
 					m_dragStartTile = tile;
 					m_dragStartBounds = bounds;
 					m_uvDragIdentity = true;
-					setCursor( Qt::ClosedHandCursor );
-					event->accept();
+					setCursor( Cursor::Move );
 					return;
 				}
 			}
 		}
-		QOpenGLWidget::mousePressEvent( event );
 	}
-	void mouseMoveEvent( QMouseEvent *event ) override {
-		const QPointF position = QPointF( event->pos() ) * m_scale;
+	void mouseMove( const MouseEvent& event ) override {
+		const Point position( event.x(), event.y() );
 		if ( m_draggingOrigin ) {
 			if ( m_scaleX > 0.0f && m_scaleY > 0.0f ) {
 				const Vector2 target = SnapToGrid( TileAt( position ) + m_originGrab );
 				if ( !( target == m_origin ) ) {
 					m_origin = target;
-					update();
+					queueDraw();
 				}
 			}
-			event->accept();
 			return;
 		}
 		if ( m_uvDrag != UVDrag::None ) {
@@ -948,7 +897,7 @@ protected:
 			if ( m_uvDrag == UVDrag::Translate ) {
 				Vector2 rawDelta = tile - m_dragStartTile;
 				int lockedAxis = 0;
-				if ( event->modifiers() & Qt::ShiftModifier ) {
+				if ( event.modifiers().testFlag( Modifiers::Shift ) ) {
 					rawDelta = ConstrainTranslateDelta( rawDelta, lockedAxis );
 				}
 				Vector2 delta = SnapTranslateDelta( rawDelta, m_dragStartBounds );
@@ -961,7 +910,7 @@ protected:
 				ApplyUVTransform( matrix4_translation_for_vec3( Vector3( delta.x(), delta.y(), 0.0f ) ) );
 			}
 			else if ( m_uvDrag == UVDrag::ScaleU ) {
-				const bool proportional = ( event->modifiers() & Qt::ShiftModifier ) != 0;
+				const bool proportional = event.modifiers().testFlag( Modifiers::Shift );
 				float target = tile.x() + m_dragGrab.x();
 				target += SnapEdgeDelta( target, m_scaleX );
 				const float denom = m_dragEdge - m_dragOrigin.x();
@@ -980,7 +929,7 @@ protected:
 				}
 			}
 			else if ( m_uvDrag == UVDrag::ScaleV ) {
-				const bool proportional = ( event->modifiers() & Qt::ShiftModifier ) != 0;
+				const bool proportional = event.modifiers().testFlag( Modifiers::Shift );
 				float target = tile.y() + m_dragGrab.y();
 				target += SnapEdgeDelta( target, m_scaleY );
 				const float denom = m_dragEdge - m_dragOrigin.y();
@@ -1010,7 +959,7 @@ protected:
 				m_rotateLastAngle = angle;
 				m_rotateAccum += delta;
 				float applied = m_rotateAccum;
-				if ( event->modifiers() & Qt::ShiftModifier ) {
+				if ( event.modifiers().testFlag( Modifiers::Shift ) ) {
 					const float step = static_cast<float>( c_pi / 12.0 ); // 15 degrees
 					applied = std::round( applied / step ) * step;
 				}
@@ -1019,23 +968,21 @@ protected:
 				matrix4_translate_by_vec3( transform, Vector3( -m_dragOrigin.x(), -m_dragOrigin.y(), 0.0f ) );
 				ApplyUVTransform( transform );
 			}
-			event->accept();
 			return;
 		}
 		if ( m_panning ) {
-			const QPointF delta = position - m_lastMouse;
+			const Point delta( position.x() - m_lastMouse.x(), position.y() - m_lastMouse.y() );
 			m_lastMouse = position;
 			if ( m_scaleX > 0.0f && m_scaleY > 0.0f ) {
 				m_center.x() -= static_cast<float>( delta.x() ) / m_scaleX;
 				m_center.y() -= static_cast<float>( delta.y() ) / m_scaleY;
-				update();
+				queueDraw();
 			}
-			event->accept();
 			return;
 		}
 		if ( m_scaleX > 0.0f ) {
 			if ( OriginHit( position ) ) {
-				setCursor( Qt::OpenHandCursor );
+				setCursor( Cursor::Pointing );
 			}
 			else {
 				OverlayBounds bounds;
@@ -1043,52 +990,47 @@ protected:
 				if ( m_scaleY > 0.0f && GetOverlayBounds( bounds ) ) {
 					const UVHandle handle = HandleAt( position, bounds );
 					if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
-						setCursor( Qt::SizeHorCursor );
+						setCursor( Cursor::SizeH );
 						handled = true;
 					}
 					else if ( handle == UVHandle::ScaleTop || handle == UVHandle::ScaleBottom ) {
-						setCursor( Qt::SizeVerCursor );
+						setCursor( Cursor::SizeV );
 						handled = true;
 					}
 					else if ( handle == UVHandle::Rotate ) {
-						setCursor( Qt::CrossCursor );
+						setCursor( Cursor::Crosshair );
 						handled = true;
 					}
 					else if ( OverlayHit( position ) ) {
-						setCursor( Qt::SizeAllCursor );
+						setCursor( Cursor::Move );
 						handled = true;
 					}
 				}
 				if ( !handled ) {
-					unsetCursor();
+					setCursor( Cursor::Arrow );
 				}
 			}
 		}
-		QOpenGLWidget::mouseMoveEvent( event );
 	}
-	void mouseReleaseEvent( QMouseEvent *event ) override {
-		if ( event->button() == Qt::LeftButton && m_draggingOrigin ) {
+	void mouseRelease( const MouseEvent& event ) override {
+		if ( event.button() == MouseButton::Left && m_draggingOrigin ) {
 			m_draggingOrigin = false;
-			unsetCursor();
-			event->accept();
+			setCursor( Cursor::Arrow );
+			queueDraw(); // the arms are thin again
 			return;
 		}
-		if ( event->button() == Qt::LeftButton && m_uvDrag != UVDrag::None ) {
+		if ( event.button() == MouseButton::Left && m_uvDrag != UVDrag::None ) {
 			FinishUVDrag();
-			event->accept();
 			return;
 		}
-		if ( event->button() == Qt::RightButton && m_panning ) {
+		if ( event.button() == MouseButton::Right && m_panning ) {
 			m_panning = false;
-			unsetCursor();
-			event->accept();
+			setCursor( Cursor::Arrow );
 			return;
 		}
-		QOpenGLWidget::mouseReleaseEvent( event );
 	}
-	void mouseDoubleClickEvent( QMouseEvent *event ) override {
-		if ( event->button() != Qt::LeftButton || m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
-			QOpenGLWidget::mouseDoubleClickEvent( event );
+	void mouseDoubleClick(){
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return;
 		}
 		// fit the view to the selected surface's UV projection; with no overlay,
@@ -1116,24 +1058,20 @@ protected:
 			m_scaleX *= ratio;
 			m_scaleY *= ratio;
 		}
-		update();
-		event->accept();
+		queueDraw();
 	}
-	void wheelEvent( QWheelEvent *event ) override {
-		const int delta = event->angleDelta().y();
-		if ( delta == 0 || m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
-			event->ignore();
+	void wheel( const WheelEvent& event ) override {
+		const float steps = event.delta(); // notches
+		if ( steps == 0 || m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return;
 		}
 		const float oldZoom = m_zoom;
-		const float steps = static_cast<float>( delta ) / 120.0f;
 		const float newZoom = std::clamp( oldZoom * std::pow( 1.25f, steps ), kMinZoom, kMaxZoom );
 		if ( newZoom == oldZoom ) {
-			event->accept();
 			return;
 		}
 		// zoom around the cursor: keep the tile coordinate under the pointer fixed
-		const QPointF position = event->position() * m_scale;
+		const Point position( event.x(), event.y() );
 		const Vector2 cursorTile = TileAt( position );
 		const float ratio = newZoom / oldZoom;
 		m_zoom = newZoom;
@@ -1141,104 +1079,142 @@ protected:
 		m_scaleY *= ratio;
 		m_center = Vector2( cursorTile.x() - ( static_cast<float>( position.x() ) - m_width * 0.5f ) / m_scaleX,
 		                    cursorTile.y() - ( static_cast<float>( position.y() ) - m_height * 0.5f ) / m_scaleY );
-		update();
-		event->accept();
+		queueDraw();
 	}
 };
 
-class SurfaceInspector : public Dialog
+/// \brief Property of a texture projection with its step.
+struct TexdefSpinner
 {
-	void BuildDialog() override;
+	NonModalSpinner spin;
+	NonModalEntry stepEntry;
+	float& m_step;
 
-	SurfaceTextureView* m_textureView = nullptr;
-	NonModalEntry *m_textureEntry;
+	/// \param step saved setting
+	TexdefSpinner( double min, double max, double value, int decimals, bool wrap, float& step, std::function<void()> apply, std::function<void()> cancel ) :
+		spin( min, max, value, decimals, step, wrap, std::move( apply ), std::move( cancel ) ),
+		stepEntry( [this]{ applyStep(); }, [this]{ cancelStep(); } ),
+		m_step( step ){
+	}
+	TexdefSpinner( const TexdefSpinner& ) = delete;
+	TexdefSpinner& operator=( const TexdefSpinner& ) = delete;
 
-	IdleDraw m_idleDraw;
+	void update( float value ){
+		spin.setValue( value );
+		spin.setSingleStep( m_step );
+		cancelStep();
+	}
+private:
+	void cancelStep(){
+		char text[32];
+		snprintf( text, sizeof( text ), "%g", m_step );
+		stepEntry.setText( text );
+	}
+	void applyStep(){
+		m_step = atof( stepEntry.text().c_str() );
+		spin.setSingleStep( m_step );
+	}
+};
 
-	QCheckBox* m_surfaceFlags[32];
-	QCheckBox* m_contentFlags[32];
+class SurfaceInspector final : public ToolWindow
+{
+	std::unique_ptr<SurfaceTextureView> m_textureView;
+	std::unique_ptr<IdleDraw> m_idleDraw;
+	NonModalEntry m_textureEntry;
 
-	NonModalEntry *m_valueEntry;
+	bool m_surfaceFlags[32]{};
+	bool m_contentFlags[32]{};
+	bool m_surfaceFlagsShown{}, m_contentFlagsShown{};
+	NonModalEntry m_valueEntry;
+
+	bool m_escape{};
+	std::vector<std::function<void()>> m_clicked; // of the current build pass
+
+	bool button( ui::Ui& ui, const char* text, const ui::Rect& rect, const char* tooltip = nullptr );
+	bool flags( ui::Ui& ui, const char* title, bool& shown, bool ( &values )[32], const char* ( *name )( std::size_t bit ), int detail, ui::Rect& area );
+	void build( ui::Ui& ui, const ui::Rect& rect ) override;
+	void buildContent( ui::Ui& ui, ui::Rect area );
+	int contentHeight( ui::Ui& ui, int width ) const;
+	bool usesReturn() const override { // it does nothing, not even as a shortcut
+		return true;
+	}
+	void close() override;
+	void shownChanged() override;
 public:
 
 // Dialog Data
-	float m_fitHorizontal;
-	float m_fitVertical;
+	NonModalSpinner m_fitHorizontal;
+	NonModalSpinner m_fitVertical;
 
-	Increment m_hshiftIncrement;
-	Increment m_vshiftIncrement;
-	Increment m_hscaleIncrement;
-	Increment m_vscaleIncrement;
-	Increment m_rotateIncrement;
+	TexdefSpinner m_hshift;
+	TexdefSpinner m_vshift;
+	TexdefSpinner m_hscale;
+	TexdefSpinner m_vscale;
+	TexdefSpinner m_rotate;
 
 	SurfaceInspector() :
-		m_idleDraw( UpdateCaller( *this ) ),
-		m_hshiftIncrement( g_si_globals.shift[0] ),
-		m_vshiftIncrement( g_si_globals.shift[1] ),
-		m_hscaleIncrement( g_si_globals.scale[0] ),
-		m_vscaleIncrement( g_si_globals.scale[1] ),
-		m_rotateIncrement( g_si_globals.rotate ){
-		m_fitVertical = 1;
-		m_fitHorizontal = 1;
+		ToolWindow( "!surfaceInspector", "Surface Inspector", { 20, 50, 321, 694 } ),
+		m_textureEntry( [this]{ ApplyShader(); }, [this]{ Update(); } ),
+		m_valueEntry( [this]{ ApplyFlags(); }, [this]{ Update(); } ),
+		m_fitHorizontal( 0, 1 << 9, 1, 3, 1 ),
+		m_fitVertical( 0, 1 << 9, 1, 3, 1 ),
+		m_hshift( -8192, 8192, 0, 2, false, g_si_globals.shift[0], [this]{ ApplyTexdef_HShift(); }, [this]{ Update(); } ),
+		m_vshift( -8192, 8192, 0, 2, false, g_si_globals.shift[1], [this]{ ApplyTexdef_VShift(); }, [this]{ Update(); } ),
+		m_hscale( -8192, 8192, .5, 5, false, g_si_globals.scale[0], [this]{ ApplyTexdef_HScale(); }, [this]{ Update(); } ),
+		m_vscale( -8192, 8192, .5, 5, false, g_si_globals.scale[1], [this]{ ApplyTexdef_VScale(); }, [this]{ Update(); } ),
+		m_rotate( -360, 360, 0, 2, true, g_si_globals.rotate, [this]{ ApplyTexdef_Rotation(); }, [this]{ Update(); } ){
 	}
 
-	void constructWindow( QWidget* main_window ){
-		Create( main_window );
-		AddGridChangeCallback( FreeCaller<void(), SurfaceInspector_GridChange>() );
+	void construct(){
+		m_textureView = std::make_unique<SurfaceTextureView>();
+		m_idleDraw = std::make_unique<IdleDraw>( UpdateCaller( *this ) );
 	}
-	void destroyWindow(){
-		Destroy();
-	}
-	bool visible() const {
-		return GetWidget()->isVisible();
+	void destroy(){
+		m_idleDraw.reset();
+		m_textureView.reset();
 	}
 	void queueDraw(){
-		if ( visible() ) {
-			m_idleDraw.queueDraw();
+		if ( shown() && m_idleDraw ) {
+			m_idleDraw->queueDraw();
 		}
+	}
+	void exportData(){
+		g_fitHorizontal = m_fitHorizontal.value();
+		g_fitVertical = m_fitVertical.value();
+	}
+	void importData(){
+		m_fitHorizontal.setValue( g_fitHorizontal );
+		m_fitVertical.setValue( g_fitVertical );
 	}
 
 	void Update();
 	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::Update> UpdateCaller;
 	void ApplyShader();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyShader> ApplyShaderCaller;
-
-//void ApplyTexdef();
-//typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef> ApplyTexdefCaller;
 	void ApplyTexdef_HShift();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_HShift> ApplyTexdef_HShiftCaller;
 	void ApplyTexdef_VShift();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_VShift> ApplyTexdef_VShiftCaller;
 	void ApplyTexdef_HScale();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_HScale> ApplyTexdef_HScaleCaller;
 	void ApplyTexdef_VScale();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_VScale> ApplyTexdef_VScaleCaller;
 	void ApplyTexdef_Rotation();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_Rotation> ApplyTexdef_RotationCaller;
-
 	void ApplyFlags();
-	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyFlags> ApplyFlagsCaller;
 };
+
+si_globals_t g_si_globals;
 
 namespace
 {
-SurfaceInspector* g_SurfaceInspector;
+SurfaceInspector g_SurfaceInspector; // after its settings
 
 inline SurfaceInspector& getSurfaceInspector(){
-	ASSERT_NOTNULL( g_SurfaceInspector );
-	return *g_SurfaceInspector;
+	return g_SurfaceInspector;
 }
-}
-
-void SurfaceInspector_constructWindow( QWidget* main_window ){
-	getSurfaceInspector().constructWindow( main_window );
-}
-void SurfaceInspector_destroyWindow(){
-	getSurfaceInspector().destroyWindow();
 }
 
 void SurfaceInspector_queueDraw(){
 	getSurfaceInspector().queueDraw();
+}
+
+void SurfaceInspector_exportData(){
+	getSurfaceInspector().exportData();
 }
 
 namespace
@@ -1342,9 +1318,6 @@ const ContentsFlagsValue& SurfaceInspector_GetSelectedFlags(){
    ===================================================
  */
 
-si_globals_t g_si_globals;
-
-
 // make the shift increments match the grid settings
 // the objective being that the shift+arrows shortcuts move the texture by the corresponding grid size
 // this depends on a scale value if you have selected a particular texture on which you want it to work:
@@ -1374,8 +1347,8 @@ void SurfaceInspector_GridChange(){
 // depending on the texture scale it doesn't take the same amount of pixels to move of GetGridSize()
 // increment * scale = gridsize
 static void OnBtnMatchGrid(){
-	const float hscale = getSurfaceInspector().m_hscaleIncrement.m_spin->value();
-	const float vscale = getSurfaceInspector().m_vscaleIncrement.m_spin->value();
+	const float hscale = getSurfaceInspector().m_hscale.spin.value();
+	const float vscale = getSurfaceInspector().m_vscale.spin.value();
 
 	if ( hscale == 0 || vscale == 0 ) {
 		globalErrorStream() << "ERROR: unexpected scale == 0.0f\n";
@@ -1390,13 +1363,14 @@ static void OnBtnMatchGrid(){
 // Shamus: It does get called when the SI is hidden, but not when you select something new. ;-)
 void DoSurface(){
 	getSurfaceInspector().Update();
-	//getSurfaceInspector().importData(); //happens in .ShowDlg() anyway
-	getSurfaceInspector().ShowDlg();
+	getSurfaceInspector().importData();
+	getSurfaceInspector().show();
 }
 
 void SurfaceInspector_toggleShown(){
-	if ( getSurfaceInspector().visible() ) {
-		getSurfaceInspector().HideDlg();
+	if ( getSurfaceInspector().shown() ) {
+		getSurfaceInspector().exportData();
+		getSurfaceInspector().hide();
 	}
 	else
 	{
@@ -1406,54 +1380,34 @@ void SurfaceInspector_toggleShown(){
 
 #include "camwindow.h"
 
+/// \brief Projects with the shown shift, scale and rotation.
+static void SurfaceInspector_ProjectTextureShown( EProjectTexture type ){
+	getSurfaceInspector().exportData();
+	texdef_t texdef;
+	texdef.shift[0] = getSurfaceInspector().m_hshift.spin.value();
+	texdef.shift[1] = getSurfaceInspector().m_vshift.spin.value();
+	texdef.scale[0] = getSurfaceInspector().m_hscale.spin.value();
+	texdef.scale[1] = getSurfaceInspector().m_vscale.spin.value();
+	texdef.rotate = getSurfaceInspector().m_rotate.spin.value();
+	SurfaceInspector_ProjectTexture( type, texdef );
+}
+
 void SurfaceInspector_InvertTextureHorizontally(){
 	UndoableCommand undo( "textureInvertHorizontally" );
-	const float shift = -getSurfaceInspector().m_hshiftIncrement.m_spin->value();
-	const float scale = -getSurfaceInspector().m_hscaleIncrement.m_spin->value();
+	const float shift = -getSurfaceInspector().m_hshift.spin.value();
+	const float scale = -getSurfaceInspector().m_hscale.spin.value();
 	Select_SetTexdef( &shift, 0, &scale, 0, 0 );
 	Scene_PatchFlipTexture_Selected( GlobalSceneGraph(), 0 );
 }
 void SurfaceInspector_InvertTextureVertically(){
 	UndoableCommand undo( "textureInvertVertically" );
-	const float shift = -getSurfaceInspector().m_vshiftIncrement.m_spin->value();
-	const float scale = -getSurfaceInspector().m_vscaleIncrement.m_spin->value();
+	const float shift = -getSurfaceInspector().m_vshift.spin.value();
+	const float scale = -getSurfaceInspector().m_vscale.spin.value();
 	Select_SetTexdef( 0, &shift, 0, &scale, 0 );
 	Scene_PatchFlipTexture_Selected( GlobalSceneGraph(), 1 );
 }
 
 
-
-class : public QObject
-{
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick ){
-			auto *mouseEvent = static_cast<QMouseEvent *>( event );
-			if( mouseEvent->button() == Qt::MouseButton::RightButton ){
-				SurfaceInspector_FaceFitWidthOnly();
-				return true;
-			}
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-}
-OnBtnFaceFitWidthOnly;
-
-class : public QObject
-{
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick ){
-			auto *mouseEvent = static_cast<QMouseEvent *>( event );
-			if( mouseEvent->button() == Qt::MouseButton::RightButton ){
-				SurfaceInspector_FaceFitHeightOnly();
-				return true;
-			}
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-}
-OnBtnFaceFitHeightOnly;
 
 static void OnBtnUnsetFlags(){
 	UndoableCommand undo( "flagsUnSetSelected" );
@@ -1549,340 +1503,260 @@ const char* getContentFlagName( std::size_t bit ){
 	return value;
 }
 
-class : public QObject
-{
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		// QEvent::KeyPress & return true: override QDialog keyPressEvent also
-		if( event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress ) {
-			auto *keyEvent = static_cast<QKeyEvent *>( event );
-			if( keyEvent->key() == Qt::Key_Return
-			 || keyEvent->key() == Qt::Key_Enter
-			 || keyEvent->key() == Qt::Key_Escape
-			 || keyEvent->key() == Qt::Key_Tab
-			 || ( ( keyEvent->modifiers() == Qt::KeyboardModifier::NoModifier
-			     || keyEvent->modifiers() == Qt::KeyboardModifier::KeypadModifier ) // do not filter editor's shortcuts with modifiers
-			  && ( keyEvent->key() == Qt::Key_Up
-			    || keyEvent->key() == Qt::Key_Down
-			    || keyEvent->key() == Qt::Key_PageUp
-			    || keyEvent->key() == Qt::Key_PageDown ) )
-			){
-				event->accept();
-				return true;
-			}
-		}
-		// clear focus widget while showing to keep global shortcuts working
-#ifdef WIN32
-		else if( event->type() == QEvent::Show ) {
-#else
-		else if( event->type() == QEvent::WindowActivate ) { // fixme hack hack: events order varies in OSes, QEvent::Show doesn't work in Linux
-		// QEvent::WindowActivate seems preferable for usability, but allows QLineEdit content selection w/o focusing it in WIN32
-#endif
-			QTimer::singleShot( 0, [obj](){
-				if( static_cast<QWidget*>( obj )->focusWidget() != nullptr )
-					static_cast<QWidget*>( obj )->focusWidget()->clearFocus();
-			} );
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-}
-g_pressedKeysFilter;
-
 // =============================================================================
 // SurfaceInspector class
 
-void SurfaceInspector::BuildDialog(){
-	GetWidget()->setWindowTitle( "Surface Inspector" );
+static int line_height( ui::Ui& ui ){
+	return ui.rowHeight() + ui.px( 5 );
+}
+static ui::Rect cut_line( ui::Ui& ui, ui::Rect& area ){
+	ui::Rect line = ui::cutTop( area, line_height( ui ) );
+	line.h = ui.rowHeight();
+	return line;
+}
+/// \brief Column \p i of \p count with the same width.
+static ui::Rect cell( ui::Ui& ui, const ui::Rect& line, int i, int count ){
+	const int space = ui.px( 5 );
+	const int x0 = ( line.w + space ) * i / count, x1 = ( line.w + space ) * ( i + 1 ) / count;
+	return { line.x + x0, line.y, x1 - x0 - space, line.h };
+}
 
-	g_guiSettings.addWindow( GetWidget(), "SurfaceInspector/geometry", 99, 99 );
+bool SurfaceInspector::button( ui::Ui& ui, const char* text, const ui::Rect& rect, const char* tooltip /*= nullptr*/ ){
+	mu_layout_set_next( &ui.mu(), rect, 0 );
+	const bool clicked = ui::button( ui, text );
+	if ( tooltip != nullptr && mu_mouse_over( &ui.mu(), rect ) ) {
+		ui.tooltip( tooltip );
+	}
+	return clicked;
+}
 
-	GetWidget()->installEventFilter( &g_pressedKeysFilter );
-
-//.	window_connect_focus_in_clear_focus_widget( window );
-
+/// \brief Group of check boxes, which can be opened.
+/// \param detail bit that can't be changed, or -1
+/// \return true if a flag was changed
+bool SurfaceInspector::flags( ui::Ui& ui, const char* title, bool& shown, bool ( &values )[32], const char* ( *name )( std::size_t bit ), int detail, ui::Rect& area ){
+	mu_layout_set_next( &ui.mu(), cut_line( ui, area ), 0 );
+	if ( ui::checkbox( ui, title, shown ) ) {
+		ui.requestRedraw();
+	}
+	if ( !shown ) {
+		return false;
+	}
+	bool changed = false;
+	mu_push_id( &ui.mu(), title, int( strlen( title ) ) );
+	for ( int row = 0; row != 8; ++row )
 	{
-		auto *vbox = new QVBoxLayout( GetWidget() );
+		const ui::Rect line = cut_line( ui, area );
+		for ( int column = 0; column != 4; ++column )
 		{
-			m_textureView = new SurfaceTextureView;
-			vbox->addWidget( m_textureView );
-		}
-		{
-			auto *form = new QFormLayout;
-			vbox->addLayout( form );
-			{
-				m_textureEntry = new NonModalEntry( ApplyShaderCaller( *this ), UpdateCaller( *this ) );
-				GlobalTextureEntryCompletion::instance().connect( m_textureEntry );
-				form->addRow( "Texture", m_textureEntry );
+			const int bit = column * 8 + row;
+			const ui::Rect rect = cell( ui, line, column, 4 );
+			mu_push_id( &ui.mu(), &bit, sizeof( bit ) ); // games may use a name repeatedly
+			mu_layout_set_next( &ui.mu(), rect, 0 );
+			bool value = values[bit];
+			if ( ui::checkbox( ui, name( bit ), value ) && bit != detail ) {
+				values[bit] = value;
+				changed = true;
 			}
-		}
-		{
-			auto *grid = new QGridLayout; // 5 x 5
-			vbox->addLayout( grid );
-
-			struct GridRowAdder
-			{
-				QGridLayout * const m_grid;
-				const int m_colLabel;
-				const int m_colField;
-				int m_row = 0;
-				void addRow( QWidget *label, QWidget *field ){
-					m_grid->addWidget( label, m_row, m_colLabel );
-					m_grid->addWidget( field, m_row, m_colField );
-					++m_row;
-				}
-				void addRow( const char *label, QWidget *field ){
-					addRow( new QLabel( label ), field );
-				}
-			};
-
-			{
-				GridRowAdder adder{ grid, 0, 2 };
-				adder.m_grid->setColumnStretch( adder.m_colField, 1 );
-				{
-					auto *spin = new NonModalSpinner( -8192, 8192, 0, 2, 2 );
-					spin->setCallbacks( ApplyTexdef_HShiftCaller( *this ), UpdateCaller( *this ) );
-					m_hshiftIncrement.m_spin = spin;
-					adder.addRow( new SpinBoxLabel( "Horizontal shift", spin ), spin );
-				}
-				{
-					auto *spin = new NonModalSpinner( -8192, 8192, 0, 2, 2 );
-					spin->setCallbacks( ApplyTexdef_VShiftCaller( *this ), UpdateCaller( *this ) );
-					m_vshiftIncrement.m_spin = spin;
-					adder.addRow( new SpinBoxLabel( "Vertical shift", spin ), spin );
-				}
-				{
-					auto *spin = new NonModalSpinner( -8192, 8192, .5, 5, .5 );
-					spin->setCallbacks( ApplyTexdef_HScaleCaller( *this ), UpdateCaller( *this ) );
-					m_hscaleIncrement.m_spin = spin;
-					adder.addRow( new SpinBoxLabel( "Horizontal stretch", spin ), spin );
-
-					auto *b = new QToolButton;
-					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
-					b->setText( "-" );
-					QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_InvertTextureHorizontally );
-				}
-				{
-					auto *spin = new NonModalSpinner( -8192, 8192, .5, 5, .5 );
-					spin->setCallbacks( ApplyTexdef_VScaleCaller( *this ), UpdateCaller( *this ) );
-					m_vscaleIncrement.m_spin = spin;
-					adder.addRow( new SpinBoxLabel( "Vertical stretch", spin ), spin );
-
-					auto *b = new QToolButton;
-					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
-					b->setText( "-" );
-					QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_InvertTextureVertically );
-				}
-				{
-					auto *spin = new NonModalSpinner( -360, 360, 0, 2, 45, true );
-					spin->setCallbacks( ApplyTexdef_RotationCaller( *this ), UpdateCaller( *this ) );
-					m_rotateIncrement.m_spin = spin;
-					adder.addRow( new SpinBoxLabel( "Rotate", spin ), spin );
-				}
-			}
-			{
-				GridRowAdder adder{ grid, 3, 4 };
-				{
-					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hshiftIncrement ), Increment::CancelCaller( m_hshiftIncrement ) );
-					m_hshiftIncrement.m_entry = entry;
-					adder.addRow( "Step", entry );
-				}
-				{
-					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vshiftIncrement ), Increment::CancelCaller( m_vshiftIncrement ) );
-					m_vshiftIncrement.m_entry = entry;
-					adder.addRow( "Step", entry );
-				}
-				{
-					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hscaleIncrement ), Increment::CancelCaller( m_hscaleIncrement ) );
-					m_hscaleIncrement.m_entry = entry;
-					adder.addRow( "Step", entry );
-				}
-				{
-					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vscaleIncrement ), Increment::CancelCaller( m_vscaleIncrement ) );
-					m_vscaleIncrement.m_entry = entry;
-					adder.addRow( "Step", entry );
-				}
-				{
-					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_rotateIncrement ), Increment::CancelCaller( m_rotateIncrement ) );
-					m_rotateIncrement.m_entry = entry;
-					adder.addRow( "Step", entry );
-				}
+			mu_pop_id( &ui.mu() );
+			if ( bit == detail ) {
+				ui::Color colour = ui.theme().panel;
+				colour.a = 150;
+				ui.drawRect( rect, colour ); // looks disabled
 			}
 		}
+	}
+	mu_pop_id( &ui.mu() );
+	return changed;
+}
+
+static bool game_has_tesselation(){
+	return g_pGameDescription->mGameType == "doom3";
+}
+static bool game_has_flags(){
+	return !string_empty( g_pGameDescription->getKeyValue( "si_flags" ) );
+}
+
+int SurfaceInspector::contentHeight( ui::Ui& ui, int width ) const {
+	int lines = 1 + 5 + 1 + 5;
+	if ( game_has_tesselation() && patch_tesselation_enabled() ) {
+		lines += 1;
+	}
+	if ( game_has_flags() ) {
+		lines += 4 + ( m_surfaceFlagsShown ? 8 : 0 ) + ( m_contentFlagsShown ? 8 : 0 );
+	}
+	return width + ui.px( 5 ) + lines * line_height( ui );
+}
+
+void SurfaceInspector::build( ui::Ui& ui, const ui::Rect& rect ){
+	for ( const ui::Event& event : ui.events() )
+		m_escape |= event.type == ui::Event::KeyDown && event.key.code == ui::KeyEscape;
+	ui.post( [this]{ m_escape = false; } ); // after close()
+
+	ui::beginRegion( ui, "!content", rect );
+	const int width = rect.w - ui.style().padding * 2; // of the page without scroll bar
+	ui::row( ui, { -1 }, contentHeight( ui, width ) );
+	ui::Rect area = ui::next( ui );
+	const ui::Rect preview = ui::cutTop( area, width ); // square
+	ui::cutTop( area, ui.px( 5 ) );
+	buildContent( ui, area );
+	// after the fields, so that what was typed is applied before anything else happens
+	for ( auto& action : m_clicked )
+		ui.post( std::move( action ) );
+	m_clicked.clear();
+	m_textureView->build( ui, preview );
+	ui::endRegion( ui );
+
+	if ( active() && !ui.popupOpen() ) { // keys that are no shortcuts while the inspector is used, unless they have modifiers
+		for ( ui::Event& event : ui.events() )
+			if ( event.type == ui::Event::KeyDown && ( event.key.mods & ~ui::ModKeypad ) == 0 ) {
+				const uint16_t code = event.key.code;
+				event.consumed |= code == ui::KeyTab || code == ui::KeyUp || code == ui::KeyDown || code == ui::KeyPageUp || code == ui::KeyPageDown;
+			}
+	}
+}
+
+void SurfaceInspector::buildContent( ui::Ui& ui, ui::Rect area ){
+	const auto clicked = [this]( auto action ){
+		m_clicked.push_back( action );
+	};
+	const auto label = [&ui]( const ui::Rect& rect, const char* text ){
+		ui.drawText( rect, text, ui.theme().text );
+	};
+	const int space = ui.px( 5 );
+	{
+		ui::Rect line = cut_line( ui, area );
+		label( ui::cutLeft( line, ui.font().width( "Texture" ) + space * 2 ), "Texture" );
+		m_textureEntry.build( ui, "!texture", line, { .suggestions = GlobalTextureEntryCompletion::instance().suggestions() } );
+	}
+	{
+		struct { const char *name, *id, *step; TexdefSpinner& value; void ( *invert )(); } rows[] = {
+			{ "Horizontal shift", "!hshift", "!hshiftStep", m_hshift, nullptr },
+			{ "Vertical shift", "!vshift", "!vshiftStep", m_vshift, nullptr },
+			{ "Horizontal stretch", "!hscale", "!hscaleStep", m_hscale, SurfaceInspector_InvertTextureHorizontally },
+			{ "Vertical stretch", "!vscale", "!vscaleStep", m_vscale, SurfaceInspector_InvertTextureVertically },
+			{ "Rotate", "!rotate", "!rotateStep", m_rotate, nullptr },
+		};
+		int labelWidth = 0;
+		for ( const auto& row : rows )
+			labelWidth = std::max( labelWidth, ui.font().width( row.name ) + space );
+		const int stepWidth = ui.font().width( "Step" ) + space;
+		ui::Rect steps[std::size( rows )];
+		for ( auto& row : rows )
 		{
-			// match grid button
-			auto *b = new QPushButton( "Match Grid" );
-			b->setMinimumWidth( 10 );
-			vbox->addWidget( b, 0, Qt::AlignmentFlag::AlignRight );
-			QObject::connect( b, &QAbstractButton::clicked, OnBtnMatchGrid );
-		}
-
-		{
-			auto *frame = new QGroupBox( "Texturing" );
-			vbox->addWidget( frame );
-			auto *grid = new QGridLayout( frame ); // 4 x 4
-			{
-				auto *b = new QPushButton( "Width" );
-				b->setMinimumWidth( 10 );
-				b->setToolTip( "Fit texture width, scale height\nRightClick: fit width, keep height" );
-				grid->addWidget( b, 0, 2 );
-				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FaceFitWidth );
-				b->installEventFilter( &OnBtnFaceFitWidthOnly );
-			}
-			{
-				auto *b = new QPushButton( "Height" );
-				b->setMinimumWidth( 10 );
-				b->setToolTip( "Fit texture height, scale width\nRightClick: fit height, keep width" );
-				grid->addWidget( b, 0, 3 );
-				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FaceFitHeight );
-				b->installEventFilter( &OnBtnFaceFitHeightOnly );
-			}
-			{
-				auto *b = new QPushButton( "Reset" );
-				b->setMinimumWidth( 10 );
-				grid->addWidget( b, 1, 0 );
-				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_ResetTexture );
-			}
-			{
-				auto *b = new QPushButton( "Fit" );
-				b->setMinimumWidth( 10 );
-				grid->addWidget( b, 1, 1 );
-				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FitTexture );
-			}
-			{
-				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
-				grid->addWidget( spin, 1, 2 );
-				AddDialogData( *spin, m_fitHorizontal );
-			}
-			{
-				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
-				grid->addWidget( spin, 1, 3 );
-				AddDialogData( *spin, m_fitVertical );
-			}
-			{
-				grid->addWidget( new QLabel( "Project:" ), 2, 0 );
-			}
-			{
-				auto *b = new QPushButton( "Axial" );
-				b->setMinimumWidth( 10 );
-				b->setToolTip( "Axial projection (along nearest axis)" );
-				grid->addWidget( b, 2, 1 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectAxial, true ); } );
-			}
-			{
-				auto *b = new QPushButton( "Ortho" );
-				b->setMinimumWidth( 10 );
-				b->setToolTip( "Project along active ortho view" );
-				grid->addWidget( b, 2, 2 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectOrtho, true ); } );
-			}
-			{
-				auto *b = new QPushButton( "Cam" );
-				b->setMinimumWidth( 10 );
-				b->setToolTip( "Project along camera view direction" );
-				grid->addWidget( b, 2, 3 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectCam, true ); } );
-			}
-			{
-				grid->addWidget( new QLabel( "Patch:" ), 3, 0 );
-			}
-			{
-				auto *b = new QPushButton( "Natural" );
-				b->setMinimumWidth( 10 );
-				grid->addWidget( b, 3, 1 );
-				QObject::connect( b, &QAbstractButton::clicked, Patch_NaturalTexture );
-			}
-			if ( g_pGameDescription->mGameType == "doom3" ){
-				grid->addWidget( patch_tesselation_create(), 3, 2, 1, 2 );
-			}
-		}
-		if ( !string_empty( g_pGameDescription->getKeyValue( "si_flags" ) ) )
-		{
-			{
-				auto *frame = new QGroupBox( "Surface Flags" );
-				frame->setCheckable( true );
-				frame->setChecked( false );
-				vbox->addWidget( frame );
-
-				auto *box = new QVBoxLayout( frame );
-				box->setContentsMargins( 0, 0, 0, 0 );
-				auto *container = new QWidget;
-				box->addWidget( container );
-				auto *grid = new QGridLayout( container );
-
-				// QObject::connect( frame, &QGroupBox::clicked, container, &QWidget::setVisible );
-				QObject::connect( frame, &QGroupBox::clicked, [container, wnd = GetWidget()]( bool checked ){
-					container->setVisible( checked );
-					QTimer::singleShot( 0, [wnd](){ wnd->adjustSize(); wnd->resize( 99, 99 ); } );
-				} );
-				container->setVisible( false );
-				{
-					QCheckBox** p = m_surfaceFlags;
-
-					for ( int c = 0; c != 4; ++c )
-					{
-						for ( int r = 0; r != 8; ++r )
-						{
-							auto *check = new QCheckBox( getSurfaceFlagName( c * 8 + r ) );
-							grid->addWidget( check, r, c );
-							*p++ = check;
-							QObject::connect( check, &QAbstractButton::clicked, ApplyFlagsCaller( *this ) );
-						}
-					}
+			ui::Rect line = cut_line( ui, area );
+			const ui::Rect name = ui::cutLeft( line, labelWidth );
+			label( name, row.name );
+			const ui::Rect invert = ui::inset( ui::cutLeft( line, ui.rowHeight() ), ui.px( 3 ) );
+			ui::cutLeft( line, space );
+			steps[&row - rows] = ui::cutRight( line, stepWidth + ui.px( 34 ) );
+			ui::cutRight( line, space );
+			row.value.spin.build( ui, row.id, line, &name );
+			if ( row.invert != nullptr ) {
+				mu_push_id( &ui.mu(), row.id, int( strlen( row.id ) ) );
+				if ( button( ui, "-", invert ) ) {
+					clicked( row.invert );
 				}
-			}
-			{
-				auto *frame = new QGroupBox( "Content Flags" );
-				frame->setCheckable( true );
-				frame->setChecked( false );
-				vbox->addWidget( frame );
-
-				auto *box = new QVBoxLayout( frame );
-				box->setContentsMargins( 0, 0, 0, 0 );
-				auto *container = new QWidget;
-				box->addWidget( container );
-				auto *grid = new QGridLayout( container );
-
-				QObject::connect( frame, &QGroupBox::clicked, [container, wnd = GetWidget()]( bool checked ){
-					container->setVisible( checked );
-					QTimer::singleShot( 0, [wnd](){ wnd->adjustSize(); wnd->resize( 99, 99 ); } );
-				} );
-				container->setVisible( false );
-				{
-					QCheckBox** p = m_contentFlags;
-
-					for ( int c = 0; c != 4; ++c )
-					{
-						for ( int r = 0; r != 8; ++r )
-						{
-							auto *check = new QCheckBox( getContentFlagName( c * 8 + r ) );
-							grid->addWidget( check, r, c );
-							*p++ = check;
-							QObject::connect( check, &QAbstractButton::clicked, ApplyFlagsCaller( *this ) );
-						}
-					}
-					// not allowed to modify detail flag using Surface Inspector
-					m_contentFlags[BRUSH_DETAIL_FLAG]->setEnabled( false );
-				}
-			}
-			{
-				auto *frame = new QGroupBox( "Value" );
-				vbox->addWidget( frame );
-				{
-					{
-						m_valueEntry = new NonModalEntry( ApplyFlagsCaller( *this ), UpdateCaller( *this ) );
-					}
-					{
-						auto *b = new QPushButton( "Unset" );
-						b->setToolTip( "Unset flags" );
-						QObject::connect( b, &QAbstractButton::clicked, OnBtnUnsetFlags );
-
-						auto *form = new QFormLayout( frame );
-						form->addRow( m_valueEntry, b );
-					}
-				}
+				mu_pop_id( &ui.mu() );
 			}
 		}
-		vbox->addStretch( 1 );
+		// the Tab key goes through the steps after the values
+		for ( auto& row : rows )
+		{
+			ui::Rect line = steps[&row - rows];
+			label( ui::cutLeft( line, stepWidth ), "Step" );
+			row.value.stepEntry.build( ui, row.step, line );
+		}
+	}
+	{
+		ui::Rect line = cut_line( ui, area );
+		if ( button( ui, "Match Grid", ui::cutRight( line, ui.font().width( "Match Grid" ) + ui.px( 20 ) ) ) ) {
+			clicked( OnBtnMatchGrid );
+		}
+	}
+	const auto heading = [&]( const char* text ){
+		ui::Rect line = cut_line( ui, area );
+		ui.drawText( line, text, ui.theme().accent );
+		ui::cutLeft( line, ui.font().width( text ) + ui.px( 8 ) );
+		ui.drawRect( { line.x, line.y + line.h / 2, line.w, 1 }, ui.theme().border );
+	};
+	{
+		heading( "Texturing" );
+		{
+			const ui::Rect line = cut_line( ui, area );
+			if ( button( ui, "Width", cell( ui, line, 2, 4 ), "Fit texture width, scale height\nRightClick: fit width, keep height" ) ) {
+				clicked( SurfaceInspector_FaceFitWidth );
+			}
+			else if ( ui.pressed( ui.id( "Width" ), ui::MouseRight ) ) {
+				clicked( SurfaceInspector_FaceFitWidthOnly );
+			}
+			if ( button( ui, "Height", cell( ui, line, 3, 4 ), "Fit texture height, scale width\nRightClick: fit height, keep width" ) ) {
+				clicked( SurfaceInspector_FaceFitHeight );
+			}
+			else if ( ui.pressed( ui.id( "Height" ), ui::MouseRight ) ) {
+				clicked( SurfaceInspector_FaceFitHeightOnly );
+			}
+		}
+		{
+			const ui::Rect line = cut_line( ui, area );
+			if ( button( ui, "Reset", cell( ui, line, 0, 4 ) ) ) {
+				clicked( SurfaceInspector_ResetTexture );
+			}
+			if ( button( ui, "Fit", cell( ui, line, 1, 4 ) ) ) {
+				clicked( SurfaceInspector_FitTexture );
+			}
+			m_fitHorizontal.build( ui, "!fitHorizontal", cell( ui, line, 2, 4 ) );
+			m_fitVertical.build( ui, "!fitVertical", cell( ui, line, 3, 4 ) );
+		}
+		{
+			const ui::Rect line = cut_line( ui, area );
+			label( cell( ui, line, 0, 4 ), "Project:" );
+			if ( button( ui, "Axial", cell( ui, line, 1, 4 ), "Axial projection (along nearest axis)" ) ) {
+				clicked( []{ SurfaceInspector_ProjectTextureShown( eProjectAxial ); } );
+			}
+			if ( button( ui, "Ortho", cell( ui, line, 2, 4 ), "Project along active ortho view" ) ) {
+				clicked( []{ SurfaceInspector_ProjectTextureShown( eProjectOrtho ); } );
+			}
+			if ( button( ui, "Cam", cell( ui, line, 3, 4 ), "Project along camera view direction" ) ) {
+				clicked( []{ SurfaceInspector_ProjectTextureShown( eProjectCam ); } );
+			}
+		}
+		{
+			const ui::Rect line = cut_line( ui, area );
+			label( cell( ui, line, 0, 4 ), "Patch:" );
+			if ( button( ui, "Natural", cell( ui, line, 1, 4 ) ) ) {
+				clicked( Patch_NaturalTexture );
+			}
+			if ( game_has_tesselation() ) {
+				const bool enabled = patch_tesselation_enabled(); // may change while it is built
+				patch_tesselation_build( ui, cell( ui, line, 1, 2 ), enabled ? cell( ui, cut_line( ui, area ), 1, 2 ) : ui::Rect{} );
+			}
+		}
+	}
+	if ( game_has_flags() ) {
+		bool changed = flags( ui, "Surface Flags", m_surfaceFlagsShown, m_surfaceFlags, getSurfaceFlagName, -1, area );
+		// not allowed to modify detail flag using Surface Inspector
+		changed |= flags( ui, "Content Flags", m_contentFlagsShown, m_contentFlags, getContentFlagName, BRUSH_DETAIL_FLAG, area );
+		if ( changed ) {
+			clicked( [this]{ ApplyFlags(); } );
+		}
+		heading( "Value" );
+		const ui::Rect line = cut_line( ui, area );
+		m_valueEntry.build( ui, "!value", cell( ui, line, 0, 2 ) );
+		if ( button( ui, "Unset", cell( ui, line, 1, 2 ), "Unset flags" ) ) {
+			clicked( OnBtnUnsetFlags );
+		}
+	}
+}
+
+void SurfaceInspector::close(){
+	if ( !std::exchange( m_escape, false ) ) { // Escape is only for the fields
+		hide();
+	}
+}
+
+void SurfaceInspector::shownChanged(){
+	if ( !shown() ) {
+		m_textureView->stop();
 	}
 }
 
@@ -1900,14 +1774,14 @@ void SurfaceInspector::Update(){
 	const char * name = SurfaceInspector_GetSelectedShader();
 
 	if ( shader_is_texture( name ) ) {
-		m_textureEntry->setText( shader_get_textureName( name ) );
+		m_textureEntry.setText( shader_get_textureName( name ) );
 	}
 	else
 	{
-		m_textureEntry->clear();
+		m_textureEntry.setText( "" );
 	}
 
-	if ( m_textureView != nullptr ) {
+	if ( m_textureView ) {
 		// preview only when an actual surface component is selected (brush face or
 		// patch); a whole-brush selection only reports an arbitrary first face, which
 		// is usually caulk
@@ -1921,53 +1795,26 @@ void SurfaceInspector::Update(){
 	else
 		ShiftScaleRotate_fromFace( shiftScaleRotate, SurfaceInspector_GetSelectedTexdef() );
 
-	{
-		m_hshiftIncrement.m_spin->setValue( shiftScaleRotate.shift[0] );
-		m_hshiftIncrement.m_spin->setSingleStep( g_si_globals.shift[0] );
-		entry_set_float( m_hshiftIncrement.m_entry, g_si_globals.shift[0] );
-	}
-
-	{
-		m_vshiftIncrement.m_spin->setValue( shiftScaleRotate.shift[1] );
-		m_vshiftIncrement.m_spin->setSingleStep( g_si_globals.shift[1] );
-		entry_set_float( m_vshiftIncrement.m_entry, g_si_globals.shift[1] );
-	}
-
-	{
-		m_hscaleIncrement.m_spin->setValue( shiftScaleRotate.scale[0] );
-		m_hscaleIncrement.m_spin->setSingleStep( g_si_globals.scale[0] );
-		entry_set_float( m_hscaleIncrement.m_entry, g_si_globals.scale[0] );
-	}
-
-	{
-		m_vscaleIncrement.m_spin->setValue( shiftScaleRotate.scale[1] );
-		m_vscaleIncrement.m_spin->setSingleStep( g_si_globals.scale[1] );
-		entry_set_float( m_vscaleIncrement.m_entry, g_si_globals.scale[1] );
-	}
-
-	{
-		m_rotateIncrement.m_spin->setValue( shiftScaleRotate.rotate );
-		m_rotateIncrement.m_spin->setSingleStep( g_si_globals.rotate );
-		entry_set_float( m_rotateIncrement.m_entry, g_si_globals.rotate );
-	}
+	m_hshift.update( shiftScaleRotate.shift[0] );
+	m_vshift.update( shiftScaleRotate.shift[1] );
+	m_hscale.update( shiftScaleRotate.scale[0] );
+	m_vscale.update( shiftScaleRotate.scale[1] );
+	m_rotate.update( shiftScaleRotate.rotate );
 
 	patch_tesselation_update();
 
 	if ( !string_empty( g_pGameDescription->getKeyValue( "si_flags" ) ) ) {
 		ContentsFlagsValue flags( SurfaceInspector_GetSelectedFlags() );
 
-		entry_set_int( m_valueEntry, flags.m_value );
+		m_valueEntry.setText( std::to_string( flags.m_value ) );
 
-		for ( QCheckBox** p = m_surfaceFlags; p != m_surfaceFlags + 32; ++p )
+		for ( int i = 0; i != 32; ++i )
 		{
-			( *p )->setChecked( flags.m_surfaceFlags & ( 1 << ( p - m_surfaceFlags ) ) );
-		}
-
-		for ( QCheckBox** p = m_contentFlags; p != m_contentFlags + 32; ++p )
-		{
-			( *p )->setChecked( flags.m_contentFlags & ( 1 << ( p - m_contentFlags ) ) );
+			m_surfaceFlags[i] = flags.m_surfaceFlags & ( 1u << i );
+			m_contentFlags[i] = flags.m_contentFlags & ( 1u << i );
 		}
 	}
+	shell::globalShell().ui().requestRedraw();
 }
 
 /*
@@ -1979,7 +1826,7 @@ void SurfaceInspector::Update(){
    ===============
  */
 void SurfaceInspector::ApplyShader(){
-	const auto name = StringStream<64>( GlobalTexturePrefix_get(), PathCleaned( m_textureEntry->text().toLatin1().constData() ) );
+	const auto name = StringStream<64>( GlobalTexturePrefix_get(), PathCleaned( m_textureEntry.text().c_str() ) );
 
 	// TTimo: detect and refuse invalid texture names (at least the ones with spaces)
 	if ( !texdef_name_valid( name ) ) {
@@ -1991,25 +1838,9 @@ void SurfaceInspector::ApplyShader(){
 	UndoableCommand undo( "textureNameSetSelected" );
 	Select_SetShader( name );
 }
-#if 0
-void SurfaceInspector::ApplyTexdef(){
-	texdef_t shiftScaleRotate;
 
-	shiftScaleRotate.shift[0] = m_hshiftIncrement.m_spin->value();
-	shiftScaleRotate.shift[1] = m_vshiftIncrement.m_spin->value();
-	shiftScaleRotate.scale[0] = m_hscaleIncrement.m_spin->value();
-	shiftScaleRotate.scale[1] = m_vscaleIncrement.m_spin->value();
-	shiftScaleRotate.rotate = m_rotateIncrement.m_spin->value();
-
-	TextureProjection projection;
-	ShiftScaleRotate_toFace( shiftScaleRotate, projection );
-
-	UndoableCommand undo( "textureProjectionSetSelected" );
-	Select_SetTexdef( projection );
-}
-#endif
 void SurfaceInspector::ApplyTexdef_HShift(){
-	const float value = m_hshiftIncrement.m_spin->value();
+	const float value = m_hshift.spin.value();
 	const auto command = StringStream<64>( "textureProjectionSetSelected -hShift ", value );
 	UndoableCommand undo( command );
 	Select_SetTexdef( &value, 0, 0, 0, 0 );
@@ -2017,7 +1848,7 @@ void SurfaceInspector::ApplyTexdef_HShift(){
 }
 
 void SurfaceInspector::ApplyTexdef_VShift(){
-	const float value = m_vshiftIncrement.m_spin->value();
+	const float value = m_vshift.spin.value();
 	const auto command = StringStream<64>( "textureProjectionSetSelected -vShift ", value );
 	UndoableCommand undo( command );
 	Select_SetTexdef( 0, &value, 0, 0, 0 );
@@ -2025,7 +1856,7 @@ void SurfaceInspector::ApplyTexdef_VShift(){
 }
 
 void SurfaceInspector::ApplyTexdef_HScale(){
-	const float value = m_hscaleIncrement.m_spin->value();
+	const float value = m_hscale.spin.value();
 	const auto command = StringStream<64>( "textureProjectionSetSelected -hScale ", value );
 	UndoableCommand undo( command );
 	Select_SetTexdef( 0, 0, &value, 0, 0 );
@@ -2033,7 +1864,7 @@ void SurfaceInspector::ApplyTexdef_HScale(){
 }
 
 void SurfaceInspector::ApplyTexdef_VScale(){
-	const float value = m_vscaleIncrement.m_spin->value();
+	const float value = m_vscale.spin.value();
 	const auto command = StringStream<64>( "textureProjectionSetSelected -vScale ", value );
 	UndoableCommand undo( command );
 	Select_SetTexdef( 0, 0, 0, &value, 0 );
@@ -2041,7 +1872,7 @@ void SurfaceInspector::ApplyTexdef_VScale(){
 }
 
 void SurfaceInspector::ApplyTexdef_Rotation(){
-	const float value = m_rotateIncrement.m_spin->value();
+	const float value = m_rotate.spin.value();
 	const auto command = StringStream<64>( "textureProjectionSetSelected -rotation ", float_to_integer( value * 100.f ) / 100.f );
 	UndoableCommand undo( command );
 	Select_SetTexdef( 0, 0, 0, 0, &value );
@@ -2050,22 +1881,14 @@ void SurfaceInspector::ApplyTexdef_Rotation(){
 
 void SurfaceInspector::ApplyFlags(){
 	unsigned int surfaceflags = 0;
-	for ( QCheckBox** p = m_surfaceFlags; p != m_surfaceFlags + 32; ++p )
-	{
-		if ( ( *p )->isChecked() ) {
-			surfaceflags |= ( 1 << ( p - m_surfaceFlags ) );
-		}
-	}
-
 	unsigned int contentflags = 0;
-	for ( QCheckBox** p = m_contentFlags; p != m_contentFlags + 32; ++p )
+	for ( int i = 0; i != 32; ++i )
 	{
-		if ( ( *p )->isChecked() ) {
-			contentflags |= ( 1 << ( p - m_contentFlags ) );
-		}
+		surfaceflags |= unsigned( m_surfaceFlags[i] ) << i;
+		contentflags |= unsigned( m_contentFlags[i] ) << i;
 	}
 
-	int value = entry_get_int( m_valueEntry );
+	int value = atoi( m_valueEntry.text().c_str() );
 
 	UndoableCommand undo( "flagsSetSelected" );
 	Select_SetFlags( ContentsFlagsValue( surfaceflags, contentflags, value, true ) );
@@ -2096,9 +1919,10 @@ void SurfaceInspector_registerCommands(){
 
 
 void SurfaceInspector_Construct(){
-	g_SurfaceInspector = new SurfaceInspector;
+	getSurfaceInspector().construct();
 
 	SurfaceInspector_registerCommands();
+	TextureTools_registerCommands();
 
 	FaceTextureClipboard_setDefault();
 
@@ -2116,8 +1940,10 @@ void SurfaceInspector_Construct(){
 	Patch_addTextureChangedCallback( SurfaceInspectorUpdateSelectionCaller() );
 
 	SurfaceInspector_registerPreferencesPage();
+
+	AddGridChangeCallback( FreeCaller<void(), SurfaceInspector_GridChange>() );
 }
 void SurfaceInspector_Destroy(){
-	delete g_SurfaceInspector;
+	getSurfaceInspector().destroy();
 }
 
