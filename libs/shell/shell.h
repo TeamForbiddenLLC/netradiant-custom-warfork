@@ -107,9 +107,18 @@ public:
 	void activate();
 
 	// system dialogs; must not be called from a build function. The result is empty if cancelled
-	std::vector<std::string> openFiles( const std::string& path, const std::vector<FileFilter>& filters, bool multiple = false );
-	std::string saveFile( const std::string& path, const std::vector<FileFilter>& filters );
-	std::string chooseFolder( const std::string& path );
+	std::vector<std::string> openFiles( const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, bool multiple = false );
+	/// \param chosenFilter receives the index of the filter that the user has chosen; -1 if the system doesn't tell it, like macOS
+	std::string saveFile( const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, int* chosenFilter = nullptr );
+	std::string chooseFolder( const std::string& title, const std::string& path );
+
+	struct FileAnswer
+	{
+		std::vector<std::string> files;
+		int filter{ -1 };
+	};
+	/// \brief Answers file dialogs without a window, for tests. They are cancelled if it is not set.
+	std::function<FileAnswer( const std::string& title, const std::string& path, const std::vector<FileFilter>& filters )> onFileDialog;
 
 	ui::Ui& ui(){
 		return m_ui;
@@ -132,6 +141,7 @@ private:
 		bool repeat;
 		uint64_t due;
 		std::function<void()> callback;
+		bool running{}; // it may open a dialog, which runs the timers
 	};
 	enum class FileDialog { Open, Save, Folder };
 
@@ -143,7 +153,7 @@ private:
 	bool initInterface( const std::string& dataPath );
 	void runTimers();
 	int waitTime() const;
-	std::vector<std::string> fileDialog( FileDialog type, const std::string& path, const std::vector<FileFilter>& filters, bool multiple );
+	FileAnswer fileDialog( FileDialog type, const std::string& title, const std::string& path, const std::vector<FileFilter>& filters, bool multiple );
 
 	SDL_Window* m_window{};
 	void* m_metalView{};

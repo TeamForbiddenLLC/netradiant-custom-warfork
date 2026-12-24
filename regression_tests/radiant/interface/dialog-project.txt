@@ -1,0 +1,42 @@
+# the project settings: the game that is chosen tells the directory, or lets it be entered
+window 1200 900
+command Preferences
+wait 50
+press Game
+wait 50
+expect fs_game
+expect basewf
+# disabled
+press basewf
+type xx
+expect-not xx
+press Warfork
+press Custom Warfork modification
+wait 50
+expect-not basewf
+press beside fs_game
+type mymod
+grab typed main
+press OK
+wait 100
+command BuildMenuCustomize
+press Build Variables
+expect [GameName]
+expect mymod
+grab variables main
+close Build Menu
+command Preferences
+wait 50
+press Game
+wait 50
+expect mymod
+expect Custom Warfork modification
+press Custom Warfork modification
+press Warfork
+wait 50
+expect-not mymod
+press OK
+command BuildMenuCustomize
+press Build Variables
+expect-not mymod
+close Build Menu

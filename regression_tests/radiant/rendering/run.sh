@@ -12,13 +12,14 @@ shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 : "${SCRIPTS:=$here/scripts}"
 SCRIPTS=$(cd "$SCRIPTS" && pwd)
-[ $# -gt 0 ] || set -- $(cd "$SCRIPTS" && ls | sed 's/\.txt$//')
+[ $# -gt 0 ] || set -- $(cd "$SCRIPTS" && ls *.txt | sed 's/\.txt$//')
 work=$(mktemp -d "${TMPDIR:-/tmp}/radiant-script.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/engine/basewf/maps" "$work/engine/basewf/scripts"
 for pk3 in "${WARFORK_DATA:-/nonexistent}"/*.pk3; do [ ! -e "$pk3" ] || ln -s "$pk3" "$work/engine/basewf/"; done
 cp "$here/reference.map" "$work/engine/basewf/maps/"
 echo common > "$work/engine/basewf/scripts/shaderlist.txt"
+[ ! -d "$SCRIPTS/basewf" ] || cp -R "$SCRIPTS/basewf" "$work/engine/" # files the scripts need
 count=0
 for name; do
 	if [ -z "${WARFORK_DATA:-}" ] && grep -q "^# needs WARFORK_DATA" "$SCRIPTS/$name.txt"; then touch "$work/$name.skipped"; continue; fi

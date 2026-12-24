@@ -1,0 +1,34 @@
+# CSG tool: hollow, shrink and extrude with its options
+window 1200 800
+view XY 0 0 0 1
+click -32 -32 shift
+command CSGTool
+expect CSG Tool
+grab csg CSG Tool
+press csgtool_expand.png
+save grown.map
+expect-file grown.map 1 ( -80 -64 0 )
+command Undo
+save undone.map
+expect-file undone.map 0 ( -80 -64 0 )
+press csgtool_wrap.png
+save wrapped.map
+expect-file wrapped.map 9 // brush
+expect-file wrapped.map 12 common/caulk
+command Undo
+# without caulk and with the inner brush
+press csgtool_caulk.png
+press csgtool_removeinner.png
+press csgtool_diagonal.png
+save diagonal.map
+expect-file diagonal.map 10 // brush
+expect-file diagonal.map 0 common/caulk
+command Undo
+# only the selected faces, of which there are none
+press csgtool_removeinner.png
+press +faces
+press csgtool_wrap.png
+save none.map
+expect-file none.map 3 // brush
+close CSG Tool
+expect-not +faces

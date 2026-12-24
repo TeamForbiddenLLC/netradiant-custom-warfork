@@ -1,0 +1,84 @@
+# the shader of a selected face in the shader editor
+window 1200 800
+view XY 0 0 0 1
+answer-file basewf/maps/shader-editor.map
+command OpenMap
+camera -160 -160 160 -35 45
+camclick 0.5 0.5 ctrl
+click 200 -200 right
+press Open shader
+wait 100
+grab open main
+expect editortest.shader
+expect-not */
+# completion of a directive that starts so, then of its values
+key End
+key Down
+key Return
+expect */
+expect-not surfaceparm
+expect-not Additive
+type sor
+wait 50
+expect sort
+expect-not Additive
+key Tab
+wait 50
+expect Additive
+expect SeeThrough
+grab completion main
+key Down
+key Return
+wait 50
+expect-not Additive
+# page of the manual about the line
+expect general-directives.html#sort
+grab completed main
+# Escape closes the completion only
+key Return
+type cul
+wait 50
+expect cull
+key Escape
+wait 50
+expect-not cull
+key Escape
+expect editortest.shader
+# the changes are saved
+key Ctrl+S
+expect-not */
+type x
+expect */
+# not saved, and nobody to ask: stays open
+close editortest.shader
+expect */
+key Backspace
+expect-not */
+close editortest.shader
+expect-not editortest.shader
+# lines: copied, moved, removed; search
+click 200 -200 right
+press Open shader
+wait 100
+key Ctrl+D
+expect */
+key Alt+Down
+key Alt+Up
+key Ctrl+X
+wait 50
+grab lines main
+key Ctrl+Z
+key Ctrl+Z
+key Ctrl+Z
+key Ctrl+Z
+wait 50
+grab undone main
+expect-not */
+key Ctrl+F
+type cull
+wait 50
+key Return
+key F3
+expect general-directives.html#cull
+grab search main
+press Save

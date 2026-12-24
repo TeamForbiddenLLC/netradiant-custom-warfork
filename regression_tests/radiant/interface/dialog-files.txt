@@ -1,0 +1,38 @@
+# the extension is the one of the filter that was chosen; a light asks for its intensity
+window 1200 800
+view XY 0 0 0 1
+click -32 -32 shift
+answer-file first 0
+command SaveSelected
+expect-file first.map 1 // brush
+answer-file second 1
+command SaveSelected
+expect-file second.reg 1 // brush
+answer-file given.map 1
+command SaveSelected
+expect-file given.map 1 // brush
+command UnSelectSelection
+click 100 -200 right
+press New Entity
+press light
+wait 50
+expect ESC for default
+grab light main
+type 123
+key Return
+save light.map
+expect-file light.map 1 "light" "123"
+command UnSelectSelection
+click 100 -230 right
+press New Entity
+press light
+wait 50
+press Don't show this dialog until restart
+key Escape
+command UnSelectSelection
+click 100 -260 right
+press New Entity
+press light
+expect-not ESC for default
+save lights.map
+expect-file lights.map 4 "classname" "light"

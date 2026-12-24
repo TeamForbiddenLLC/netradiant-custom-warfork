@@ -37,7 +37,7 @@ int main( int argc, char* argv[] ){
 		Demo demo( shell.ui(), shell.renderer() );
 		demo.quit = [&]{ shell.quit(); };
 		demo.openFile = [&]{
-			const auto files = shell.openFiles( "", { { "Maps", "map" }, { "All files", "*" } } );
+			const auto files = shell.openFiles( "Open", "", { { "Maps", "map" }, { "All files", "*" } } );
 			demo.status = files.empty() ? "Cancelled" : files[0];
 		};
 		shell.ui().onKey = [&]( ui::Key key, bool down ){

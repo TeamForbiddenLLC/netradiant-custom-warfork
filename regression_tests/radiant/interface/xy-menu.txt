@@ -14,6 +14,9 @@ expect-not New Entity
 click 100 100 right
 press New Entity
 press light
+# the question would close the menu below
+press Don't show this dialog until restart
+key Return
 expect-not New Entity
 save light.map
 command UnSelectSelection

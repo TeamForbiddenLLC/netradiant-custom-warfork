@@ -89,8 +89,11 @@ bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOp
 			value = number;
 		}
 	}
+	const auto step = [&item, &value]( bool up ){
+		return item.step != 0 ? item.step : spinner_step( value, item.decimals, up );
+	};
 	const auto stepBy = [&]( int steps, double factor ){
-		value += steps * factor * spinner_step( value, item.decimals, steps > 0 );
+		value += steps * factor * step( steps > 0 );
 		if ( item.wrap && ( value > item.max || value < item.min ) ) {
 			value = value > item.max ? item.min : item.max;
 		}
@@ -146,7 +149,7 @@ bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOp
 		}
 	}
 	mu_layout_set_next( &mu, rect, 0 );
-	ui::spinBox( ui, name, value, { .min = item.min, .max = item.max, .step = spinner_step( value, item.decimals, !down ), .decimals = item.decimals } );
+	ui::spinBox( ui, name, value, { .min = item.min, .max = item.max, .step = step( !down ), .decimals = item.decimals } );
 	return value != before;
 }
 
@@ -180,7 +183,9 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 	case DialogItem::Combo:
 		field( { -1 } );
 		if ( enabled ) {
-			ui::combo( ui, "!value", item.index, item.options );
+			if ( ui::combo( ui, "!value", item.index, item.options ) && item.changed ) {
+				item.changed( item );
+			}
 		}
 		else{
 			std::string text = item.index >= 0 && item.index < int( item.options.size() ) ? item.options[item.index] : std::string();
@@ -226,7 +231,7 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 	}
 	case DialogItem::Text:
 		field( { -1 } );
-		ui::textField( ui, "!value", value.string, { .enabled = enabled } );
+		ui::textField( ui, "!value", value.string, { .suggestions = value.options, .enabled = enabled } );
 		break;
 	case DialogItem::Path:
 		field( { ui.px( -90 ), -1 } );

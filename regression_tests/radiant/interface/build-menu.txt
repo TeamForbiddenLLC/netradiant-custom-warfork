@@ -1,0 +1,80 @@
+window 1200 900
+command BuildMenuCustomize
+wait 50
+press Run Game
+expect [RunGame]
+# in place: a name, a command
+press double Run Game
+wait 50
+type Copy <map>
+key Return
+wait 50
+expect Copy <map>
+press double [RunGame]
+wait 50
+type cp "[MapFile]" "$RADIANT_SCRIPT_OUTPUT/built.map"
+key Return
+wait 50
+# deleted, and a new one that is given up
+press [NoAutoRun]
+key Delete
+wait 50
+expect-not NoAutoRun
+press double +
+wait 50
+type never
+key Escape
+expect-not never
+expect Build Menu
+grab customized main
+press Build Variables
+expect Constants:
+expect [MapName]
+expect makelight
+press OK
+expect-not Constants:
+# runs it, then again as the recent one
+press Build
+expect Leaktest
+expect-not Run Game
+press Copy <map>
+wait 500
+command NewMap
+command MapInfo
+expect-not info_player_deathmatch
+close Map Info
+answer-file built.map
+command OpenMap
+command MapInfo
+expect info_player_deathmatch
+close Map Info
+# the recent one with another map, which is saved first
+view XY 0 0 0 1
+answer-file other.map
+command SaveMapAs
+command InvertSelection
+command DeleteSelection
+key F5
+wait 500
+command NewMap
+answer-file built.map
+command OpenMap
+command MapInfo
+expect worldspawn
+expect-not info_player_deathmatch
+close Map Info
+# Cancel changes nothing, Reset gets the menu of the game back
+command BuildMenuCustomize
+press double Copy <map>
+type Other
+key Return
+expect Other
+press Cancel
+press Build
+expect Copy <map>
+key Escape
+command BuildMenuCustomize
+press Reset
+press Build
+expect Run Game
+expect-not Copy <map>

@@ -21,8 +21,9 @@
 ///       expect-moved X Y Z DISTANCE TOLERANCE      distance of the camera from a place
 ///       expect-idle MILLISECONDS      fails if anything asks for a frame meanwhile
 ///   key KEYS                          to the main window, e.g. Ctrl+Z
-///   press [double] [left|middle|right] [ctrl] [shift] [alt] TEXT
-///                                     mouse button on the last shown text or icon that is TEXT, or contains it
+///   press [double] [beside] [left|middle|right] [ctrl] [shift] [alt] TEXT
+///                                     mouse button on the last shown text or icon that is TEXT, or contains it;
+///                                     'beside' is right of it, for example the field of a label
 ///   type TEXT
 ///   expect TEXT                       fails unless this is shown
 ///   expect-not TEXT
@@ -30,7 +31,10 @@
 ///   close TITLE                       closes a tool window or the dialog
 ///   grab NAME [AREA]                  writes NAME.png: 'main' (default), 'camera' or 'xy'. Else fails unless AREA is shown
 ///   time VIEW COUNT                   draws 'camera' or 'xy' repeatedly, and prints the average time
+///   answer-file PATH [FILTER]         the next file dialog returns this file, as if the filter with this index was chosen.
+///                                     An existing file is searched in the directory of the script too
 ///   save PATH                         writes the map
+///   expect-file PATH COUNT TEXT       fails unless the file has this many lines that contain TEXT
 /// Paths are relative to the directory of the script's output, which is the environment variable RADIANT_SCRIPT_OUTPUT.
 
 #include "script.h"
@@ -51,6 +55,7 @@
 #include "ui/extern/stb_image_write.h"
 
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -59,6 +64,7 @@
 namespace
 {
 std::vector<std::string> g_lines;
+std::filesystem::path g_directory; ///< of the script
 std::size_t g_next;
 int g_failures;
 
@@ -362,10 +368,12 @@ bool run( const std::string& line ){
 	if ( word == "press" ) {
 		int button = ui::MouseLeft, clicks = 1;
 		uint8_t modifiers = 0;
+		bool beside = false;
 		std::string text;
 		while ( std::getline( in >> std::ws, text ) ) {
 			const std::string first = text.substr( 0, text.find( ' ' ) );
 			if ( first == "double" ) clicks = 2;
+			else if ( first == "beside" ) beside = true;
 			else if ( first == "right" ) button = ui::MouseRight;
 			else if ( first == "middle" ) button = ui::MouseMiddle;
 			else if ( first == "shift" ) modifiers |= ui::ModShift;
@@ -380,7 +388,7 @@ bool run( const std::string& line ){
 			return false;
 		}
 		ui::Event event;
-		event.x = shown->rect.x + shown->rect.w / 2;
+		event.x = shown->rect.x + ( beside ? shown->rect.w + shell().ui().px( 20 ) : shown->rect.w / 2 );
 		event.y = shown->rect.y + shown->rect.h / 2;
 		event.key.mods = modifiers;
 		event.type = ui::Event::MouseMove;
@@ -492,9 +500,42 @@ bool run( const std::string& line ){
 		processEvents( 0 );
 		return true;
 	}
+	if ( word == "answer-file" ) {
+		in >> word;
+		int filter = -1;
+		if ( !in.eof() ) {
+			in >> filter;
+		}
+		std::error_code err;
+		const std::filesystem::path own = g_directory / word;
+		shell().onFileDialog = [file = std::filesystem::exists( own, err ) ? own.string() : outputPath( word ), filter]( const std::string& title, const std::string& path, const std::vector<shell::FileFilter>& filters ){
+			fprintf( stderr, "script: file dialog '%s', %s\n", title.c_str(), path.c_str() );
+			for ( const shell::FileFilter& filter : filters )
+				fprintf( stderr, "script: filter '%s' %s\n", filter.name, filter.extensions );
+			const shell::Shell::FileAnswer answer{ { file }, filter };
+			shell().onFileDialog = {};
+			return answer;
+		};
+		return !in.fail();
+	}
 	if ( word == "save" ) {
 		in >> word;
 		return Map_SaveFile( outputPath( word ).c_str() );
+	}
+	if ( word == "expect-file" ) {
+		int count = 0;
+		in >> word >> count >> std::ws;
+		std::string text;
+		std::getline( in, text );
+		std::ifstream file( outputPath( word ) );
+		int found = 0;
+		for ( std::string line; std::getline( file, line ); )
+			found += line.find( text ) != std::string::npos;
+		if ( !file.eof() || found != count ) {
+			fprintf( stderr, "script: %s has %d lines with '%s'\n", word.c_str(), found, text.c_str() );
+			return false;
+		}
+		return true;
 	}
 	return false;
 }
@@ -536,6 +577,7 @@ bool Script_start( const char* path ){
 	if ( !file ) {
 		return false;
 	}
+	g_directory = std::filesystem::path( path ).parent_path();
 	for ( std::string line; std::getline( file, line ); )
 		if ( !line.empty() && line[0] != '#' ) {
 			g_lines.push_back( line );

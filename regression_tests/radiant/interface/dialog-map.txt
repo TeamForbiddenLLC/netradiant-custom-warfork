@@ -1,0 +1,40 @@
+# small dialogs of the map: information, search by number, prefabs with sides
+window 1200 800
+view XY 0 0 0 1
+command MapInfo
+expect Total Brushes:
+expect info_player_deathmatch
+grab info Map Info
+press Close
+expect-not Total Brushes:
+command FindBrush
+type 0
+key Tab
+type 3
+press Find
+expect-not Brush number
+command DeleteSelection
+save found.map
+expect-file found.map 3 // brush
+expect-file found.map 0 ( 64 32 0 )
+command Undo
+click -32 -32 shift
+command BrushSphere
+expect Sides:
+type 4
+key Return
+save sphere.map
+expect-file sphere.map 16 ) NULL 
+command Undo
+command BrushIcosahedron
+expect Subdivisions:
+press Truncate
+key Escape
+save same.map
+expect-file same.map 24 blx_grey
+press Help
+press About
+expect licensed under the GNU GPL.
+grab about About NetRadiant
+key Return
+expect-not Graphics Properties

@@ -746,7 +746,7 @@ static std::string g_wait_title, g_wait_text; // empty if there is no wait dialo
 
 /// \brief Shown in front of everything while the editor is busy.
 static void WaitDialog_build( ui::Ui& ui ){
-	if ( g_wait_stack.empty() ) {
+	if ( g_wait_stack.empty() || ui.modalDepth() != 0 ) { // not over a question, for example whether to install files
 		return;
 	}
 	const int width = std::max( ui.px( 240 ), std::max( ui.font().width( g_wait_text ), ui.font().width( g_wait_title ) ) + ui.px( 40 ) );

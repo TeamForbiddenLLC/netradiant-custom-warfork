@@ -81,6 +81,42 @@ int main( int argc, char* argv[] ){
 	CHECK( std::count( order.begin(), order.end(), 3 ) == 1 );
 	CHECK( builds > 0 );
 
+	{ // a repeating timer doesn't run again while its own callback handles events, for example of a dialog
+		int depth = 0, deepest = 0, calls = 0;
+		CallbackTimer nested( [&]{
+			deepest = std::max( deepest, ++depth );
+			if ( ++calls <= 2 ) {
+				for ( const auto start = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - start < std::chrono::milliseconds( 20 ); )
+					shell.processEvents();
+			}
+			--depth;
+		}, 2, true );
+		nested.start();
+		for ( const auto start = std::chrono::steady_clock::now(); calls < 4 && std::chrono::steady_clock::now() - start < std::chrono::seconds( 5 ); )
+			shell.processEvents();
+		nested.stop();
+		CHECK( deepest == 1 && calls == 4 );
+	}
+
+	{ // answers instead of file dialogs
+		std::string title, path;
+		size_t count = 0;
+		shell.onFileDialog = [&]( const std::string& t, const std::string& p, const std::vector<FileFilter>& filters ){
+			title = t;
+			path = p;
+			count = filters.size();
+			return Shell::FileAnswer{ { "/a/b.map", "/a/c.map" }, 1 };
+		};
+		const std::vector<FileFilter> filters{ { "maps", "map" }, { "regions", "reg" } };
+		int filter = -1;
+		CHECK( shell.saveFile( "Save it", "/a/", filters, &filter ) == "/a/b.map" && filter == 1 );
+		CHECK( title == "Save it" && path == "/a/" && count == 2 );
+		CHECK( shell.openFiles( "Open some", "", filters, true ).size() == 2 && title == "Open some" );
+		CHECK( shell.chooseFolder( "Where", "/" ) == "/a/b.map" && title == "Where" && count == 0 );
+		shell.onFileDialog = {};
+		CHECK( shell.saveFile( "Nobody", "", filters, &filter ).empty() && filter == -1 );
+	}
+
 	click( ui, button.x + 5, button.y + 5 );
 	shell.processEvents();
 	CHECK( clicks == 1 );

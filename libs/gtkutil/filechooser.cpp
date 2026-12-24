@@ -108,6 +108,9 @@ const char* file_dialog( bool open, const char* title, const char* path, const c
 	if ( pattern == 0 ) {
 		pattern = "*";
 	}
+	if ( title == nullptr ) {
+		title = "";
+	}
 
 	FileTypeList typelist;
 	GlobalFiletypes().getTypeList( pattern, &typelist, want_load, want_import, want_save );
@@ -144,12 +147,17 @@ const char* file_dialog( bool open, const char* title, const char* path, const c
 
 	shell::Shell& shell = shell::globalShell();
 	const std::string location = path == nullptr ? "" : path;
+	size_t chosenType = 0; // whose extension is added
 	if ( open ) {
-		const std::vector<std::string> files = shell.openFiles( location, filters );
+		const std::vector<std::string> files = shell.openFiles( title, location, filters );
 		g_file_dialog_file = files.empty() ? "" : files[0];
 	}
 	else{
-		g_file_dialog_file = shell.saveFile( location, filters );
+		int filter = -1;
+		g_file_dialog_file = shell.saveFile( title, location, filters, &filter );
+		if ( typelist.size() != 0 && filter >= 0 && filter < int( extensions.size() ) ) { // there is one filter for each type
+			chosenType = filter;
+		}
 	}
 	std::ranges::replace( g_file_dialog_file, '\\', '/' );
 
@@ -157,7 +165,7 @@ const char* file_dialog( bool open, const char* title, const char* path, const c
 	if ( !g_file_dialog_file.empty() && !string_equal( pattern, "*" ) && !masks.m_filters.empty() ) {
 		const char* chosen = path_get_extension( g_file_dialog_file.c_str() );
 		if ( string_empty( chosen ) ) {
-			g_file_dialog_file += '.' + extensions[0];
+			g_file_dialog_file += '.' + extensions[chosenType];
 		}
 		else if ( std::ranges::none_of( masks.m_filters, [chosen]( const CopiedString& filter ){ return extension_equal( chosen, path_get_extension( filter.c_str() ) ); } ) ) {
 			message_box( StringStream<64>( Quoted( chosen ), " is unsupported file type for requested operation\n" ), chosen, EMessageBoxType::Error );
@@ -168,5 +176,5 @@ const char* file_dialog( bool open, const char* title, const char* path, const c
 }
 
 std::string dir_dialog( const std::string& path ){
-	return shell::globalShell().chooseFolder( path );
+	return shell::globalShell().chooseFolder( {}, path );
 }

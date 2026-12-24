@@ -631,547 +631,515 @@ void build_commands_write( const char* filename ){
 }
 
 
-#include <QDialog>
-#include <QGridLayout>
-#include <QHBoxLayout>
-#include <QTreeWidget>
-#include <QScrollBar>
-#include <QHeaderView>
-#include <QGroupBox>
-#include <QDialogButtonBox>
-#include <QPushButton>
-#include <QLabel>
-#include <QKeyEvent>
+#include "gtkutil/menu.h"
+#include "shell/shell.h"
+#include "stream/memstream.h"
 
-
-void Build_refreshMenu( QMenu* menu );
-
-constexpr Qt::ItemFlags c_itemFlags = Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsEnabled | Qt::ItemNeverHasChildren;
-constexpr Qt::ItemFlags c_itemFlagsDraggable = c_itemFlags | Qt::ItemIsDragEnabled;
-
-inline QTreeWidgetItem* new_item( const char *text ){
-	auto *item = new QTreeWidgetItem;
-	item->setText( 0, text );
-	item->setFlags( c_itemFlagsDraggable );
-	return item;
-}
+void Build_refreshMenu( Menu* menu );
 
 constexpr char LAST_ITER_STRING[] = "+";
-inline void last_iter_append( QTreeWidget* tree ){
-	QTreeWidgetItem *item = new_item( LAST_ITER_STRING );
-	item->setFlags( c_itemFlags );
-	tree->addTopLevelItem( item );
-}
 
-
-void BSPCommandList_Construct( QTreeWidget* tree, Project& project ){
-	tree->clear();
-
-	for ( const auto& [ name, commands ] : project )
-	{
-		tree->addTopLevelItem( new_item( name.c_str() ) );
-	}
-
-	last_iter_append( tree );
-}
-
-struct ProjectList
+/// \brief List whose rows are edited in place. The last row adds a new one.
+class EditableList
 {
+	int m_edited{ -1 };
+	bool m_focusEditor{};
+	std::string m_text;
+	int m_pressed{ -1 }; ///< row that may be dragged
+	int m_pressedX{}, m_pressedY{};
+	bool m_copyDragged{};
+	int m_target{ -1 }; ///< the dragged row goes in front of this one
+
+	void startEditing( ui::Ui& ui, const std::string& text ){
+		m_edited = selected;
+		m_focusEditor = true;
+		m_text = text;
+		ui.requestRedraw();
+	}
+public:
+	int selected{ -1 };
+
+	virtual ~EditableList() = default;
+	/// \brief Number of rows without the last one.
+	virtual int count() const = 0;
+	virtual std::string text( int row ) const = 0;
+	/// \brief \p row was edited; it is count() for a new one.
+	virtual void edited( int row, const char* text ) = 0;
+	/// \brief Moves or copies the row \p from in front of the row \p to.
+	virtual void dropped( int from, int to, bool copy ) = 0;
+	virtual void remove( int row ) = 0;
+	virtual void copy( int row ) = 0;
+	/// \brief Inserts what was copied in front of \p row.
+	/// \return false if nothing was copied
+	virtual bool paste( int row ) = 0;
+
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ){
+		const int rows = count() + 1;
+		const int rowHeight = ui.px( 20 ), padding = ui.px( 5 );
+		selected = std::min( selected, rows - 1 );
+		int width = 0;
+		for ( int i = 0; i < rows - 1; ++i )
+			width = std::max( width, ui.font().width( text( i ) ) + padding * 2 );
+
+		int finished = -1; // rows must not change while they are drawn
+		bool dropAllowed = false;
+		const ui::ListEvent event = ui::list( ui, name, rect, rows, selected, [&]( const ui::ListRow& row ){
+			if ( row.index == m_edited ) {
+				if ( std::exchange( m_focusEditor, false ) ) {
+					ui.field.focusNext = true;
+				}
+				if ( ui::textFieldRaw( ui, ui.id( "!edit" ), row.rect, m_text, {} ) & ui::Finished ) {
+					finished = m_edited;
+				}
+				return;
+			}
+			ui.drawText( { row.rect.x + padding, row.rect.y, row.rect.w - padding * 2, row.rect.h }, row.index < rows - 1 ? text( row.index ) : LAST_ITER_STRING, ui.theme().text );
+			if ( row.index == m_target ) {
+				ui.drawRect( { row.rect.x, row.rect.y, row.rect.w, ui.px( 2 ) }, ui.theme().accent );
+				dropAllowed = true;
+			}
+		}, 0, width );
+
+		if ( event.clicked >= 0 && event.button == ui::MouseLeft && event.clicks == 1 && event.clicked < rows - 1 ) {
+			m_pressed = event.clicked;
+			m_pressedX = ui.mouseX();
+			m_pressedY = ui.mouseY();
+			m_copyDragged = ui.modifiers() == ui::ModCtrl;
+		}
+		if ( event.clicked >= 0 && event.clicked != m_edited && event.clicks == 2 ) {
+			m_pressed = -1;
+			startEditing( ui, text( event.clicked ) );
+		}
+		drag( ui, event, rowHeight, dropAllowed );
+
+		if ( finished >= 0 ) {
+			m_edited = -1;
+			finish( finished );
+			ui.requestRedraw();
+		}
+		else if ( event.focused && m_edited < 0 && selected >= 0 ) {
+			if ( ui.keyPressed( { ui::KeyF1 + 1 } ) ) {
+				startEditing( ui, text( selected ) );
+			}
+			else if ( ui.keyPressed( { ui::KeyDelete } ) && selected < count() ) {
+				remove( selected );
+			}
+			else if ( ui.keyPressed( { 'C', ui::ModCtrl } ) && selected < count() ) {
+				copy( selected );
+			}
+			else if ( ui.keyPressed( { 'V', ui::ModCtrl } ) && paste( selected ) ) {
+				++selected; // stays at the same one
+			}
+		}
+	}
+private:
+	void finish( int row ){
+		const int before = count();
+		const bool isNew = row == before;
+		if ( isNew ? m_text.empty() || m_text == LAST_ITER_STRING : m_text == text( row ) ) {
+			return;
+		}
+		edited( row, m_text.c_str() );
+		if ( count() < before && selected > row ) { // was deleted
+			--selected;
+		}
+	}
+	void drag( ui::Ui& ui, const ui::ListEvent& event, int rowHeight, bool dropAllowed ){
+		if ( m_pressed < 0 ) {
+			return;
+		}
+		if ( ui.mu().mouse_down == 0 ) {
+			const int from = std::exchange( m_pressed, -1 ), to = std::exchange( m_target, -1 );
+			if ( dropAllowed && ( m_copyDragged || ( to != from && to != from + 1 ) ) ) {
+				dropped( from, to, m_copyDragged );
+				selected = to > from && !m_copyDragged ? to - 1 : to;
+			}
+			ui.requestRedraw();
+			return;
+		}
+		if ( m_target < 0 && std::abs( ui.mouseX() - m_pressedX ) + std::abs( ui.mouseY() - m_pressedY ) <= ui.px( 6 ) ) {
+			return;
+		}
+		// rows are at a multiple of the height from the one that was pressed
+		const int target = m_pressed + int( std::floor( float( ui.mouseY() - m_pressedY ) / rowHeight + .5f ) );
+		const int wanted = target >= m_pressed ? target + ( target != m_pressed ) : target;
+		m_target = wanted >= 0 && wanted <= count() ? wanted : -2; // not below the last row
+		ui.requestRedraw();
+	}
+};
+
+class ProjectList final : public EditableList
+{
+	BuildPair m_copied;
+public:
 	Project& m_project;
-	QTreeWidget* m_buildView;
 	bool m_changed{};
 	ProjectList( Project& project ) : m_project( project ){
 	}
+	int count() const override {
+		return int( m_project.size() );
+	}
+	std::string text( int row ) const override {
+		return row < count() ? Project_find( m_project, row )->first.c_str() : LAST_ITER_STRING;
+	}
+	Build* build(){
+		const auto i = selected < 0 ? m_project.end() : Project_find( m_project, selected );
+		return i != m_project.end() ? &i->second : nullptr;
+	}
+	void edited( int row, const char* text ) override {
+		Project::iterator i = Project_find( m_project, row );
+		if ( i == m_project.end() ) { // add new
+			m_project.push_back( Project::value_type( text, Build() ) );
+		}
+		else if ( string_empty( text ) ) { // empty = delete
+			m_project.erase( i );
+		}
+		else
+		{
+			i->first = text;
+		}
+		changed();
+	}
+	void dropped( int from, int to, bool copy ) override {
+		const auto source = Project_find( m_project, from ), target = Project_find( m_project, to );
+		if ( copy ) {
+			m_project.insert( target, *source );
+		}
+		else{
+			m_project.splice( target, m_project, source );
+		}
+		changed();
+	}
+	void remove( int row ) override {
+		m_project.erase( Project_find( m_project, row ) );
+		changed();
+	}
+	void copy( int row ) override {
+		m_copied = *Project_find( m_project, row );
+	}
+	bool paste( int row ) override {
+		if ( m_copied.first.empty() ) {
+			return false;
+		}
+		m_project.insert( Project_find( m_project, row ), m_copied );
+		changed();
+		return true;
+	}
+private:
+	void changed(){
+		m_changed = true;
+		Build_refreshMenu( g_bsp_menu );
+	}
 };
 
-void project_cell_edited( QTreeWidgetItem *item, ProjectList& projectList ){
-	Project& project = projectList.m_project;
-	const auto new_text = item->text( 0 ).toLatin1();
-
-	Project::iterator i = Project_find( project, item->treeWidget()->indexOfTopLevelItem( item ) );
-	if ( i != project.end() ) { // edit
-		projectList.m_changed = true;
-		if ( new_text.isEmpty() ) { // empty = delete
-			project.erase( i );
-			delete item;
+class CommandList final : public EditableList
+{
+	BuildCommand m_copied;
+public:
+	Build* m_build{}; ///< of the selected menu item
+	int count() const override {
+		return int( m_build->size() );
+	}
+	std::string text( int row ) const override {
+		return row < count() ? Build_find( *m_build, row )->c_str() : LAST_ITER_STRING;
+	}
+	void edited( int row, const char* text ) override {
+		Build::iterator i = Build_find( *m_build, row );
+		if ( i == m_build->end() ) { // add new
+			m_build->push_back( VariableString( text ) );
+		}
+		else if ( string_empty( text ) ) { // empty = delete
+			m_build->erase( i );
 		}
 		else
 		{
-			i->first = new_text.constData();
+			i->setString( text );
 		}
+		changed();
 	}
-	else if ( !new_text.isEmpty() && !string_equal( new_text, LAST_ITER_STRING ) ) { // add new
-		projectList.m_changed = true;
-		project.push_back( Project::value_type( new_text.constData(), Build() ) );
-
-		item->setFlags( c_itemFlagsDraggable ); // note: calls this function again with upper condition
-		last_iter_append( projectList.m_buildView );
-		//refresh command field
-		item->treeWidget()->currentItemChanged( item, nullptr );
-	}
-
-	Build_refreshMenu( g_bsp_menu );
-}
-
-
-Build* g_current_build = 0;
-
-void project_selection_changed( QTreeWidgetItem* buildItem, QTreeWidget* cmdTree ){
-	Project& project = g_build_project;
-
-	cmdTree->clear();
-
-	if ( buildItem != nullptr ) {
-		Project::iterator x = Project_find( project, buildItem->treeWidget()->indexOfTopLevelItem( buildItem ) );
-
-		if ( x != project.end() ) {
-			Build& build = ( *x ).second;
-			g_current_build = &build;
-
-			for ( const BuildCommand& cmd : build )
-			{
-				cmdTree->addTopLevelItem( new_item( cmd.c_str() ) );
-			}
-			last_iter_append( cmdTree );
+	void dropped( int from, int to, bool copy ) override {
+		const auto source = Build_find( *m_build, from ), target = Build_find( *m_build, to );
+		if ( copy ) {
+			m_build->insert( target, *source );
 		}
-		else
-		{
-			g_current_build = 0;
+		else{
+			m_build->splice( target, *m_build, source );
 		}
+		changed();
 	}
-	else
+	void remove( int row ) override {
+		m_build->erase( Build_find( *m_build, row ) );
+		changed();
+	}
+	void copy( int row ) override {
+		m_copied = *Build_find( *m_build, row );
+	}
+	bool paste( int row ) override {
+		if ( string_empty( m_copied.c_str() ) ) {
+			return false;
+		}
+		m_build->insert( Build_find( *m_build, row ), m_copied );
+		changed();
+		return true;
+	}
+private:
+	void changed(){
+		g_build_changed = true;
+		Build_refreshMenu( g_bsp_menu );
+	}
+};
+
+/// \brief Tables of the variables that commands can use.
+class VariablesView
+{
+	struct Variable
 	{
-		g_current_build = 0;
+		std::string name, value;
+	};
+	std::vector<Variable> m_constants, m_tools; // evaluated
+	int m_selectedConstant{ -1 }, m_selectedTool{ -1 };
+	int m_copied{ -1 };
+	shell::CallbackTimer m_copiedTimer{ [this]{ m_copied = -1; shell::globalShell().ui().requestRedraw(); }, 666 };
+	int m_edited{ -1 }, m_editedColumn{};
+	bool m_focusEditor{};
+	std::string m_text;
+public:
+	void update(){
+		m_constants.clear();
+		m_tools.clear();
+		build_init_variables();
+		for ( const auto& [ name, value ] : g_build_variables )
+			m_constants.push_back( { StringStream( '[', name, ']' ).c_str(), value.c_str() } );
+		build_init_tools();
+		for ( const auto& [ name, tool ] : g_build_tools )
+			m_tools.push_back( { name.c_str(), g_build_variables[name].c_str() } );
+		build_clear_variables();
 	}
-}
-
-void commands_cell_edited( QTreeWidgetItem *item ){
-	if ( g_current_build == 0 ) {
-		return;
+	int height( ui::Ui& ui ) const {
+		return ui.rowHeight() * 2 + ui.px( 20 ) * int( m_constants.size() + m_tools.size() + 1 ) + ui.px( 6 );
 	}
-	Build& build = *g_current_build;
-	const auto new_text = item->text( 0 ).toLatin1();
-
-	Build::iterator i = Build_find( build, item->treeWidget()->indexOfTopLevelItem( item ) );
-	if ( i != build.end() ) { // edit
-		g_build_changed = true;
-		if ( new_text.isEmpty() ) { // empty = delete
-			build.erase( i );
-			delete item;
+	void build( ui::Ui& ui, ui::Rect rect ){
+		const int available = rect.h - ui.rowHeight() * 2;
+		const int constantsHeight = std::min( ui.px( 20 ) * int( m_constants.size() ), available / 2 );
+		int nameWidth = ui.px( 80 );
+		for ( const auto* list : { &m_constants, &m_tools } )
+			for ( const Variable& variable : *list )
+				nameWidth = std::max( nameWidth, ui.font().width( variable.name ) + ui.px( 30 ) );
+		ui.drawText( ui::cutTop( rect, ui.rowHeight() ), "Constants:", ui.theme().text );
+		buildConstants( ui, ui::cutTop( rect, constantsHeight ), nameWidth );
+		ui.drawText( ui::cutTop( rect, ui.rowHeight() ), "Editables:", ui.theme().text );
+		buildTools( ui, rect, nameWidth );
+	}
+private:
+	static int width( ui::Ui& ui, const std::vector<Variable>& variables, int nameWidth ){
+		int width = 0;
+		for ( const Variable& variable : variables )
+			width = std::max( width, ui.font().width( variable.value ) );
+		return nameWidth + width + ui.px( 10 );
+	}
+	void buildConstants( ui::Ui& ui, const ui::Rect& rect, int nameWidth ){
+		const ui::ListEvent event = ui::list( ui, "!constants", rect, int( m_constants.size() ), m_selectedConstant, [&]( const ui::ListRow& row ){
+			ui::Rect place = row.rect;
+			ui::Rect name = ui::cutLeft( place, nameWidth );
+			ui.drawIcon( ui::cutLeft( name, ui.px( 22 ) ), "copy.png", ui.px( 16 ) );
+			ui.drawText( name, m_constants[row.index].name, ui.theme().text );
+			ui.drawText( place, row.index == m_copied ? "Copied to clipboard." : m_constants[row.index].value, row.index == m_copied ? ui.theme().accent : ui.theme().text );
+		}, 0, width( ui, m_constants, nameWidth ) );
+		if ( event.clicked >= 0 && event.button == ui::MouseLeft && event.x < nameWidth ) {
+			ui.clipboard.set( m_constants[event.clicked].name );
+			m_copied = event.clicked;
+			m_copiedTimer.start();
 		}
-		else
+	}
+	void buildTools( ui::Ui& ui, const ui::Rect& rect, int nameWidth ){
+		const int count = int( m_tools.size() );
+		bool finished = false;
+		const ui::ListEvent event = ui::list( ui, "!editables", rect, count + 1, m_selectedTool, [&]( const ui::ListRow& row ){
+			ui::Rect value = row.rect;
+			ui::Rect name = ui::cutLeft( value, nameWidth );
+			const auto cell = [&]( const ui::Rect& cell, int column, const std::string& text ){
+				if ( row.index != m_edited || column != m_editedColumn ) {
+					ui.drawText( { cell.x + ui.px( 5 ), cell.y, cell.w - ui.px( 5 ), cell.h }, text, ui.theme().text );
+					return;
+				}
+				if ( std::exchange( m_focusEditor, false ) ) {
+					ui.field.focusNext = true;
+				}
+				finished |= ( ui::textFieldRaw( ui, ui.id( "!edit" ), cell, m_text, {} ) & ui::Finished ) != 0;
+			};
+			cell( name, 0, row.index < count ? m_tools[row.index].name : LAST_ITER_STRING );
+			value.w = std::min( value.w, std::max( ui.px( 80 ), rect.x + rect.w - value.x ) ); // the visible part, for the field
+			if ( row.index != m_edited ) {
+				value.w = row.rect.x + row.rect.w - value.x;
+			}
+			cell( value, 1, row.index < count ? m_tools[row.index].value : std::string() );
+		}, 0, width( ui, m_tools, nameWidth ) );
+		if ( finished ) {
+			const int row = std::exchange( m_edited, -1 );
+			if ( m_editedColumn == 0 ) {
+				nameEdited( row );
+			}
+			else{
+				valueEdited( row );
+			}
+			ui.requestRedraw();
+		}
+		else if ( m_edited < 0 ) {
+			const bool key = event.focused && m_selectedTool >= 0 && ui.keyPressed( { ui::KeyF1 + 1 } );
+			if ( key || ( event.clicked >= 0 && event.clicks == 2 ) ) {
+				const int column = event.button != 0 && event.x >= nameWidth;
+				if ( m_selectedTool < count || column == 0 ) { // the last row has no value
+					m_edited = m_selectedTool;
+					m_editedColumn = column;
+					m_focusEditor = true;
+					m_text = m_selectedTool == count ? LAST_ITER_STRING : column == 0 ? m_tools[m_selectedTool].name : source( m_tools[m_selectedTool].name.c_str() );
+					ui.requestRedraw();
+				}
+			}
+		}
+	}
+	/// \brief The value as XML.
+	static std::string source( const char* name ){
+		StringOutputStream stream( 256 );
 		{
-			i->setString( new_text );
+			XMLStreamWriter writer( stream ); // destructor dumps to stream
+			g_build_tools[name].exportXML( writer );
 		}
+		return strchr( stream, '>' ) + 1; // skip xml header
 	}
-	else if ( !new_text.isEmpty() && !string_equal( new_text, LAST_ITER_STRING ) ) { // add new
-		g_build_changed = true;
-		build.push_back( VariableString( new_text ) );
-
-		item->setFlags( c_itemFlagsDraggable ); // note: calls this function again with upper condition
-		last_iter_append( item->treeWidget() );
-	}
-
-	Build_refreshMenu( g_bsp_menu );
-}
-
-class QTreeWidget_drag : public QTreeWidget
-{
-public:
-	QTreeWidget_drag(){
-		setColumnCount( 1 );
-		setUniformRowHeights( true ); // optimization
-		setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents ); // scroll area will inherit column size
-		header()->setStretchLastSection( false ); // non greedy column sizing
-		header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents ); // no text elision
-		setHeaderHidden( true );
-		setRootIsDecorated( false );
-		setDragDropMode( QAbstractItemView::DragDropMode::InternalMove );
-	}
-protected:
-	void mousePressEvent( QMouseEvent* event ) override {
-		setDragDropMode( event->modifiers() == Qt::KeyboardModifier::ControlModifier
-		                 ? QAbstractItemView::DragDropMode::DragDrop
-		                 : QAbstractItemView::DragDropMode::InternalMove );
-
-		event->setModifiers( Qt::KeyboardModifier::NoModifier ); // allows to start drag of selected item too
-
-		QTreeWidget::mousePressEvent( event );
-	}
-
-	bool positionBelowLast( const QPoint& pos ) const {
-		const QModelIndex index = indexAt( pos );
-		return !index.isValid() || // root
-		      ( index.row() + 1 == topLevelItemCount() && pos.y() > visualRect( index ).center().y() ); // last item
-	}
-	void dragMoveEvent( QDragMoveEvent* event ) override {
-		if( positionBelowLast( event->pos() ) ){
-			event->ignore();
+	void nameEdited( int row ){
+		if ( m_text == LAST_ITER_STRING || g_build_tools.contains( m_text.c_str() ) ) { // nothing new
 			return;
 		}
-		QTreeWidget::dragMoveEvent( event );
+		if ( row == int( m_tools.size() ) ) {   // new tool
+			g_build_tools[ m_text.c_str() ]; // insert
+		}
+		else{ // new name
+			auto tool = g_build_tools.extract( m_tools[row].name.c_str() );
+			tool.key() = m_text.c_str();
+			g_build_tools.insert( std::move( tool ) );
+		}
+		g_tools_changed = true;
+		update();
+		m_selectedTool = int( std::ranges::find( m_tools, m_text, &Variable::name ) - m_tools.begin() );
 	}
-	bool m_drop = false;
-	void dropEvent( QDropEvent* event ) override {
-		if( positionBelowLast( event->pos() ) ){
-			event->ignore();
+	void valueEdited( int row ){
+		const char* name = m_tools[row].name.c_str();
+		if ( m_text == source( name ) ) {
 			return;
 		}
-		ASSERT_MESSAGE( !m_drop, "dropEvent() without rowsInserted()" );
-		m_drop = true;
-		QTreeWidget::dropEvent( event );
+		const std::string text = "<var name=\"DUMMY\">" + m_text + "</var>";
+		BufferInputStream projectLine( text.c_str(), text.size() );
+		XMLStreamParser parser( projectLine );
+		Project project;
+		Tools tools;
+		struct Constructor final : ProjectXMLConstructor
+		{
+			using ProjectXMLConstructor::ProjectXMLConstructor;
+			bool complete{};
+			void popElement( const char* name ) override {
+				ProjectXMLConstructor::popElement( name );
+				complete = true;
+			}
+		} constructor( project, tools );
+		XMLParser importer( constructor );
+
+		parser.exportXML( importer );
+
+		if ( !constructor.complete ) {
+			globalErrorStream() << "build variable " << Quoted( name ) << " was not changed: the text is not valid XML\n";
+			return;
+		}
+		g_build_tools[name] = std::move( tools.begin()->second );
+		g_tools_changed = true;
+		update();
 	}
 };
 
-class QTreeWidget_project : public QTreeWidget_drag
-{
-	ProjectList& m_projectList;
-	BuildPair m_buildpair_copied;
-	Project::iterator m_buildpair_dragged;
-public:
-	QTreeWidget_project( ProjectList& projectList ) : m_projectList( projectList ){
-	}
-protected:
-	void startDrag( Qt::DropActions supportedActions ) override {
-		m_buildpair_dragged = Project_find( m_projectList.m_project, indexOfTopLevelItem( currentItem() ) );
-		QTreeWidget::startDrag( supportedActions );
-	}
-	void rowsInserted( const QModelIndex& parent, int start, int end ) override {
-		if( std::exchange( m_drop, false ) ){ // insertion source is drop
-			auto& list = m_projectList.m_project;
-			if( dragDropMode() == QAbstractItemView::DragDropMode::InternalMove ){
-				// move to the end of list 1st, so that resulting 'start' index can be used correctly, when moving inside a list farther
-				list.splice( list.cend(), list, m_buildpair_dragged );
-				list.splice( std::next( list.cbegin(), start ), list, --list.cend() );
-			} // note: copy drop emits itemChanged() signal after this function; here text is yet empty
-			else if( dragDropMode() == QAbstractItemView::DragDropMode::DragDrop ){
-				list.insert( std::next( list.cbegin(), start ), *m_buildpair_dragged );
-				// fix item flags, copied item has Qt::ItemIsDropEnabled
-				blockSignals( true ); // block itemChanged() with empty text
-				topLevelItem( start )->setFlags( c_itemFlagsDraggable );
-				blockSignals( false );
-			}
-			m_projectList.m_changed = true;
-			Build_refreshMenu( g_bsp_menu );
-		}
-
-		QTreeWidget::rowsInserted( parent, start, end );
-	}
-	void keyPressEvent( QKeyEvent *event ) override {
-		if( QTreeWidgetItem *item = currentItem() ){
-			Project& project = m_projectList.m_project;
-			Project::iterator x = Project_find( project, indexOfTopLevelItem( item ) );
-			if ( event->matches( QKeySequence::StandardKey::Delete ) && x != project.end() ) {
-				m_projectList.m_changed = true;
-				project.erase( x );
-				Build_refreshMenu( g_bsp_menu );
-
-				const int id = indexOfTopLevelItem( item );
-				delete item;
-				currentItemChanged( topLevelItem( id ), nullptr ); //refresh command field
-			}
-			else if ( event->matches( QKeySequence::StandardKey::Copy ) && x != project.end() ) {
-				m_buildpair_copied = ( *x );
-			}
-			else if ( event->matches( QKeySequence::StandardKey::Paste ) && !m_buildpair_copied.first.empty() ) {
-				m_projectList.m_changed = true;
-				project.insert( x, m_buildpair_copied );
-				Build_refreshMenu( g_bsp_menu );
-
-				insertTopLevelItem( indexOfTopLevelItem( item ), new_item( m_buildpair_copied.first.c_str() ) );
-			}
-		}
-
-		QTreeWidget::keyPressEvent( event );
-	}
-};
-
-class QTreeWidget_commands : public QTreeWidget_drag
-{
-	BuildCommand m_buildcommand_copied;
-	Build::iterator m_buildcommand_dragged;
-protected:
-	void startDrag( Qt::DropActions supportedActions ) override {
-		ASSERT_NOTNULL( g_current_build );
-		m_buildcommand_dragged = Build_find( *g_current_build, indexOfTopLevelItem( currentItem() ) );
-		QTreeWidget::startDrag( supportedActions );
-	}
-	void rowsInserted( const QModelIndex& parent, int start, int end ) override {
-		setFixedHeight( sizeHintForRow( 0 ) * std::max( topLevelItemCount(), 4 ) // custom height management
-			+ horizontalScrollBar()->sizeHint().height() + frameWidth() * 2 );
-
-		if( std::exchange( m_drop, false ) ){ // insertion source is drop
-			ASSERT_NOTNULL( g_current_build );
-			Build& list = *g_current_build;
-			if( dragDropMode() == QAbstractItemView::DragDropMode::InternalMove ){
-				// move to the end of list 1st, so that resulting 'start' index can be used correctly, when moving inside a list farther
-				list.splice( list.cend(), list, m_buildcommand_dragged );
-				list.splice( std::next( list.cbegin(), start ), list, --list.cend() );
-			} // note: copy drop emits itemChanged() signal after this function; here text is yet empty
-			else if( dragDropMode() == QAbstractItemView::DragDropMode::DragDrop ){
-				list.insert( std::next( list.cbegin(), start ), *m_buildcommand_dragged );
-				// fix item flags, copied item has Qt::ItemIsDropEnabled
-				blockSignals( true ); // block itemChanged() with empty text
-				topLevelItem( start )->setFlags( c_itemFlagsDraggable );
-				blockSignals( false );
-			}
-			g_build_changed = true;
-		}
-
-		QTreeWidget::rowsInserted( parent, start, end );
-	}
-	void keyPressEvent( QKeyEvent *event ) override {
-		if( g_current_build != nullptr ) {
-			Build& build = *g_current_build;
-			if( QTreeWidgetItem *item = currentItem() ){
-				Build::iterator x = Build_find( build, indexOfTopLevelItem( item ) );
-				if ( event->matches( QKeySequence::StandardKey::Delete ) && x != build.end() ) {
-					g_build_changed = true;
-					build.erase( x );
-					delete item;
-				}
-				else if ( event->matches( QKeySequence::StandardKey::Copy ) && x != build.end() ) {
-					m_buildcommand_copied = ( *x );
-				}
-				else if ( event->matches( QKeySequence::StandardKey::Paste ) && !string_empty( m_buildcommand_copied.c_str() ) ) {
-					g_build_changed = true;
-					build.insert( x, m_buildcommand_copied );
-					insertTopLevelItem( indexOfTopLevelItem( item ), new_item( m_buildcommand_copied.c_str() ) );
-				}
-			}
-		}
-
-		QTreeWidget::keyPressEvent( event );
-	}
-};
-
-#include "gtkutil/guisettings.h"
-#include <QTableWidget>
-#include <QStyledItemDelegate>
-#include <QLineEdit>
-#include <QApplication>
-#include <QClipboard>
-#include <QToolTip>
-#include "stream/memstream.h"
-#include "gtkutil/image.h"
-
-class CustomDelegate0 : public QStyledItemDelegate
-{
-public:
-	void setModelData( QWidget *editor, QAbstractItemModel *model, const QModelIndex &index ) const override {
-		if ( QLineEdit *lineEdit = qobject_cast<QLineEdit*>( editor  ) ) {
-			const auto text = lineEdit->text().toLatin1();
-			if( text != LAST_ITER_STRING && !g_build_tools.contains( text.constData() ) ){ // somethig new
-				const auto oldtext = index.data().toString().toLatin1();
-				if( oldtext == LAST_ITER_STRING ){   // new tool
-					g_build_tools[ text.constData() ]; // insert
-					g_tools_changed = true;
-					model->setData( index, lineEdit->text(), Qt::ItemDataRole::DisplayRole );
-					// add new last row
-					model->insertRow( model->rowCount() );
-					model->setData( model->index( model->rowCount() - 1, 0 ), LAST_ITER_STRING, Qt::ItemDataRole::DisplayRole );
-				}
-				else{ // new name
-					auto tool = g_build_tools.extract( oldtext.constData() );
-					tool.key() = text.constData();
-					g_build_tools.insert( std::move( tool ) );
-					g_tools_changed = true;
-					model->setData( index, lineEdit->text(), Qt::ItemDataRole::DisplayRole );
-				}
-			}
-		}
-	}
-};
-
-// Custom delegate to handle different display and edit text
-class CustomDelegate1 : public QStyledItemDelegate
-{
-public:
-	QWidget* createEditor( QWidget *parent, const QStyleOptionViewItem& option, const QModelIndex& index ) const override {
-		return index.siblingAtColumn( 0 ).data().toString() == LAST_ITER_STRING
-		       ? nullptr // disable editing of special field
-		       : QStyledItemDelegate::createEditor( parent, option, index );
-	}
-	// Set the editor's data (xml from Qt::UserRole)
-	void setEditorData( QWidget *editor, const QModelIndex &index ) const override {
-		if ( QLineEdit *lineEdit = qobject_cast<QLineEdit*>( editor ) ) {
-			lineEdit->setText( index.data( Qt::ItemDataRole::UserRole ).toString() );
-		}
-	}
-	// Save the edited data back to Qt::UserRole and update Qt::DisplayRole
-	void setModelData( QWidget *editor, QAbstractItemModel *model, const QModelIndex &index ) const override {
-		if ( QLineEdit *lineEdit = qobject_cast<QLineEdit*>( editor ) ) {
-			model->setData( index, lineEdit->text(), Qt::ItemDataRole::UserRole );
-			// Optionally update display text based on edit text
-			const auto text = ( "<var name=\"DUMMY\">" + lineEdit->text() + "</var>" ).toLatin1();
-			BufferInputStream projectLine( text, text.length() );
-			XMLStreamParser parser( projectLine );
-			Project project;
-			Tools tools;
-			ProjectXMLConstructor constructor( project, tools );
-			XMLParser importer( constructor );
-
-			parser.exportXML( importer );
-
-			build_init_variables();
-			const auto thisname = index.siblingAtColumn( 0 ).data().toString().toLatin1();
-			for ( const auto& [ name, tool ] : g_build_tools )
-			{
-				if( string_equal( name.c_str(), thisname.constData() ) ) // preceding tools are usable inside current one
-					break;
-				build_set_variable( name.c_str(), tool.evaluate().c_str() );
-			}
-
-			Tool& newtool = tools.begin()->second;
-			model->setData( index, newtool.evaluate().c_str(), Qt::ItemDataRole::DisplayRole );
-			g_build_tools[ thisname.constData() ] = std::move( newtool );
-			g_tools_changed = true;
-			build_clear_variables();
-		}
-	}
-};
-
+/// \return as if the button of a message box was pressed; eIDCANCEL if closed
 EMessageBoxReturn BuildMenuDialog_construct( ProjectList& projectList ){
-	static auto [dialog, rootLayout] = [](){
-		auto *dialog = new QDialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-		dialog->setWindowTitle( "Build Menu" );
-		g_guiSettings.addWindow( dialog, "BuildMenu/geometry", 700, 500 );
-		auto *rootLayout = new QHBoxLayout( dialog );
-		rootLayout->setContentsMargins( 0, 0, 0, 0 );
-		return std::pair( dialog, rootLayout );
-	}();
+	EMessageBoxReturn ret = eIDCANCEL;
+	bool open = true;
+	CommandList commandList;
+	VariablesView variables;
+	variables.update();
+	bool showVariables = false;
 
-	auto *container = new QWidget; // use container widget to easily remove window content
-	rootLayout->addWidget( container );
+	shell::globalShell().ui().runModal( [&, last = -1]( ) mutable {
+		ui::Ui& ui = shell::globalShell().ui();
+		const auto close = [&]( EMessageBoxReturn result ){
+			ret = result;
+			open = false;
+		};
+		ui::beginDialog( ui, "Build Menu", 700, showVariables ? 760 : 500 );
+		ui::Rect area = ui::inset( mu_get_current_container( &ui.mu() )->body, ui.px( 8 ) );
+		ui::Rect buttons = ui::cutRight( area, ui.px( 80 ) );
+		ui::cutRight( area, ui.px( 10 ) );
 
-	{
-		auto *grid = new QGridLayout( container );
-		{
-			auto *buttons = new QDialogButtonBox;
-			buttons->setOrientation( Qt::Orientation::Vertical );
-			// rejection via dialog means will return DialogCode::Rejected (0), eID* > 0
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Ok ),
-								&QAbstractButton::clicked, [dialog = dialog](){ dialog->done( eIDOK ); } );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ),
-								&QAbstractButton::clicked, dialog, &QDialog::reject );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Reset ),
-								&QAbstractButton::clicked, [dialog = dialog](){ dialog->done( eIDNO ); } );
-			buttons->button( QDialogButtonBox::StandardButton::Reset )->setToolTip( "Reset to editor start state" );
-			grid->addWidget( buttons, 0, 1 );
+		commandList.m_build = projectList.build();
+		// from the bottom to the top
+		const int spacing = ui.px( 6 );
+		const int commandsHeight = ui.px( 20 ) * std::clamp( commandList.m_build != nullptr ? commandList.count() + 1 : 0, 4, 10 ) + ui.px( 12 );
+		ui::Rect variablesRect{};
+		if ( showVariables ) {
+			variablesRect = ui::cutBottom( area, std::clamp( variables.height( ui ), 0, std::max( 0, area.h - commandsHeight - ui.rowHeight() * 3 - spacing * 2 - ui.px( 100 ) ) ) );
 		}
-		QTreeWidget* buildView = nullptr;
-		{
-			auto *frame = new QGroupBox( "Build menu" );
-			grid->addWidget( frame, 0, 0 );
-			grid->setRowStretch( 0, 1 );
-			{
-				auto *tree = projectList.m_buildView = buildView = new QTreeWidget_project( projectList );
-				tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-				( new QHBoxLayout( frame ) )->addWidget( tree );
+		const ui::Rect check = ui::cutBottom( area, ui.rowHeight() );
+		ui::cutBottom( area, spacing );
+		const ui::Rect commands = ui::cutBottom( area, commandsHeight );
+		const ui::Rect commandsTitle = ui::cutBottom( area, ui.rowHeight() );
+		ui::cutBottom( area, spacing );
 
-				QObject::connect( tree, &QTreeWidget::itemChanged, [&projectList]( QTreeWidgetItem *item, int column ){
-					project_cell_edited( item, projectList );
-				} );
-			}
+		ui.drawText( ui::cutTop( area, ui.rowHeight() ), "Build menu", ui.theme().text );
+		projectList.EditableList::build( ui, "!builds", area );
+		commandList.m_build = projectList.build(); // the list may have changed
+		if ( last != projectList.selected ) {
+			last = projectList.selected;
+			commandList.selected = -1;
 		}
-		{
-			auto *frame = new QGroupBox( "Commandline" );
-			grid->addWidget( frame, 1, 0 );
-			{
-				auto *tree = new QTreeWidget_commands;
-				tree->setVerticalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-				( new QHBoxLayout( frame ) )->addWidget( tree );
-
-				QObject::connect( tree, &QTreeWidget::itemChanged, []( QTreeWidgetItem *item, int column ){
-					commands_cell_edited( item );
-				} );
-				QObject::connect( buildView, &QTreeWidget::currentItemChanged, [tree]( QTreeWidgetItem *current, QTreeWidgetItem *previous ){
-					project_selection_changed( current, tree );
-				} );
-			}
+		ui.drawText( commandsTitle, "Commandline", ui.theme().text );
+		if ( commandList.m_build != nullptr ) {
+			commandList.build( ui, "!commands", commands );
 		}
-		{
-			auto *expander = new QGroupBox( "Build Variables" );
-			expander->setFlat( true );
-			expander->setCheckable( true );
-			expander->setChecked( false );
-			grid->addWidget( expander, 2, 0 );
-
-			auto *containerWidget = new QWidget;
-			( new QVBoxLayout( expander ) )->addWidget( containerWidget );
-			containerWidget->hide();
-			QObject::connect( expander, &QGroupBox::clicked, containerWidget, &QWidget::setVisible );
-			auto *vbox = new QVBoxLayout( containerWidget );
-			vbox->setContentsMargins( 0, 0, 0, 0 );
-
-			build_init_variables();
-			{ // immutable variables
-				vbox->addWidget( new QLabel( "Constants:" ) );
-				QIcon icon = new_local_icon( "copy.png" );
-				auto *table = new QTableWidget( 0, 2 );
-				vbox->addWidget( table );
-				table->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-				table->setSelectionMode( QAbstractItemView::SelectionMode::SingleSelection );
-				table->horizontalHeader()->setStretchLastSection( true );
-				table->horizontalHeader()->setSectionResizeMode( 0, QHeaderView::ResizeMode::ResizeToContents );
-				table->verticalHeader()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-				table->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents );
-				table->setVerticalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-				table->horizontalHeader()->hide();
-				table->verticalHeader()->hide();
-
-				QObject::connect( table, &QTableWidget::itemClicked, []( QTableWidgetItem *item ){
-					if( item->column() == 0 ){
-						QApplication::clipboard()->setText( item->text() );
-						QTableWidget *table = item->tableWidget();
-						QToolTip::showText( table->mapToGlobal( table->visualItemRect( item ).bottomLeft() ), "Copied to clipboard.", table, QRect(), 666 );
-					}
-				} );
-
-				for( const auto& [ name, var ] : g_build_variables ){
-					table->insertRow( table->rowCount() );
-					table->setItem( table->rowCount() - 1, 0, new QTableWidgetItem( icon, '[' + QString( name.c_str() ) + ']' ) );
-					table->setItem( table->rowCount() - 1, 1, new QTableWidgetItem( var.c_str() ) );
-				}
-			}
-			build_init_tools();
-			{ // mutable 'Tool' variables
-				vbox->addWidget( new QLabel( "Editables:" ) );
-				auto *table = new QTableWidget( 0, 2 );
-				vbox->addWidget( table );
-				table->horizontalHeader()->hide();
-				// table->setHorizontalHeaderLabels( { "Name", "Variable" } );
-				table->setSelectionMode( QAbstractItemView::SelectionMode::SingleSelection );
-				table->horizontalHeader()->setStretchLastSection( true );
-				table->setWordWrap( true );
-				table->verticalHeader()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-				table->setItemDelegateForColumn( 0, new CustomDelegate0 );
-				table->setItemDelegateForColumn( 1, new CustomDelegate1 );
-
-				for ( auto& [ name, tool ] : g_build_tools ){
-					table->insertRow( table->rowCount() );
-					table->setItem( table->rowCount() - 1, 0, new QTableWidgetItem( name.c_str() ) );
-
-					auto *item = new QTableWidgetItem( g_build_variables[ name ].c_str() );
-					table->setItem( table->rowCount() - 1, 1, item );
-					StringOutputStream stream( 256 ); // store xml representation
-					{
-						XMLStreamWriter writer( stream ); // destructor dumps to stream
-						tool.exportXML( writer );
-					}
-					item->setData( Qt::ItemDataRole::UserRole, strchr( stream, '>' ) + 1 ); // skip xml header
-				}
-				table->insertRow( table->rowCount() );
-				table->setItem( table->rowCount() - 1, 0, new QTableWidgetItem( LAST_ITER_STRING ) );
-			}
-			build_clear_variables();
+		else{
+			ui.drawRect( commands, ui.theme().field );
+			ui.drawBox( commands, ui.theme().border );
 		}
-	}
+		mu_layout_set_next( &ui.mu(), check, 0 );
+		if ( ui::checkbox( ui, "Build Variables", showVariables ) ) {
+			ui.requestRedraw();
+		}
+		if ( variablesRect.h > 0 ) {
+			variables.build( ui, variablesRect );
+		}
 
-	BSPCommandList_Construct( projectList.m_buildView, g_build_project );
-
-	const auto ret = static_cast<EMessageBoxReturn>( dialog->exec() );
-	delete container;
+		const auto button = [&]( const char* text, const ui::Rect& rect ){
+			mu_layout_set_next( &ui.mu(), rect, 0 );
+			return ui::button( ui, text );
+		};
+		if ( button( "OK", ui::cutTop( buttons, ui.px( 26 ) ) ) ) {
+			close( eIDOK );
+		}
+		ui::cutTop( buttons, spacing );
+		if ( button( "Cancel", ui::cutTop( buttons, ui.px( 26 ) ) ) ) {
+			close( eIDCANCEL );
+		}
+		if ( button( "Reset", ui::cutBottom( buttons, ui.px( 26 ) ) ) ) {
+			close( eIDNO );
+		}
+		if ( mu_mouse_over( &ui.mu(), ui.mu().last_rect ) ) {
+			ui.tooltip( "Reset to editor start state" );
+		}
+		// what the lists didn't use
+		if ( ui.keyPressed( { ui::KeyReturn } ) || ui.keyPressed( { ui::KeyEnter } ) ) {
+			close( eIDOK );
+		}
+		if ( ui.keyPressed( { ui::KeyEscape } ) ) {
+			close( eIDCANCEL );
+		}
+		ui::endDialog( ui );
+		return open;
+	} );
 	return ret;
 }
 
@@ -1205,9 +1173,6 @@ void DoBuildMenu(){
 }
 
 
-
-#include "gtkutil/menu.h"
-#include "mainframe.h"
 #include "preferences.h"
 
 class BuildMenuItem
@@ -1216,7 +1181,7 @@ class BuildMenuItem
 	   using build name before was faulty design, as builds may have equal names */
 	const size_t m_buildIdx;
 public:
-	QAction* m_item{};
+	Action* m_item{};
 	BuildMenuItem( size_t buildIdx ) : m_buildIdx( buildIdx ){
 	}
 	void run() const {
@@ -1229,9 +1194,9 @@ typedef std::list<BuildMenuItem> BuildMenuItems;
 BuildMenuItems g_BuildMenuItems;
 
 
-QMenu* g_bsp_menu;
+Menu* g_bsp_menu;
 
-void Build_constructMenu( QMenu* menu ){
+void Build_constructMenu( Menu* menu ){
 	size_t buildIdx{};
 	for ( const auto& [ name, commands ] : g_build_project )
 	{
@@ -1243,24 +1208,23 @@ void Build_constructMenu( QMenu* menu ){
 		{
 			g_BuildMenuItems.back().m_item = create_menu_item_with_mnemonic( menu, name.c_str(), BuildMenuItem::RunCaller( g_BuildMenuItems.back() ) );
 			{
-				QString str;
+				std::string str;
 				for( const BuildCommand& cmd : commands ){
+					if( !str.empty() )
+						str += '\n';
 					str += cmd.c_str();
-					str += '\n';
 				}
-				str.truncate( str.size() - 1 );
-				g_BuildMenuItems.back().m_item->setToolTip( str );
+				g_BuildMenuItems.back().m_item->tooltip = str;
 			}
 		}
 	}
 }
 
 
-void Build_refreshMenu( QMenu* menu ){
-	for ( const BuildMenuItem& item : g_BuildMenuItems )
-	{
-		menu->removeAction( item.m_item );
-	}
+void Build_refreshMenu( Menu* menu ){
+	std::erase_if( menu->actions, []( const std::unique_ptr<Action>& action ){
+		return std::ranges::find( g_BuildMenuItems, action.get(), &BuildMenuItem::m_item ) != g_BuildMenuItems.end();
+	} );
 
 	g_BuildMenuItems.clear();
 
