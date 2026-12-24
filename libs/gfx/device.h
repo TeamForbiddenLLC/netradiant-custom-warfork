@@ -1,0 +1,90 @@
+#pragma once
+
+/// \file
+/// \brief RI device, window swapchain and frame recording.
+
+#include "graphics/RITypes.h"
+#include "graphics/RIRenderer.h"
+#include "graphics/RITimeline.h"
+#include "graphics/RISwapchain.h"
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+namespace gfx
+{
+constexpr uint32_t c_framesInFlight = 2;
+
+/// \brief Where a frame is drawn to.
+struct Target
+{
+	RITexture* texture{};
+	RITextureView* view{};
+	uint32_t width{};
+	uint32_t height{};
+	RI_Format_e format{};
+};
+
+class Device
+{
+public:
+	/// \return false if there is no usable GPU
+	bool init( const char* applicationName );
+	void shutdown();
+
+	/// \brief Creates or recreates the swapchain.
+	bool setWindow( const RIWindowHandle& window, uint32_t width, uint32_t height );
+	bool resize( uint32_t width, uint32_t height );
+
+	/// \brief Records \p record into the next swapchain image and presents it.
+	/// \return false if no image was available: try again later.
+	bool present( const std::function<void( RICmd&, const Target& )>& record );
+	/// \brief Records \p record into an offscreen image and returns its pixels as RGBA8.
+	std::vector<uint8_t> capture( uint32_t width, uint32_t height, const std::function<void( RICmd&, const Target& )>& record );
+
+	/// \brief Runs \p release when the GPU has finished all frames submitted so far.
+	void release( std::function<void()> release );
+	void waitIdle();
+
+	RIDevice& ri(){
+		return m_device;
+	}
+	uint32_t frameIndex() const {
+		return m_frameIndex;
+	}
+	/// \brief Index of per-frame resources, which the GPU does not use any more while the frame is recorded.
+	uint32_t frameSlot() const {
+		return m_frameIndex % c_framesInFlight;
+	}
+
+private:
+	struct Frame
+	{
+		RIPool pool;
+		RICmd cmd;
+		uint64_t value{};
+	};
+	struct Release
+	{
+		uint64_t value;
+		std::function<void()> release;
+	};
+
+	RICmd& beginFrame();
+	void endFrame();
+	void runReleases( bool all );
+
+	RIDevice m_device;
+	RISwapchain m_swapchain;
+	RITimeline m_timeline;
+	Frame m_frames[c_framesInFlight];
+	std::vector<Release> m_releases;
+	uint32_t m_frameIndex{};
+};
+
+/// \brief Clears \p target and draws to it in \p draw.
+void renderPass( RIDevice& device, RICmd& cmd, const Target& target, const float ( &clearColour )[4], const std::function<void()>& draw );
+
+RISampler createSampler( RIDevice& device, bool linear, bool repeat );
+}

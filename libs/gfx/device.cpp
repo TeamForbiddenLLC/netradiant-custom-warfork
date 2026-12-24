@@ -1,0 +1,256 @@
+#include "device.h"
+
+#include "stream/textstream.h"
+#include "itextstream.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace gfx
+{
+bool Device::init( const char* applicationName ){
+	RIBackendInit backend{};
+	backend.applicationName = applicationName;
+#if ( DEVICE_IMPL_MTL )
+	backend.api = RI_DEVICE_API_MTL;
+#else
+	backend.api = RI_DEVICE_API_VK;
+#endif
+	if ( InitRIRenderer( &backend ) != RI_SUCCESS ) {
+		return false;
+	}
+	uint32_t count = 0;
+	if ( EnumerateRIAdapters( nullptr, &count ) != RI_SUCCESS || count == 0 ) {
+		return false;
+	}
+	std::vector<RIPhysicalAdapter> adapters( count );
+	if ( EnumerateRIAdapters( adapters.data(), &count ) != RI_SUCCESS ) {
+		return false;
+	}
+	const auto best = std::max_element( adapters.begin(), adapters.end(), []( const RIPhysicalAdapter& a, const RIPhysicalAdapter& b ){
+		return a.type < b.type;
+	} );
+	RIDeviceDesc desc{};
+	desc.physicalAdapter = &*best;
+	if ( m_device.init( &desc ) != RI_SUCCESS ) {
+		return false;
+	}
+	m_timeline.init( &m_device );
+	for ( Frame& frame : m_frames )
+	{
+		frame.pool.init( &m_device, &m_device.queues[RI_QUEUE_GRAPHICS] );
+		frame.cmd.init( &m_device, &frame.pool );
+	}
+	return true;
+}
+
+void Device::shutdown(){
+	waitIdle();
+	runReleases( true );
+	for ( Frame& frame : m_frames )
+	{
+		frame.cmd.dispose( &m_device );
+		frame.pool.dispose( &m_device );
+	}
+	m_timeline.dispose( &m_device );
+	if ( !m_swapchain.isEmpty() ) {
+		m_swapchain.dispose( &m_device );
+	}
+	m_device.dispose();
+	ShutdownRIRenderer();
+}
+
+void Device::waitIdle(){
+	m_device.queues[RI_QUEUE_GRAPHICS].waitIdle( &m_device );
+}
+
+static RISwapchainDesc swapchainDesc( RIDevice& device, uint32_t width, uint32_t height ){
+	RISwapchainDesc desc{};
+	desc.format = RI_SWAPCHAIN_BT709_G22_8BIT;
+	desc.requestImageCount = 3;
+	desc.queue = &device.queues[RI_QUEUE_GRAPHICS];
+	desc.width = width;
+	desc.height = height;
+	desc.vsync = true;
+	return desc;
+}
+
+bool Device::setWindow( const RIWindowHandle& window, uint32_t width, uint32_t height ){
+	RISwapchainDesc desc = swapchainDesc( m_device, width, height );
+	desc.source = window;
+	m_swapchain = RISwapchain::create( &m_device, desc );
+	return m_swapchain.IsValid();
+}
+
+bool Device::resize( uint32_t width, uint32_t height ){
+	if ( width == 0 || height == 0 || m_swapchain.isEmpty() ) {
+		return false;
+	}
+	if ( m_swapchain.width == width && m_swapchain.height == height ) {
+		return true;
+	}
+	waitIdle();
+	RISwapchain old = m_swapchain;
+	RISwapchainDesc desc = swapchainDesc( m_device, width, height );
+	desc.source = &old;
+	m_swapchain = RISwapchain::create( &m_device, desc );
+	old.dispose( &m_device );
+	return m_swapchain.IsValid();
+}
+
+void Device::release( std::function<void()> release ){
+	m_releases.push_back( { m_timeline.pending(), std::move( release ) } );
+}
+
+void Device::runReleases( bool all ){
+	const uint64_t completed = all ? UINT64_MAX : m_timeline.completed( &m_device );
+	std::vector<Release> ready;
+	std::erase_if( m_releases, [&]( Release& item ){
+		if ( item.value > completed ) {
+			return false;
+		}
+		ready.push_back( std::move( item ) );
+		return true;
+	} );
+	for ( Release& item : ready )
+		item.release();
+}
+
+RICmd& Device::beginFrame(){
+	++m_frameIndex;
+	Frame& frame = m_frames[frameSlot()];
+	if ( frame.value != 0 ) {
+		m_timeline.wait( &m_device, frame.value );
+	}
+	runReleases( false );
+	frame.pool.reset( &m_device );
+	frame.cmd.begin( &m_device );
+	return frame.cmd;
+}
+
+void Device::endFrame(){
+	Frame& frame = m_frames[frameSlot()];
+	frame.cmd.end( &m_device );
+	frame.value = m_timeline.next();
+	RICmd* const cmds[] = { &frame.cmd };
+	const RITimelineOp signal{ &m_timeline, frame.value, 0 };
+	RISubmitDesc submit{};
+	submit.cmds = cmds;
+	submit.cmdCount = 1;
+	submit.signals = &signal;
+	submit.signalCount = 1;
+	if ( m_device.queues[RI_QUEUE_GRAPHICS].submit( &m_device, submit ) != RI_SUCCESS ) {
+		globalErrorStream() << "gfx: frame submission failed\n";
+	}
+}
+
+bool Device::present( const std::function<void( RICmd&, const Target& )>& record ){
+	uint32_t index = 0;
+	const RISwapchainStatus_e status = RISwapchainAcquireNextTexture( &m_device, &m_swapchain, &index );
+	if ( status != RI_SWAPCHAIN_STATUS_OK && status != RI_SWAPCHAIN_STATUS_SUBOPTIMAL ) {
+		return false;
+	}
+	RICmd& cmd = beginFrame();
+	RITexture& texture = m_swapchain.textures[index];
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_UNDEFINED, RI_RESOURCE_STATE_RENDER_TARGET } );
+	record( cmd, { &texture, m_swapchain.textureView( index ), m_swapchain.width, m_swapchain.height, RI_Format_e( m_swapchain.format ) } );
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_RENDER_TARGET, RI_RESOURCE_STATE_PRESENT } );
+	endFrame();
+	return RISwapchainPresent( &m_device, &m_swapchain ) != RI_SWAPCHAIN_STATUS_OUT_OF_DATE;
+}
+
+std::vector<uint8_t> Device::capture( uint32_t width, uint32_t height, const std::function<void( RICmd&, const Target& )>& record ){
+	RITextureDesc textureDesc{};
+	textureDesc.type = RI_TEXTURE_2D;
+	textureDesc.format = RI_FORMAT_RGBA8_UNORM;
+	textureDesc.width = width;
+	textureDesc.height = height;
+	textureDesc.usage = RI_USAGE_COLOR_ATTACHMENT | RI_USAGE_TRANSFER_SRC;
+	RITexture texture = RITexture::create( &m_device, textureDesc );
+	RITextureViewDesc viewDesc{};
+	viewDesc.viewType = RI_VIEWTYPE_COLOR_ATTACHMENT;
+	viewDesc.format = textureDesc.format;
+	viewDesc.mipNum = viewDesc.layerNum = 1;
+	RITextureView view = RITextureView::create( &m_device, &texture, viewDesc );
+	const uint32_t rowTexels = ( width + 63 ) & ~63u;
+	RIBuffer readback = RIBuffer::create( &m_device, { uint64_t( rowTexels ) * 4 * height, RI_BUFFER_USAGE_TRANSFER_DST, RI_MEMORY_HOST_READBACK, 0 } );
+
+	RICmd& cmd = beginFrame();
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_UNDEFINED, RI_RESOURCE_STATE_RENDER_TARGET } );
+	record( cmd, { &texture, &view, width, height, RI_FORMAT_RGBA8_UNORM } );
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_RENDER_TARGET, RI_RESOURCE_STATE_COPY_SRC } );
+	RIBufferTextureCopyDesc copy{};
+	copy.bufferRowLength = rowTexels;
+	copy.bufferImageHeight = height;
+	copy.bytesPerRow = rowTexels * 4;
+	copy.bytesPerImage = copy.bytesPerRow * height;
+	copy.width = width;
+	copy.height = height;
+	copy.depth = 1;
+	cmd.copyTextureToBuffer( &m_device, &texture, &readback, copy );
+	endFrame();
+	waitIdle();
+
+	readback.invalidateMappedRange( &m_device, 0, 0 );
+	std::vector<uint8_t> pixels( size_t( width ) * height * 4 );
+	for ( uint32_t y = 0; y < height; ++y )
+		memcpy( &pixels[size_t( y ) * width * 4], static_cast<const uint8_t*>( readback.mappedAddress ) + size_t( y ) * copy.bytesPerRow, size_t( width ) * 4 );
+
+	readback.dispose( &m_device );
+	view.dispose( &m_device );
+	texture.dispose( &m_device );
+	return pixels;
+}
+
+void renderPass( RIDevice& device, RICmd& cmd, const Target& target, const float ( &clearColour )[4], const std::function<void()>& draw ){
+	RIRenderingAttachment colour{};
+	colour.view = *target.view;
+	colour.loadOp = RI_ATTACHMENT_LOAD_OP_CLEAR;
+	colour.storeOp = RI_ATTACHMENT_STORE_OP_STORE;
+	std::copy_n( clearColour, 4, colour.clearValue.color );
+	RIBeginRenderingDesc desc{};
+	desc.renderArea.width = target.width;
+	desc.renderArea.height = target.height;
+	desc.colorCount = 1;
+	desc.colors = &colour;
+	cmd.vk_d3d12_beginRendering( &device, desc );
+	cmd.mtl_beginRecording( &device, desc );
+	RIViewport viewport{};
+	viewport.y = float( target.height );
+	viewport.width = float( target.width );
+	viewport.height = -float( target.height );
+	viewport.depthMax = 1;
+	cmd.setViewport( &device, viewport );
+	cmd.setScissor( &device, desc.renderArea );
+	draw();
+	cmd.mtl_endRecording( &device );
+	cmd.vk_d3d12_endRendering( &device );
+}
+
+RISampler createSampler( RIDevice& device, bool linear, bool repeat ){
+	RISampler sampler;
+	sampler.cookie = hash_random();
+#if ( DEVICE_IMPL_MTL )
+	if ( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		const auto address = repeat ? MTLC_SAMPLER_ADDRESS_MODE_REPEAT : MTLC_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		const auto filter = linear ? MTLC_SAMPLER_MIN_MAG_FILTER_LINEAR : MTLC_SAMPLER_MIN_MAG_FILTER_NEAREST;
+		mtlc_sampler_descriptor desc = mtlc_sampler_descriptor_init();
+		mtlc_sampler_descriptor_set_address_mode_s( desc, address );
+		mtlc_sampler_descriptor_set_address_mode_t( desc, address );
+		mtlc_sampler_descriptor_set_min_filter( desc, filter );
+		mtlc_sampler_descriptor_set_mag_filter( desc, filter );
+		sampler.mtl.sampler = mtlc_device_new_sampler_state( device.mtl.device, desc );
+		mtlc_sampler_descriptor_release( desc );
+	}
+#endif
+#if ( DEVICE_IMPL_VULKAN )
+	if ( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+		info.magFilter = info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+		info.addressModeU = info.addressModeV = info.addressModeW = repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		vkCreateSampler( device.vk.device, &info, nullptr, &sampler.vk.sampler );
+	}
+#endif
+	return sampler;
+}
+}

@@ -698,6 +698,50 @@ $(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT): libs/ri/test/smoke.3d.
 ri-smoke: $(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT)
 	$(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/
 
+# microui based interface, which is going to replace Qt: 'make ui-test' runs its tests, 'make ui-demo' builds a window with all widgets
+CPPFLAGS_SDL       ?= $(shell $(PKGCONFIG) sdl3 --cflags $(STDERR_TO_DEVNULL))
+LIBS_SDL           ?= $(shell $(PKGCONFIG) sdl3 --libs $(STDERR_TO_DEVNULL))
+
+libui.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers
+libui.$(A): \
+	libs/gfx/device.o \
+	libs/microui/microui.o \
+	libs/ui/atlas.o \
+	libs/ui/keys.o \
+	libs/ui/renderer.o \
+	libs/ui/textedit.o \
+	libs/ui/ui.o \
+	libs/ui/widgets.o \
+
+$(INSTALLDIR)/shaders/ui.3d.$(RI_SHADER_EXT): libs/gfx/shaders/ui.3d.slang libs/ri/compile-shader.sh
+	SLANGC="$(SLANGC)" $(SH) libs/ri/compile-shader.sh $(RI_SHADER_TARGET) $< $(basename $@) vertex:vsMain,fragment:psMain
+
+.PHONY: ui-data
+ui-data: $(INSTALLDIR)/shaders/ui.3d.$(RI_SHADER_EXT)
+	$(CP_R) setup/data/tools/fonts setup/data/tools/bitmaps $(INSTALLDIR)/
+
+$(INSTALLDIR)/ui-test.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers
+$(INSTALLDIR)/ui-test.$(EXE): LIBS_EXTRA := $(LIBS_RI)
+$(INSTALLDIR)/ui-test.$(EXE): \
+	libs/ui/test/demo.o \
+	libs/ui/test/test.o \
+	libui.$(A) \
+	libri.$(A) \
+
+$(INSTALLDIR)/ui-demo.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) $(CPPFLAGS_SDL) -Wno-missing-field-initializers
+$(INSTALLDIR)/ui-demo.$(EXE): LIBS_EXTRA := $(LIBS_RI) $(LIBS_SDL)
+$(INSTALLDIR)/ui-demo.$(EXE): \
+	libs/shell/shell.o \
+	libs/ui/test/demo.o \
+	libs/ui/test/demo_main.o \
+	libui.$(A) \
+	libri.$(A) \
+
+.PHONY: ui-test ui-demo
+ui-test: $(INSTALLDIR)/ui-test.$(EXE) ui-data
+	$(INSTALLDIR)/ui-test.$(EXE) $(INSTALLDIR)/ $(UI_TEST_OUTPUT)
+ui-demo: $(INSTALLDIR)/ui-demo.$(EXE) ui-data
+
 $(INSTALLDIR)/libassimp_.$(DLL): LIBS_EXTRA := $(LIBS_ZLIB)
 $(INSTALLDIR)/libassimp_.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_ZLIB) \
 	-Ilibs/assimp/include -Ilibs/assimp/code -Ilibs/assimp/contrib/pugixml/src -Ilibs/assimp/contrib/unzip \

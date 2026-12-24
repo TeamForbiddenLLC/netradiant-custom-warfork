@@ -1,0 +1,450 @@
+#include "shell.h"
+
+#include <SDL3/SDL.h>
+#if defined( __APPLE__ )
+#include <SDL3/SDL_metal.h>
+#endif
+
+#include "stream/textstream.h"
+#include "itextstream.h"
+
+#include <algorithm>
+
+namespace shell
+{
+namespace
+{
+uint8_t modifiers( SDL_Keymod state ){
+	uint8_t mods = 0;
+	if ( state & SDL_KMOD_SHIFT ) {
+		mods |= ui::ModShift;
+	}
+	if ( state & SDL_KMOD_ALT ) {
+		mods |= ui::ModAlt;
+	}
+#if defined( __APPLE__ ) // like Qt
+	if ( state & SDL_KMOD_GUI ) {
+		mods |= ui::ModCtrl;
+	}
+	if ( state & SDL_KMOD_CTRL ) {
+		mods |= ui::ModMeta;
+	}
+#else
+	if ( state & SDL_KMOD_CTRL ) {
+		mods |= ui::ModCtrl;
+	}
+	if ( state & SDL_KMOD_GUI ) {
+		mods |= ui::ModMeta;
+	}
+#endif
+	return mods;
+}
+
+ui::Key translate( const SDL_KeyboardEvent& event ){
+	ui::Key key;
+	key.mods = modifiers( event.mod );
+	const auto named = [&]( uint16_t code, bool keypad = false ){
+		key.code = code;
+		if ( keypad ) {
+			key.mods |= ui::ModKeypad;
+		}
+		return key;
+	};
+	switch ( event.key )
+	{
+	case SDLK_ESCAPE: return named( ui::KeyEscape );
+	case SDLK_TAB: return named( ui::KeyTab );
+	case SDLK_BACKSPACE: return named( ui::KeyBackspace );
+	case SDLK_RETURN: return named( ui::KeyReturn );
+	case SDLK_KP_ENTER: return named( ui::KeyEnter, true );
+	case SDLK_INSERT: return named( ui::KeyInsert );
+	case SDLK_DELETE: return named( ui::KeyDelete );
+	case SDLK_PAUSE: return named( ui::KeyPause );
+	case SDLK_PRINTSCREEN: return named( ui::KeyPrint );
+	case SDLK_HOME: return named( ui::KeyHome );
+	case SDLK_END: return named( ui::KeyEnd );
+	case SDLK_LEFT: return named( ui::KeyLeft );
+	case SDLK_UP: return named( ui::KeyUp );
+	case SDLK_RIGHT: return named( ui::KeyRight );
+	case SDLK_DOWN: return named( ui::KeyDown );
+	case SDLK_PAGEUP: return named( ui::KeyPageUp );
+	case SDLK_PAGEDOWN: return named( ui::KeyPageDown );
+	case SDLK_CAPSLOCK: return named( ui::KeyCapsLock );
+	case SDLK_NUMLOCKCLEAR: return named( ui::KeyNumLock );
+	case SDLK_SCROLLLOCK: return named( ui::KeyScrollLock );
+	case SDLK_APPLICATION: return named( ui::KeyMenu );
+	case SDLK_LSHIFT: case SDLK_RSHIFT: return named( ui::KeyShift );
+	case SDLK_LALT: case SDLK_RALT: return named( ui::KeyAlt );
+#if defined( __APPLE__ )
+	case SDLK_LGUI: case SDLK_RGUI: return named( ui::KeyControl );
+	case SDLK_LCTRL: case SDLK_RCTRL: return named( ui::KeyMeta );
+#else
+	case SDLK_LCTRL: case SDLK_RCTRL: return named( ui::KeyControl );
+	case SDLK_LGUI: case SDLK_RGUI: return named( ui::KeyMeta );
+#endif
+	case SDLK_KP_PLUS: return named( '+', true );
+	case SDLK_KP_MINUS: return named( '-', true );
+	case SDLK_KP_MULTIPLY: return named( '*', true );
+	case SDLK_KP_DIVIDE: return named( '/', true );
+	case SDLK_KP_PERIOD: return named( '.', true );
+	case SDLK_KP_0: return named( '0', true );
+	default: break;
+	}
+	if ( event.key >= SDLK_KP_1 && event.key <= SDLK_KP_9 ) {
+		return named( uint16_t( '1' + event.key - SDLK_KP_1 ), true );
+	}
+	if ( event.key >= SDLK_F1 && event.key <= SDLK_F12 ) {
+		return named( uint16_t( ui::KeyF1 + event.key - SDLK_F1 ) );
+	}
+	if ( event.key >= SDLK_F13 && event.key <= SDLK_F24 ) {
+		return named( uint16_t( ui::KeyF1 + 12 + event.key - SDLK_F13 ) );
+	}
+	if ( event.key >= 'a' && event.key <= 'z' ) {
+		return named( uint16_t( event.key - 32 ) );
+	}
+	if ( event.key >= 32 && event.key < 0x10000 && !( event.key >= 0x100 && event.key < 0x300 ) ) {
+		return named( uint16_t( event.key ) );
+	}
+	return {};
+}
+
+int mouseButton( int button ){
+	return button == SDL_BUTTON_LEFT ? ui::MouseLeft : button == SDL_BUTTON_RIGHT ? ui::MouseRight : button == SDL_BUTTON_MIDDLE ? ui::MouseMiddle : 0;
+}
+}
+
+bool Shell::init( const char* title, int width, int height, const std::string& dataPath ){
+	const auto failed = []( const char* what ){
+		globalErrorStream() << "shell: " << what << ": " << SDL_GetError() << '\n';
+		return false;
+	};
+	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
+		return failed( "failed to initialize SDL" );
+	}
+	SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#if defined( __APPLE__ )
+	flags |= SDL_WINDOW_METAL;
+#endif
+	m_window = SDL_CreateWindow( title, width, height, flags );
+	if ( m_window == nullptr ) {
+		return failed( "failed to create a window" );
+	}
+	if ( !m_device.init( title ) ) {
+		globalErrorStream() << "shell: no usable GPU\n";
+		return false;
+	}
+
+	RIWindowHandle handle{};
+	const SDL_PropertiesID properties = SDL_GetWindowProperties( m_window );
+#if defined( __APPLE__ )
+	(void)properties;
+	m_metalView = SDL_Metal_CreateView( m_window );
+	if ( m_metalView == nullptr ) {
+		return failed( "failed to create a Metal view" );
+	}
+	handle.type = RI_WINDOW_METAL;
+	handle.metal.caMetalLayer = SDL_Metal_GetLayer( m_metalView );
+#elif defined( WIN32 )
+	handle.type = RI_WINDOW_WIN32;
+	handle.windows.hwnd = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr );
+#else
+	if ( void* display = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr ) ) {
+		handle.type = RI_WINDOW_WAYLAND;
+		handle.wayland.display = display;
+		handle.wayland.surface = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr );
+	}
+	else{
+		handle.type = RI_WINDOW_X11;
+		handle.x11.dpy = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr );
+		handle.x11.window = SDL_GetNumberProperty( properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0 );
+	}
+#endif
+	int pixelWidth, pixelHeight;
+	SDL_GetWindowSizeInPixels( m_window, &pixelWidth, &pixelHeight );
+	if ( !m_device.setWindow( handle, pixelWidth, pixelHeight ) ) {
+		globalErrorStream() << "shell: failed to create a swapchain\n";
+		return false;
+	}
+	if ( !m_renderer.init( m_device, dataPath + "shaders/" ) || !m_ui.init( dataPath ) ) {
+		return false;
+	}
+
+	m_ui.clipboard.get = []{
+		char* text = SDL_GetClipboardText();
+		std::string result = text;
+		SDL_free( text );
+		return result;
+	};
+	m_ui.clipboard.set = []( const std::string& text ){
+		SDL_SetClipboardText( text.c_str() );
+	};
+	m_ui.pump = [this]{
+		frame();
+	};
+	SDL_StartTextInput( m_window );
+	// the event loop does not run while a window is being resized on some systems
+	SDL_AddEventWatch( []( void* self, SDL_Event* event ){
+		if ( event->type == SDL_EVENT_WINDOW_EXPOSED && SDL_IsMainThread() ) {
+			static_cast<Shell*>( self )->draw();
+		}
+		return true;
+	}, this );
+	return true;
+}
+
+void Shell::shutdown(){
+	m_renderer.shutdown();
+	m_device.shutdown();
+#if defined( __APPLE__ )
+	SDL_Metal_DestroyView( m_metalView );
+#endif
+	SDL_DestroyWindow( m_window );
+	SDL_Quit();
+}
+
+void Shell::setTitle( const std::string& title ){
+	SDL_SetWindowTitle( m_window, title.c_str() );
+}
+
+void Shell::captureMouse( bool capture ){
+	SDL_SetWindowRelativeMouseMode( m_window, capture );
+}
+
+void Shell::handle( const SDL_Event& event ){
+	const float density = SDL_GetWindowPixelDensity( m_window );
+	ui::Event out;
+	out.key.mods = modifiers( SDL_GetModState() );
+	switch ( event.type )
+	{
+	case SDL_EVENT_QUIT:
+	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+		if ( !m_ui.modal() ) {
+			m_ui.post( [this]{
+				if ( !onClose || onClose() ) {
+					quit();
+				}
+			} );
+		}
+		return;
+	case SDL_EVENT_WINDOW_MINIMIZED:
+	case SDL_EVENT_WINDOW_OCCLUDED:
+		m_visible = false;
+		return;
+	case SDL_EVENT_WINDOW_EXPOSED:
+	case SDL_EVENT_WINDOW_RESTORED:
+		m_visible = true;
+		m_ui.requestRedraw();
+		return;
+	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+	case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+		m_ui.requestRedraw();
+		return;
+	case SDL_EVENT_WINDOW_FOCUS_LOST:
+		out.type = ui::Event::FocusLost;
+		break;
+	case SDL_EVENT_MOUSE_MOTION:
+		out.type = ui::Event::MouseMove;
+		out.relative = SDL_GetWindowRelativeMouseMode( m_window );
+		out.x = int( ( out.relative ? event.motion.xrel : event.motion.x ) * density );
+		out.y = int( ( out.relative ? event.motion.yrel : event.motion.y ) * density );
+		break;
+	case SDL_EVENT_MOUSE_BUTTON_DOWN:
+	case SDL_EVENT_MOUSE_BUTTON_UP:
+		out.type = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? ui::Event::MouseDown : ui::Event::MouseUp;
+		out.x = int( event.button.x * density );
+		out.y = int( event.button.y * density );
+		out.button = mouseButton( event.button.button );
+		out.clicks = event.button.clicks;
+		if ( out.button == 0 ) {
+			return;
+		}
+		SDL_CaptureMouse( out.type == ui::Event::MouseDown ); // get the release outside of the window too
+		break;
+	case SDL_EVENT_MOUSE_WHEEL: {
+		out.type = ui::Event::Wheel;
+		out.x = int( event.wheel.mouse_x * density );
+		out.y = int( event.wheel.mouse_y * density );
+		out.wheel = event.wheel.y;
+		out.wheelX = event.wheel.x;
+		break;
+	}
+	case SDL_EVENT_KEY_DOWN:
+	case SDL_EVENT_KEY_UP:
+		out.type = event.type == SDL_EVENT_KEY_DOWN ? ui::Event::KeyDown : ui::Event::KeyUp;
+		out.key = translate( event.key );
+		if ( !out.key.valid() ) {
+			return;
+		}
+		break;
+	case SDL_EVENT_TEXT_INPUT:
+		out.type = ui::Event::Text;
+		out.text = event.text.text;
+		break;
+	default:
+		return;
+	}
+	m_ui.push( std::move( out ) );
+}
+
+int Shell::addTimer( unsigned milliseconds, bool repeat, std::function<void()> callback ){
+	m_timers.push_back( { m_nextTimer, milliseconds, repeat, SDL_GetTicks() + milliseconds, std::move( callback ) } );
+	return m_nextTimer++;
+}
+
+void Shell::removeTimer( int id ){
+	std::erase_if( m_timers, [id]( const Timer& timer ){ return timer.id == id; } );
+}
+
+void Shell::runTimers(){
+	const uint64_t now = SDL_GetTicks();
+	std::vector<int> due;
+	for ( const Timer& timer : m_timers )
+		if ( timer.due <= now ) {
+			due.push_back( timer.id );
+		}
+	for ( int id : due )
+	{
+		const auto timer = std::find_if( m_timers.begin(), m_timers.end(), [id]( const Timer& timer ){ return timer.id == id; } );
+		if ( timer == m_timers.end() ) { // removed by another one
+			continue;
+		}
+		const std::function<void()> callback = timer->callback;
+		if ( timer->repeat ) {
+			timer->due = now + std::max( timer->interval, 1u );
+		}
+		else{
+			m_timers.erase( timer );
+		}
+		callback();
+	}
+}
+
+/// \return milliseconds until something has to be done without input; -1 for never
+int Shell::waitTime() const {
+	int time = m_ui.animating() ? 50 : -1;
+	const uint64_t now = SDL_GetTicks();
+	for ( const Timer& timer : m_timers )
+	{
+		const int left = timer.due > now ? int( timer.due - now ) : 0;
+		time = time < 0 ? left : std::min( time, left );
+	}
+	return time;
+}
+
+void Shell::draw(){
+	if ( m_drawing || !m_build ) {
+		return;
+	}
+	int width, height;
+	SDL_GetWindowSizeInPixels( m_window, &width, &height );
+	if ( width <= 0 || height <= 0 ) {
+		return;
+	}
+	m_ui.update( width, height, SDL_GetWindowDisplayScale( m_window ), m_build );
+	if ( !m_visible || !m_running ) {
+		return;
+	}
+	// posted actions may have opened a dialog, which draws its own frames, and changed the window
+	SDL_GetWindowSizeInPixels( m_window, &width, &height );
+	m_drawing = true;
+	const bool presented = m_device.resize( width, height ) && m_device.present( [this]( RICmd& cmd, const gfx::Target& target ){
+		if ( onRender ) {
+			onRender( cmd );
+		}
+		m_renderer.render( cmd, target, m_ui );
+	} );
+	m_drawing = false;
+	if ( !presented ) {
+		m_ui.requestRedraw();
+		SDL_Delay( 10 );
+	}
+}
+
+void Shell::frame(){
+	SDL_Event event;
+	bool redraw = m_ui.takeRedraw();
+	if ( !redraw && SDL_WaitEventTimeout( &event, waitTime() ) ) {
+		handle( event );
+		if ( event.type == SDL_EVENT_USER ) { // somebody waits for a frame
+			redraw = true;
+		}
+	}
+	while ( SDL_PollEvent( &event ) )
+		handle( event );
+	runTimers();
+	redraw |= m_ui.takeRedraw() || m_ui.animating();
+	if ( redraw ) {
+		draw();
+	}
+}
+
+void Shell::run( std::function<void()> build ){
+	m_build = std::move( build );
+	m_running = true;
+	m_ui.requestRedraw();
+	while ( m_running )
+		frame();
+	m_build = nullptr;
+}
+
+std::vector<std::string> Shell::fileDialog( FileDialog type, const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
+	struct State
+	{
+		std::vector<std::string> files;
+		bool done{};
+		SDL_Mutex* mutex{ SDL_CreateMutex() }; // the callback may run in any thread
+	} state;
+	std::vector<SDL_DialogFileFilter> sdlFilters;
+	for ( const FileFilter& filter : filters )
+		sdlFilters.push_back( { filter.name, filter.extensions } );
+	const SDL_DialogFileCallback callback = []( void* userdata, const char* const* files, int ){
+		State& state = *static_cast<State*>( userdata );
+		SDL_LockMutex( state.mutex );
+		for ( ; files != nullptr && *files != nullptr; ++files )
+			state.files.push_back( *files );
+		if ( files == nullptr ) {
+			globalErrorStream() << "shell: file dialog: " << SDL_GetError() << '\n';
+		}
+		state.done = true;
+		SDL_UnlockMutex( state.mutex );
+		SDL_Event wake{};
+		wake.type = SDL_EVENT_USER;
+		SDL_PushEvent( &wake );
+	};
+	const char* location = path.empty() ? nullptr : path.c_str();
+	switch ( type )
+	{
+	case FileDialog::Open:
+		SDL_ShowOpenFileDialog( callback, &state, m_window, sdlFilters.data(), int( sdlFilters.size() ), location, multiple );
+		break;
+	case FileDialog::Save:
+		SDL_ShowSaveFileDialog( callback, &state, m_window, sdlFilters.data(), int( sdlFilters.size() ), location );
+		break;
+	case FileDialog::Folder:
+		SDL_ShowOpenFolderDialog( callback, &state, m_window, location, false );
+		break;
+	}
+	m_ui.runModal( [&]{ // blocks the interface meanwhile
+		SDL_LockMutex( state.mutex );
+		const bool done = state.done;
+		SDL_UnlockMutex( state.mutex );
+		return !done;
+	} );
+	SDL_DestroyMutex( state.mutex );
+	return state.files;
+}
+
+std::vector<std::string> Shell::openFiles( const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
+	return fileDialog( FileDialog::Open, path, filters, multiple );
+}
+
+std::string Shell::saveFile( const std::string& path, const std::vector<FileFilter>& filters ){
+	const std::vector<std::string> files = fileDialog( FileDialog::Save, path, filters, false );
+	return files.empty() ? std::string() : files[0];
+}
+
+std::string Shell::chooseFolder( const std::string& path ){
+	const std::vector<std::string> files = fileDialog( FileDialog::Folder, path, {}, false );
+	return files.empty() ? std::string() : files[0];
+}
+}

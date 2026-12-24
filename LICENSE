@@ -29,6 +29,9 @@ RI render interface ( libs/ri, from HPL2 by Frictional Games and Soma )
 Binaries that link it are distributed under GPL version 3.
 Its third party libraries in libs/ri/extern carry their own licenses.
 
+MIT, zlib or public domain:
+microui ( libs/microui ), libraries in libs/ui/extern
+
 BSD:
 JPEG Library
 MD5 Library
