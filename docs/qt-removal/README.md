@@ -2,9 +2,7 @@
 
 Work packages, one file each. This directory is deleted when the work is finished.
 
-- Waves 0 to 2 are finished: the editor runs on `libs/shell` and `libs/ui`, without Qt. Views, preferences, menus and shortcuts are complete.
-- Wave 3: [3A entity inspector and list](3A-entities.md), [3B texture browser](3B-textures.md), [3C surface and patch inspector](3C-surface.md),
-  [3D model and prefab browsers](3D-browsers.md), [3E layers, issues, console, filters](3E-layers.md), [3F other dialogs](3F-dialogs.md)
+- Waves 0 to 3 are finished: the editor runs on `libs/shell` and `libs/ui`, without Qt. Everything except the plugins is ported.
 - Wave 4: plugin interface; 4A bobtoolz, 4B meshtex, 4C other plugins
 - Wave 5: 5A removal of the leftovers, 5B review against the Qt editor
 
@@ -18,7 +16,7 @@ Work packages, one file each. This directory is deleted when the work is finishe
 - Build with `docs/qt-removal/make.sh TARGET...` (2 jobs, as others build at the same time).
 - Run tests with `MTL_DEBUG_LAYER=1`. A test that fails is reported as failing. Do not loosen a test or a comparison limit to make it pass.
 - Temporary files go to your scratch directory, not into the repository.
-- `radiant/unported.cpp`: delete your placeholders and nothing else, also not includes, so that merging is easy.
+- A class name that exists in two source files is a silent error of the linker: put local classes into an unnamed namespace.
 - Only modal dialogs that block in Qt block here too.
 - Commit messages end with the attribution line you are given.
 
@@ -30,11 +28,11 @@ Work packages, one file each. This directory is deleted when the work is finishe
   `RotateDialog` in `radiant/select.cpp` is a small example with its test `interface/tools-transform.txt`.
 - `Spinner_build()` in `radiant/dialog.h`: spin box with steps that depend on the value and a label that can be dragged, like the ones of the Qt editor.
 - `radiant/textureentry.h`: names for the autocompletion of texture fields, for example `GlobalTextureEntryCompletion::instance().suggestions()`. `radiant/groupdialog.h`: pages of the side panel.
+- `radiant/browserwidgets.h`: scroll bar and directory tree; `radiant/filebrowser.h`: view of thumbnails; `radiant/nonmodal.h`: fields that show and change the selection.
+- `Ui::postFirst()`: for a field that is left by a click, so that its value belongs to what was selected before.
 - `radiant/viewwidget.h`: base class of drawn views, with their mouse input. `libs/gtkutil/cursor.h`: motion that is handled later, frozen pointer.
 - `radiant/dialog.h`: `Dialog` made of `DialogForm`s with import and export functions, used by the preferences. `ui::beginDialog`, `Ui::runModal` for others.
 - `radiant/gtkmisc.h`, `libs/gtkutil/{menu,toolbar}.h`: menus and toolbars are data, connected to commands by name.
-- Placeholders of everything that is not ported are in `radiant/unported.cpp`, sorted by package. Remove yours when you port them, and
-  add your files to the `Makefile`. Core files that had dialogs call `Unported_show()`.
 - Files that are not ported are in the repository, but not compiled: `git grep -lP '\bQ[A-Z]\w+'`. The complete Qt editor is in
   `../netradiant-qt-reference`, for reading and running. Never change anything there.
 
@@ -44,7 +42,7 @@ Work packages, one file each. This directory is deleted when the work is finishe
   listed at the top of `radiant/script.cpp`. Run: `SCRIPTS=regression_tests/radiant/interface regression_tests/radiant/rendering/run.sh install OUTPUT [script...]`
 - `regression_tests/radiant/rendering/run.sh install OUTPUT [script...]` runs the scripts that were also run in the Qt editor, and
   `compare.py REFERENCE OUTPUT --out DIR` compares screenshots and maps. The reference is `../netradiant-qt-reference/reference-output`.
-  All 10 maps in `edits` have to be identical. The views differ in text (other font and size), nothing else. Panels that are not ported fail.
+  All 10 maps in `edits` have to be identical. The views differ in text (other font and size), nothing else.
   Set `WARFORK_DATA=/Users/michaelpollind/Documents/warfork-testing/basewf` (read only).
 - `make.sh editor-test` runs all interface scripts. They all pass now and still have to at the end.
 - Look at your screenshots and at the ones of the Qt editor in `../netradiant-qt-reference/reference-output/panels`: same content, order and proportions; the exact look is that of `libs/ui`. Do not open windows: scripts run without one.
