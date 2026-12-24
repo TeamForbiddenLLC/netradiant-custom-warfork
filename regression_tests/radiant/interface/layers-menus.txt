@@ -1,0 +1,44 @@
+# commands for layers: the selection moves by the menu of a view or at the mouse, and grows to whole layers
+window 1200 800
+view XY 0 0 0 1
+answer-file basewf/maps/layers.map
+command OpenMap
+# without a selection nothing can be chosen
+key Shift+Q
+expect -> base
+expect -> deep
+press -> deep
+expect -> deep
+key Escape
+expect-not -> deep
+click -224 32 shift
+key Shift+Q
+press -> lights
+expect-not -> lights
+save key.map
+expect-file key.map 2 //@$& layer 3
+# as the light and brush 3 are in the same one
+command ExpandSelectionToLayers
+command DeleteSelection
+save expanded.map
+expect-file expanded.map 4 // brush
+expect-file expanded.map 0 "light"
+command Undo
+command UnSelectSelection
+# with the layers below
+click -96 32 shift
+key Ctrl+Q
+command DeleteSelection
+save children.map
+expect-file children.map 2 // brush
+expect-file children.map 0 func_group
+command Undo
+command UnSelectSelection
+click -224 32 shift
+click -400 -400 right
+press Move selection to layer
+expect deep
+press deep
+save view.map
+expect-file view.map 1 //@$& layer 3
+expect-file view.map 3 //@$& layer 2

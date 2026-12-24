@@ -1,0 +1,68 @@
+# issue browser: finds broken targets and entities without a class, selects and repairs them
+window 1200 800
+view XY 0 0 0 1
+command ToggleIssueBrowser
+expect No map issues found.
+expect Severity
+grab none main
+answer-file basewf/maps/issues.map
+command OpenMap
+# not before it is asked for, or shown again
+expect No map issues found.
+press Scan
+expect-not No map issues found.
+expect Broken target reference
+expect elsewhere
+expect nowhere
+expect Missing classname
+expect Error
+expect 3 issue groups, 4 affected entities
+grab issues main
+save same.map
+command ToggleIssueBrowser
+command ToggleIssueBrowser
+# double click selects what is affected
+press double nowhere
+command DeleteSelection
+save deleted.map
+expect-file deleted.map 0 "nowhere"
+expect-file deleted.map 1 "elsewhere"
+command Undo
+# button for the selected one
+press elsewhere
+press Select Affected
+command DeleteSelection
+save affected.map
+expect-file affected.map 2 "nowhere"
+expect-file affected.map 0 "elsewhere"
+command Undo
+press elsewhere
+press Fix Selected
+expect-not elsewhere
+expect nowhere
+save fixed.map
+expect-file fixed.map 0 "elsewhere"
+expect-file fixed.map 2 "nowhere"
+expect-file fixed.map 2 "target" "door"
+expect-file fixed.map 8 // entity
+expect-file fixed.map 0 info_null
+command Undo
+save undone.map
+expect-file undone.map 1 "elsewhere"
+press Scan
+expect elsewhere
+press Fix All
+expect No map issues found.
+save all.map
+expect-file all.map 2 "target"
+expect-file all.map 1 "classname" "info_null"
+expect-file all.map 2 "target" "door"
+grab fixed main
+# shown again: up to date
+command NewMap
+answer-file basewf/maps/issues.map
+command OpenMap
+command ToggleIssueBrowser
+expect-not Severity
+command ToggleIssueBrowser
+expect nowhere

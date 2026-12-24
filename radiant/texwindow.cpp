@@ -2128,7 +2128,6 @@ typedef ReferenceCaller<TextureBrowser, void(std::size_t), TextureBrowser_setSca
 
 void TextureClipboard_textureSelected( const char* shader );
 
-void Unported_registerCommands(); // goes away with the last of them
 
 void TextureBrowser_Construct(){
 	GlobalCommands_insert( "TagSearchUntagged", makeCallbackF( TextureBrowser_showUntagged ) );
@@ -2191,7 +2190,6 @@ void TextureBrowser_Construct(){
 
 	TextureBrowser_textureSelected = TextureClipboard_textureSelected;
 
-	Unported_registerCommands();
 }
 void TextureBrowser_Destroy(){
 	TagBuilder.SaveXmlDoc();

@@ -22,24 +22,18 @@
 #include "layerswindow.h"
 
 #include "layers.h"
-#include <QApplication>
-#include <QTreeWidget>
-#include <QHeaderView>
-#include <QBoxLayout>
-#include <QToolButton>
-#include <QDropEvent>
-#include <QMimeData>
-#include <QIcon>
-#include <QMenu>
-#include <QInputDialog>
-#include <QTimer>
 #include "map.h"
 #include "ientity.h"
 #include "generic/callback.h"
 #include "signal/signal.h"
-#include "gtkutil/image.h"
 #include "gtkmisc.h"
-#include "windowobservers.h"
+#include "gtkdlgs.h"
+#include "panel.h"
+#include "browserwidgets.h"
+#include "shell/shell.h"
+
+#include <chrono>
+#include <set>
 
 /*
 	?todo operator[] range check // checked during loading
@@ -172,299 +166,95 @@ public:
 
 
 
-class LayersBrowser
-{
-public:
-	QTreeWidget *m_tree = nullptr;
-	QMenu *m_movetoMenu = nullptr;
-	QIcon m_iconSelect;
-	QIcon m_iconSelectAdd;
-	QIcon m_iconSelectDeselect;
-	QIcon m_iconSelectMove;
-	QIcon m_iconVisibleOn;
-	QIcon m_iconVisibleOff;
-};
-
-LayersBrowser g_lbro;
-
-
-namespace Column
-{
-enum
-{
-	name,
-	current,
-	select,
-	visible,
-};
-};
-
-template<class Functor>
-	requires( std::invocable<Functor, QTreeWidgetItem*> && std::is_void_v<std::invoke_result_t<Functor, QTreeWidgetItem*>> )
-void items_iterate_recursively( QTreeWidgetItem *item, Functor&& functor ){
-	functor( item );
-	for( int i = 0; i < item->childCount(); ++i )
-		items_iterate_recursively( item->child( i ), std::forward<Functor>( functor ) );
+Layers& layers_get(){
+	return *Node_getLayers( GlobalSceneGraph().root() );
 }
-
-Layer::iterator item_getLayerIterator( QTreeWidgetItem *item ){
-	static_assert( sizeof( Layer::iterator ) == sizeof( size_t ) );
-	size_t layer = item->data( Column::name, Qt::ItemDataRole::UserRole ).value<size_t>();
-	return *reinterpret_cast<Layer::iterator*>( &layer );
-}
-Layer* item_getLayer( QTreeWidgetItem *item ){
-	return item_getLayerIterator( item ).operator->();
-}
-std::vector<Layer*> item_getLayers( QTreeWidgetItem *item ){
-	std::vector<Layer*> layers;
-	items_iterate_recursively( item, [&]( QTreeWidgetItem *item ){ layers.push_back( item_getLayer( item ) ); } );
+/// \return \p layer and all below it
+std::vector<Layer*> layer_getLayers( Layer& layer ){
+	std::vector<Layer*> layers{ &layer };
+	layer.forEach( [&]( Layer& child ){ layers.push_back( &child ); } );
 	return layers;
 }
-std::vector<Layer::iterator> item_getLayersIterators( QTreeWidgetItem *item ){
-	std::vector<Layer::iterator> layers;
-	items_iterate_recursively( item, [&]( QTreeWidgetItem *item ){ layers.push_back( item_getLayerIterator( item ) ); } );
-	return layers;
+Layer::iterator layer_getIterator( Layer& layer ){
+	return std::ranges::find_if( layer.m_parent->m_children, [&]( const Layer& other ){ return &other == &layer; } );
 }
 
-void item_setCurrent( QTreeWidgetItem *item ){
-	for( QTreeWidgetItemIterator it( item->treeWidget() ); *it; ++it )
-		( *it )->setCheckState( Column::current, Qt::CheckState::Unchecked );
-
-	item->setCheckState( Column::current, Qt::CheckState::Checked );
-	Node_getLayers( GlobalSceneGraph().root() )->m_currentLayer = item_getLayer( item );
+/// \return false if cancelled or empty
+bool layer_nameDialog( std::string& name ){
+	const bool accepted = ButtonDialog_run( "Layer Name", 300, 2, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		ui::row( ui, { -1 } );
+		ui::label( ui, "Enter layer name:" );
+		ui::textField( ui, "!name", name );
+	} ) == 0;
+	std::erase( name, '"' ); // remove token bounds symbol
+	return accepted && !name.empty();
 }
 
-void item_setIcons( QTreeWidgetItem *item ){
-	item->setIcon( Column::select, g_lbro.m_iconSelect );
-	item->setIcon( Column::visible, item->data( Column::visible, Qt::ItemDataRole::UserRole ).toBool()? g_lbro.m_iconVisibleOn : g_lbro.m_iconVisibleOff );
+void layer_new( Layer& parentLayer ){
+	std::string name = "UnnamedpLayer";
+	if( layer_nameDialog( name ) ){
+		parentLayer.m_children.emplace_back( name.c_str(), &parentLayer );
+		layers_get().m_currentLayer = &parentLayer.m_children.back();
+	}
 }
 
-void item_setColor( QTreeWidgetItem *item, const int ( &color )[ 3 ] ){
-	if( color[ 0 ] == 0 && color[ 1 ] == 0 && color[ 2 ] == 0 )
-		item->setBackground( Column::current, {} );
-	else
-		item->setBackground( Column::current, QColor( color[ 0 ], color[ 1 ], color[ 2 ] ) );
+void layer_assignSelection( Layer *layer ){
+	GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( layer ) );
 }
 
-void item_construct( QTreeWidgetItem *item, Layer::iterator layer ){
-	item->setText( Column::name, layer->m_name.c_str() );
-	item->setData( Column::name, Qt::ItemDataRole::UserRole, QVariant::fromValue( *reinterpret_cast<size_t*>( &layer ) ) ); // Q_DECLARE_METATYPE( Layer* ) = crash during drag and drop
-	item->setData( Column::visible, Qt::ItemDataRole::UserRole, true ); // save toggle state
-	item->setToolTip( Column::current, "Set current layer" );
-	item->setToolTip( Column::select, "CLICK = Select\nCTRL = multiple\nALT = deselect\nSHIFT = Move to layer" );
-	item->setToolTip( Column::visible, "Toggle visibility" );
-	item_setIcons( item );
-	item_setColor( item, layer->m_color );
-	item->setCheckState( Column::current, Qt::CheckState::Unchecked ); // make checkable
-}
 
-void insert_children( QTreeWidgetItem *parentItem, std::list<Layer>& children ){
-	for( auto layer = children.begin(); layer != children.end(); ++layer )
+class LayersBrowser final : public Panel
+{
+	enum class Column
 	{
-		auto *item = new QTreeWidgetItem( parentItem );
-		item_construct( item, layer );
-		insert_children( item, layer->m_children );
-	}
-}
+		current,
+		name,
+		select,
+		visible,
+	};
+	enum class DropPlace
+	{
+		none,
+		above,
+		on,
+		below,
+		end, // of the root
+	};
+	struct Row
+	{
+		Layer *layer;
+		int depth;
+	};
+	std::vector<Row> m_rows; // of the current pass
+	// these may point to deleted layers, so they are only compared
+	std::set<const Layer*> m_hidden;
+	const Layer *m_selected{};
+	const Layer *m_pressed{}; // by the left mouse button; is the one that is dragged
+	Column m_pressedColumn{};
 
-void LayersBrowser_constructTree( QTreeWidget *tree ){
-	if( Map_Valid( g_map ) ){
-		Layers& layers = *Node_getLayers( GlobalSceneGraph().root() );
-		tree->clear();
-		insert_children( tree->invisibleRootItem(), layers.m_children );
-		tree->topLevelItem( LAYERIDX0 )->setCheckState( Column::current, Qt::CheckState::Checked );
-		tree->expandAll();
-	}
-}
+	Menu m_menu;
+	std::chrono::steady_clock::time_point m_scrolled; // while dragging
 
-
-class QTreeWidget_layers : public QTreeWidget, public WindowObserver
-{
-protected:
-	bool m_drop = false;
-	void rowsInserted( const QModelIndex& parent, int start, int end ) override {
-		if( std::exchange( m_drop, false ) ){ // insertion source is drop
-			QTreeWidgetItem *parentItem = parent.isValid()? this->itemFromIndex( parent ) : this->invisibleRootItem();
-			QTreeWidgetItem *item = parentItem->child( start );
-			Layer *parentLayer = parent.isValid()? item_getLayer( parentItem ) : Node_getLayers( GlobalSceneGraph().root() );
-			Layer::iterator layer = item_getLayerIterator( item );
-			auto& srcList = layer->m_parent->m_children;
-			// move to the end of list 1st, so that resulting 'start' index can be used correctly, when moving inside a list farther
-			srcList.splice( srcList.cend(), srcList, layer );
-			parentLayer->m_children.splice( std::next( parentLayer->m_children.cbegin(), start ), srcList, layer );
-			layer->m_parent = parentLayer;
-		}
-		QTreeWidget::rowsInserted( parent, start, end );
-		expandAll();
-	}
-	// bool positionAboveItem0( const QPoint& pos ) const {
-	// 	const QModelIndex index = indexAt( pos );
-	// 	return index.row() == LAYERIDX0
-	// 		&& !index.parent().isValid() // in the root
-	// 		&& pos.y() < visualRect( index ).center().y();
-	// }
-	void dragMoveEvent( QDragMoveEvent* event ) override {
-		// if( positionAboveItem0( event->pos() ) ){
-		// 	event->ignore();
-		// 	return;
-		// }
-
-		QTreeWidget::dragMoveEvent( event );
-	}
-	void dropEvent( QDropEvent* event ) override {
-		// if( positionAboveItem0( event->pos() ) ){
-		// 	event->ignore();
-		// 	return;
-		// }
-		ASSERT_MESSAGE( !m_drop, "dropEvent() without rowsInserted()" );
-		m_drop = true;
-		QTreeWidget::dropEvent( event );
-	}
-private:
-	ModifierFlags m_modifiers;
-	void set_select_icons(){
-		if( this->isVisible() ){
-			QIcon& icon = m_modifiers == c_modifierControl? g_lbro.m_iconSelectAdd
-			            : m_modifiers == c_modifierAlt?     g_lbro.m_iconSelectDeselect
-			            : m_modifiers == c_modifierShift?   g_lbro.m_iconSelectMove
-			            :                                   g_lbro.m_iconSelect;
-			for( QTreeWidgetItemIterator it( this ); *it; ++it )
-				( *it )->setIcon( Column::select, icon );
+	void appendRows( Layer& parent, int depth ){
+		for( Layer& layer : parent.m_children ){
+			m_rows.push_back( { &layer, depth } );
+			appendRows( layer, depth + 1 );
 		}
 	}
-public:
-	void release() override {};
-	void onSizeChanged( int width, int height ) override {};
-	void onMouseDown( const WindowVector& position, ButtonIdentifier button, ModifierFlags modifiers ) override {};
-	void onMouseUp( const WindowVector& position, ButtonIdentifier button, ModifierFlags modifiers ) override {};
-	void onMouseMotion( const WindowVector& position, ModifierFlags modifiers ) override {};
-	void onModifierDown( ModifierFlags modifier ) override {
-		m_modifiers = bitfield_enable( m_modifiers, modifier );
-		set_select_icons();
+	int findRow( const Layer *layer ) const {
+		const auto it = std::ranges::find( m_rows, layer, &Row::layer );
+		return it == m_rows.end()? -1 : int( it - m_rows.begin() );
 	}
-	void onModifierUp( ModifierFlags modifier ) override {
-		m_modifiers = bitfield_disable( m_modifiers, modifier );
-		set_select_icons();
-	}
-};
 
+	void setVisible( const std::vector<Layer*>& layers, bool visible ){
+		for( const Layer *layer : layers )
+			visible? void( m_hidden.erase( layer ) ) : void( m_hidden.insert( layer ) );
 
-void layer_new( QTreeWidgetItem *parentItem, Layer *parentLayer, Layers& layers, QTreeWidget *tree ){
-	bool ok;
-	QString text = QInputDialog::getText( tree, "Layer Name", "Enter layer name:", QLineEdit::EchoMode::Normal,
-	                                      "UnnamedpLayer", &ok );
-	text.remove( '"' ); // remove token bounds symbol
-	if( ok && !text.isEmpty() ){
-		parentItem = parentItem? parentItem : tree->invisibleRootItem();
-		parentLayer = parentLayer? parentLayer : &layers;
-
-		parentLayer->m_children.emplace_back( text.toLatin1().constData(), parentLayer );
-		auto *newItem = new QTreeWidgetItem( parentItem );
-		item_construct( newItem, --parentLayer->m_children.end() );
-		item_setCurrent( newItem );
-	}
-}
-
-void context_menu( const QPoint& pos ){
-	QTreeWidget *tree = g_lbro.m_tree;
-	auto *menu = new QMenu( tree );
-	menu->setAttribute( Qt::WA_DeleteOnClose );
-
-	QTreeWidgetItem *item = tree->itemAt( pos );
-	Layer *layer = item? item_getLayer( item ) : nullptr;
-	Layers& layers = *Node_getLayers( GlobalSceneGraph().root() );
-
-	menu->addAction( "Move Selection to This Layer", [&](){
-		GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( layer ) );
-	} )->setDisabled( item == nullptr );
-
-	menu->addAction( g_lbro.m_iconSelectAdd, "New Layer", [&](){
-		layer_new( item, layer, layers, tree );
-	} );
-
-	menu->addAction( new_local_icon( "delete.png" ), "Delete", [&](){
-		auto dels = item_getLayers( item );
-		auto it = item_getLayerIterator( item );
-
-		delete item;
-		// handle possible deletion of layers.m_currentLayer 1st, as it will be used as a destination later
-		if( std::ranges::find( dels, layers.m_currentLayer ) != dels.cend() )
-			item_setCurrent( tree->topLevelItem( LAYERIDX0 ) );
-
-		GlobalSceneGraph().traverse( LayerDeletetWalker( dels, layers.m_currentLayer ) );
-		it->m_parent->m_children.erase( it );
-	} )->setDisabled( item == nullptr
-	             || ( item->parent() == nullptr && tree->topLevelItemCount() == 1 ) ); // trying to delete the only toplevel item
-
-	menu->addAction( "Rename", [&](){
-		bool ok;
-		QString text = QInputDialog::getText( tree, "Layer Name", "Enter layer name:", QLineEdit::EchoMode::Normal,
-		                                      item->text( Column::name ), &ok );
-		text.remove( '"' ); // remove token bounds symbol
-		if( ok && !text.isEmpty() ){
-			item->setText( Column::name, text );
-			layer->m_name = text.toLatin1().constData();
-		}
-	} )->setDisabled( item == nullptr );
-
-	menu->addAction( "Color", [&](){
-		Vector3 color( layer->m_color[ 0 ] / 255.f, layer->m_color[ 1 ] / 255.f, layer->m_color[ 2 ] / 255.f );
-		if( color_dialog( tree, color ) ){
-			layer->m_color[ 0 ] = color[ 0 ] * 255;
-			layer->m_color[ 1 ] = color[ 1 ] * 255;
-			layer->m_color[ 2 ] = color[ 2 ] * 255;
-			item_setColor( item, layer->m_color );
-		}
-	} )->setDisabled( item == nullptr );
-
-	menu->exec( tree->mapToGlobal( pos ) );
-}
-
-void context_moveto_menu(){
-	if( !g_lbro.m_movetoMenu->isVisible() ){
-		g_lbro.m_movetoMenu->clear();
-
-		Node_getLayers( GlobalSceneGraph().root() )->forEach( []( Layer& layer ){
-			g_lbro.m_movetoMenu->addAction( QString( "-> " ) + layer.m_name.c_str(), [layer = &layer](){
-				GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( layer ) );
-			} )->setDisabled( GlobalSelectionSystem().countSelected() == 0 );
-		} );
-
-		g_lbro.m_movetoMenu->exec( QCursor::pos() );
-	}
-}
-
-QMenu* LayersBrowser_createMoveSelectionMenu( QMenu* parent ){
-	QMenu* menu = new QMenu( "Move selection to layer", parent );
-	QObject::connect( menu, &QMenu::aboutToShow, [menu](){
-		menu->clear();
-		Node_getLayers( GlobalSceneGraph().root() )->forEach( [menu]( Layer& layer ){
-			menu->addAction( layer.m_name.c_str(), [layer = &layer](){
-				GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( layer ) );
-			} );
-		} );
-	} );
-	return menu;
-}
-
-class LayersSetVisible
-{
-	const bool m_setVisible;
-	std::vector<Layer *> m_layers;
-public:
-	LayersSetVisible( bool setVisible ) : m_setVisible( setVisible ){
-	}
-	void operator()( QTreeWidgetItem *item ){
-		m_layers.push_back( item_getLayer( item ) );
-		item->setData( Column::visible, Qt::ItemDataRole::UserRole, m_setVisible );
-		item_setIcons( item );
-	}
-	void setVisible() const {
-		if( m_setVisible ){
-			GlobalSceneGraph().traverse( LayerShowWalker( m_layers ) );
+		if( visible ){
+			GlobalSceneGraph().traverse( LayerShowWalker( layers ) );
 		}
 		else{
-			GlobalSceneGraph().traverse( LayerHideWalker( m_layers ) );
+			GlobalSceneGraph().traverse( LayerHideWalker( layers ) );
 			/* not hiding worldspawn node so that newly created brushes are visible */
 			if( scene::Node* w = Map_FindWorldspawn( g_map ) )
 				w->disable( scene::Node::eLayerHidden );
@@ -473,108 +263,283 @@ public:
 		}
 		SceneChangeNotify();
 	}
-};
+	void setVisibleAll( bool visible ){
+		std::vector<Layer*> layers;
+		layers_get().forEach( [&]( Layer& layer ){ layers.push_back( &layer ); } );
+		setVisible( layers, visible );
+	}
 
-void layers_setVisible_all( bool setVisible ){
-	LayersSetVisible layersSetVisible( setVisible );
-	for( QTreeWidgetItemIterator it( g_lbro.m_tree ); *it; ++it )
-		layersSetVisible( *it );
-	layersSetVisible.setVisible();
-}
-
-void itemClicked( QTreeWidgetItem *item, int column ){
-	if( item != nullptr ){
+	void clicked( Layer *layer, Column column, uint8_t modifiers ){
 		if( column == Column::select ){
-			const Qt::KeyboardModifiers kb = QApplication::keyboardModifiers();
-			if( kb == Qt::KeyboardModifier::NoModifier || kb == Qt::KeyboardModifier::ControlModifier || kb == Qt::KeyboardModifier::AltModifier ){
-				if( kb != Qt::KeyboardModifier::ControlModifier && kb != Qt::KeyboardModifier::AltModifier)
+			if( modifiers == 0 || modifiers == ui::ModCtrl || modifiers == ui::ModAlt ){
+				if( modifiers == 0 )
 					GlobalSelectionSystem().setSelectedAll( false );
-				GlobalSceneGraph().traverse( LayerSelectWalker( item_getLayers( item ), kb != Qt::KeyboardModifier::AltModifier ) );
+				GlobalSceneGraph().traverse( LayerSelectWalker( layer_getLayers( *layer ), modifiers != ui::ModAlt ) );
 			}
-			else if( kb == Qt::KeyboardModifier::ShiftModifier ){
-				GlobalSelectionSystem().foreachSelected( LayerAssignVisitor( item_getLayer( item ) ) );
+			else if( modifiers == ui::ModShift ){
+				layer_assignSelection( layer );
 			}
 		}
 		else if( column == Column::visible ){
-			LayersSetVisible layersSetVisible( !item->data( Column::visible, Qt::ItemDataRole::UserRole ).toBool() );
-			items_iterate_recursively( item, layersSetVisible );
-			layersSetVisible.setVisible();
+			setVisible( layer_getLayers( *layer ), m_hidden.contains( layer ) );
 		}
 		else if( column == Column::current ){
-			item_setCurrent( item );
+			layers_get().m_currentLayer = layer;
 		}
 	}
-}
 
-class QWidget* LayersBrowser_constructWindow( QWidget* toplevel ){
-	auto *containerWidget = new QWidget;
-	auto *vbox = new QVBoxLayout( containerWidget );
-	vbox->setContentsMargins( 0, 0, 0, 0 );
+	void deleteLayer( Layer *layer ){
+		Layers& layers = layers_get();
+		const auto dels = layer_getLayers( *layer );
+		// removed from the tree now, but it exists until its nodes are moved
+		std::list<Layer> deleted;
+		auto& siblings = layer->m_parent->m_children;
+		deleted.splice( deleted.end(), siblings, layer_getIterator( *layer ) );
+		// handle possible deletion of layers.m_currentLayer 1st, as it will be used as a destination later
+		if( std::ranges::find( dels, layers.m_currentLayer ) != dels.cend() )
+			layers.m_currentLayer = &layers.m_children.front();
 
-	auto *tree = new QTreeWidget_layers;
-	g_lbro.m_tree = tree;
-	vbox->addWidget( tree );
-
-	tree->setColumnCount( 4 );
-	tree->setUniformRowHeights( true ); // optimization
-	tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-	tree->header()->setStretchLastSection( false ); // non greedy column sizing //makes it greedy for name section here
-	tree->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-	tree->header()->setSectionResizeMode( Column::name, QHeaderView::ResizeMode::Stretch );
-	tree->setHeaderHidden( true );
-	tree->setAutoScroll( true );
-	tree->setAlternatingRowColors( true );
-	const int iconSize = tree->style()->pixelMetric( QStyle::PixelMetric::PM_SmallIconSize ) * 1.3;
-	tree->setIconSize( QSize( iconSize, iconSize) );
-	// tree->setStyleSheet( "QTreeWidget::item { border-bottom: 1px solid gray; }" );
-	tree->setDragDropMode( QAbstractItemView::DragDropMode::InternalMove );
-
-	tree->setContextMenuPolicy( Qt::ContextMenuPolicy::CustomContextMenu );
-	QObject::connect( tree, &QTreeWidget::customContextMenuRequested, context_menu );
-
-	tree->header()->swapSections( Column::current, Column::name ); // display current indicator 1st, tree second
-
-	QObject::connect( tree, &QTreeWidget::itemClicked, itemClicked );
-	QObject::connect( tree, &QTreeWidget::itemDoubleClicked, itemClicked ); // workaround fast clicks being not registered
-
-	// Connect to itemCollapsed signal to prevent collapsing
-    QObject::connect( tree, &QTreeWidget::itemCollapsed, []( QTreeWidgetItem *item ){ item->setExpanded( true ); });
-
-	g_lbro.m_movetoMenu = new QMenu( tree );
-
-	g_lbro.m_iconSelect = new_local_icon( "check_mark.png" );
-	g_lbro.m_iconSelectAdd = new_local_icon( "plus.png" );
-	g_lbro.m_iconSelectDeselect = new_local_icon( "minus.png" );
-	g_lbro.m_iconSelectMove = new_local_icon( "arrow_right.png" );
-	g_lbro.m_iconVisibleOn = new_local_icon( "eye_open.png" );
-	g_lbro.m_iconVisibleOff = new_local_icon( "eye_closed.png" );
-
-	{
-		auto *hbox = new QHBoxLayout;
-		vbox->addLayout( hbox );
-		hbox->setAlignment( Qt::AlignmentFlag::AlignRight );
-		auto newButton = [&]( const QIcon& icon, const char *tooltip ){
-			auto *butt = new QToolButton;
-			butt->setIcon( icon );
-			butt->setToolTip( tooltip );
-			hbox->addWidget( butt );
-			return butt;
-		};
-		QObject::connect( newButton( g_lbro.m_iconSelectAdd, "New Layer" ), &QToolButton::clicked, [](){
-			layer_new( nullptr, nullptr, *Node_getLayers( GlobalSceneGraph().root() ), g_lbro.m_tree );
-		} );
-		QObject::connect( newButton( g_lbro.m_iconVisibleOn, "Show All Layers" ), &QToolButton::clicked, [](){ layers_setVisible_all( true ); } );
-		QObject::connect( newButton( g_lbro.m_iconVisibleOff, "Hide All Layers" ), &QToolButton::clicked, [](){ layers_setVisible_all( false ); } );
+		GlobalSceneGraph().traverse( LayerDeletetWalker( dels, layers.m_currentLayer ) );
+		for( const Layer *del : dels )
+			m_hidden.erase( del );
 	}
 
-	GlobalWindowObservers_add( tree ); // track modifiers for Column::select icons toggle
-	Map_addValidCallback( g_map, PointerCaller<QTreeWidget, void(), LayersBrowser_constructTree>( g_lbro.m_tree ) );
+	/// \param layer nullptr: below the tree
+	void contextMenu( Layer *layer ){
+		m_menu.clear();
 
-	return containerWidget;
+		m_menu.addAction( "Move Selection to This Layer", [layer]{
+			layer_assignSelection( layer );
+		} )->enabled = layer != nullptr;
+
+		m_menu.addAction( "New Layer", [layer]{
+			layer_new( layer != nullptr? *layer : layers_get() );
+		} )->icon = "plus.png";
+
+		Action *del = m_menu.addAction( "Delete", [this, layer]{
+			deleteLayer( layer );
+		} );
+		del->icon = "delete.png";
+		del->enabled = layer != nullptr
+		            && !( layer->m_parent == &layers_get() && layers_get().m_children.size() == 1 ); // trying to delete the only toplevel item
+
+		m_menu.addAction( "Rename", [layer]{
+			std::string name = layer->m_name.c_str();
+			if( layer_nameDialog( name ) )
+				layer->m_name = name.c_str();
+		} )->enabled = layer != nullptr;
+
+		m_menu.addAction( "Color", [layer]{
+			Vector3 color( layer->m_color[ 0 ] / 255.f, layer->m_color[ 1 ] / 255.f, layer->m_color[ 2 ] / 255.f );
+			if( color_dialog( color ) ){
+				layer->m_color[ 0 ] = color[ 0 ] * 255;
+				layer->m_color[ 1 ] = color[ 1 ] * 255;
+				layer->m_color[ 2 ] = color[ 2 ] * 255;
+			}
+		} )->enabled = layer != nullptr;
+
+		Menu_popup( m_menu );
+	}
+
+	static void drop( Layer *layer, Layer *target, DropPlace place ){
+		Layer& parent = place == DropPlace::end? layers_get() : place == DropPlace::on? *target : *target->m_parent;
+		auto before = parent.m_children.end();
+		if( place == DropPlace::above || place == DropPlace::below ){
+			before = layer_getIterator( *target );
+			if( place == DropPlace::below )
+				++before;
+		}
+		parent.m_children.splice( before, layer->m_parent->m_children, layer_getIterator( *layer ) );
+		layer->m_parent = &parent;
+	}
+	/// \brief Zones of a row, like the ones of QAbstractItemView.
+	DropPlace dropPlace( const ui::Ui& ui, const ui::Rect& rect, const Layer *target ) const {
+		for( const Layer *layer = target; layer != nullptr; layer = layer->m_parent )
+			if( layer == m_pressed ) // not into itself
+				return DropPlace::none;
+		const int margin = std::clamp( int( rect.h / 5.5 + .5 ), ui.px( 2 ), ui.px( 12 ) );
+		const int y = ui.mouseY() - rect.y;
+		return y < margin? DropPlace::above : y >= rect.h - margin? DropPlace::below : DropPlace::on;
+	}
+	/// \brief Scrolls while something is dragged near the edge.
+	void scrollDragging( ui::Ui& ui, const ui::Rect& rect ){
+		const int margin = ui.px( 16 );
+		const int direction = ui.mouseY() < rect.y + margin? -1 : ui.mouseY() >= rect.y + rect.h - margin? 1 : 0;
+		if( direction == 0 || !mu_mouse_over( &ui.mu(), rect ) )
+			return;
+		const auto now = std::chrono::steady_clock::now();
+		if( now - m_scrolled > std::chrono::milliseconds( 50 ) ){
+			m_scrolled = now;
+			mu_get_container( &ui.mu(), "!layers" )->scroll.y += direction * ui.px( 12 ); // limited by the list
+		}
+		ui.requestRedraw();
+	}
+
+public:
+	void mapChanged(){
+		m_hidden.clear();
+		m_selected = m_pressed = nullptr;
+		if( Map_Valid( g_map ) ){
+			Layers& layers = layers_get();
+			layers.m_currentLayer = &layers.m_children.front(); // it still points to the old map after 'Save As'
+		}
+	}
+
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		m_rows.clear();
+		const bool valid = Map_Valid( g_map );
+		if( valid )
+			appendRows( layers_get(), 0 );
+
+		ui::Rect area = rect;
+		ui::Rect bar = ui::cutBottom( area, ui.px( 32 ) );
+
+		const uint8_t modifiers = ui.modifiers() & ~ui::ModKeypad;
+		const char* const selectIcon = modifiers == ui::ModCtrl?  "plus.png"
+		                             : modifiers == ui::ModAlt?   "minus.png"
+		                             : modifiers == ui::ModShift? "arrow_right.png"
+		                             :                            "check_mark.png";
+		const int cell = ui.px( 26 );
+		const int iconSize = ui.px( 20 );
+		const auto columnAt = [&]( const ui::Rect& row ){
+			const int x = ui.mouseX() - row.x;
+			return x < cell? Column::current : x >= row.w - cell? Column::visible : x >= row.w - cell * 2? Column::select : Column::name;
+		};
+
+		int selected = findRow( m_selected );
+		int hovered = -1;
+		Column hoveredColumn{};
+		const bool dragging = ui.drag.active && ui.drag.type == "layer" && findRow( m_pressed ) != -1;
+		DropPlace place = DropPlace::none;
+		const Layer *current = valid? layers_get().m_currentLayer : nullptr;
+		ui::ListEvent event;
+		{
+			const FieldBackground background( ui );
+			event = ui::list( ui, "!layers", area, int( m_rows.size() ), selected, [&]( const ui::ListRow& row ){
+				const auto& [layer, depth] = m_rows[row.index];
+				if( row.index % 2 != 0 && !row.selected && !row.hovered )
+					ui.drawRect( row.rect, ui.theme().fieldHover );
+				ui::Rect rest = row.rect;
+
+				const ui::Rect currentCell = ui::cutLeft( rest, cell );
+				if( const auto& color = layer->m_color; color[ 0 ] != 0 || color[ 1 ] != 0 || color[ 2 ] != 0 )
+					ui.drawRect( currentCell, ui::rgb( color[ 0 ], color[ 1 ], color[ 2 ] ) );
+				const int size = ui.px( 16 );
+				const ui::Rect box{ currentCell.x + ( cell - size ) / 2, currentCell.y + ( currentCell.h - size ) / 2, size, size };
+				ui.drawRect( box, ui.theme().field );
+				ui.drawBox( box, ui.theme().border );
+				if( layer == current )
+					ui.drawIcon( box, ":check", size, ui.theme().accent );
+
+				ui.drawIcon( ui::cutRight( rest, cell ), m_hidden.contains( layer )? "eye_closed.png" : "eye_open.png", iconSize );
+				ui.drawIcon( ui::cutRight( rest, cell ), selectIcon, iconSize );
+
+				ui::cutLeft( rest, depth * ui.px( 14 ) + ui.px( 2 ) );
+				const ui::Rect arrow = ui::cutLeft( rest, ui.px( 16 ) );
+				if( !layer->m_children.empty() ) // always expanded
+					ui.drawIcon( arrow, ":down", ui.px( 14 ), ui.theme().text );
+				ui.drawText( rest, layer->m_name.c_str(), ui.theme().text );
+
+				ui::dragSource( ui, row.rect, "layer", std::to_string( reinterpret_cast<uintptr_t>( layer ) ), layer->m_name.c_str() );
+				if( row.hovered ){
+					hovered = row.index;
+					hoveredColumn = columnAt( row.rect );
+					if( dragging ){
+						place = dropPlace( ui, row.rect, layer );
+						if( place == DropPlace::on )
+							ui.drawBox( row.rect, ui.theme().accent );
+						else if( place != DropPlace::none )
+							ui.drawRect( { row.rect.x, place == DropPlace::above? row.rect.y : row.rect.y + row.rect.h - ui.px( 2 ), row.rect.w, ui.px( 2 ) }, ui.theme().accent );
+					}
+					else if( hoveredColumn == Column::current )
+						ui.tooltip( "Set current layer" );
+					else if( hoveredColumn == Column::select )
+						ui.tooltip( "CLICK = Select\nCTRL = multiple\nALT = deselect\nSHIFT = Move to layer" );
+					else if( hoveredColumn == Column::visible )
+						ui.tooltip( "Toggle visibility" );
+				}
+			}, ui.px( 24 ) );
+		}
+		if( selected >= 0 && event.changed )
+			m_selected = m_rows[selected].layer;
+		const bool below = hovered == -1 && mu_mouse_over( &ui.mu(), area );
+
+		if( event.clicked != -1 && event.button == ui::MouseLeft ){
+			m_pressed = m_rows[event.clicked].layer;
+			m_pressedColumn = hoveredColumn;
+		}
+		else if( valid && ui.mu().mouse_pressed == ui::MouseRight && ( event.clicked != -1 || below ) ){
+			ui.post( [this, layer = event.clicked != -1? m_rows[event.clicked].layer : nullptr]{ contextMenu( layer ); } );
+		}
+
+		if( dragging ){
+			scrollDragging( ui, area );
+			if( below )
+				place = DropPlace::end;
+		}
+		if( ui.mu().mouse_down == 0 && m_pressed != nullptr ){
+			const int pressed = findRow( m_pressed );
+			if( dragging ){
+				if( place != DropPlace::none )
+					ui.post( [layer = m_rows[pressed].layer, target = hovered != -1? m_rows[hovered].layer : nullptr, place]{ drop( layer, target, place ); } );
+			}
+			else if( pressed != -1 && pressed == hovered && m_pressedColumn == hoveredColumn ){
+				ui.post( [this, layer = m_rows[pressed].layer, hoveredColumn, modifiers]{ clicked( layer, hoveredColumn, modifiers ); } );
+			}
+			m_pressed = nullptr;
+		}
+
+		const auto button = [&]( const char* icon, const char* tooltip ){
+			ui::Rect place = ui::cutRight( bar, ui.px( 30 ) );
+			mu_layout_set_next( &ui.mu(), ui::inset( place, ui.px( 3 ) ), 0 );
+			return ui::iconButton( ui, icon, tooltip, false, valid );
+		};
+		if( button( "eye_closed.png", "Hide All Layers" ) )
+			ui.post( [this]{ setVisibleAll( false ); } );
+		if( button( "eye_open.png", "Show All Layers" ) )
+			ui.post( [this]{ setVisibleAll( true ); } );
+		if( button( "plus.png", "New Layer" ) )
+			ui.post( []{ layer_new( layers_get() ); } );
+	}
+};
+
+LayersBrowser g_lbro;
+
+void LayersBrowser_mapChanged(){
+	g_lbro.mapChanged();
+}
+
+
+void context_moveto_menu(){
+	static Menu menu;
+	menu.clear();
+	layers_get().forEach( []( Layer& layer ){
+		menu.addAction( ( std::string( "-> " ) + layer.m_name.c_str() ).c_str(), [layer = &layer]{
+			layer_assignSelection( layer );
+		} )->enabled = GlobalSelectionSystem().countSelected() != 0;
+	} );
+	Menu_popup( menu );
+}
+
+Menu* LayersBrowser_createMoveSelectionMenu( Menu* parent ){
+	Menu* menu = parent->addMenu( "Move selection to layer" );
+	menu->aboutToShow = [menu]{
+		menu->clear();
+		layers_get().forEach( [menu]( Layer& layer ){
+			menu->addAction( layer.m_name.c_str(), [layer = &layer]{
+				layer_assignSelection( layer );
+			} );
+		} );
+	};
+	return menu;
+}
+
+Panel* LayersBrowser_constructWindow(){
+	Map_addValidCallback( g_map, FreeCaller<void(), LayersBrowser_mapChanged>() );
+	return &g_lbro;
 }
 
 void LayersBrowser_destroyWindow(){
-	g_lbro.m_tree = nullptr;
 }
 
 

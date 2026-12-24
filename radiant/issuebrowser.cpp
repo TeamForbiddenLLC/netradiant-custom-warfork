@@ -27,19 +27,13 @@
 #include "iscenegraph.h"
 #include "iselection.h"
 #include "iundo.h"
+#include "browserwidgets.h"
 #include "map.h"
+#include "panel.h"
 #include "scenelib.h"
 #include "select.h"
+#include "shell/shell.h"
 #include "string/string.h"
-
-#include <QHeaderView>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QPushButton>
-#include <QShowEvent>
-#include <QTreeWidget>
-#include <QVBoxLayout>
-#include <QWidget>
 
 #include <algorithm>
 #include <cctype>
@@ -188,11 +182,14 @@ std::vector<IssueEntry> build_issues(){
 	return issues;
 }
 
-class IssueBrowserPanel final : public QWidget
+class IssueBrowserPanel final : public Panel
 {
-	QLabel* m_summary = nullptr;
-	QTreeWidget* m_tree = nullptr;
+	std::string m_summary = "Scan to discover map issues.";
 	std::vector<IssueEntry> m_issues;
+	int m_current = -1;
+	ui::Column m_columns[4]{ { "Severity" }, { "Issue" }, { "Value" }, { "Count" } };
+	int m_fontWidth{}; // columns were measured with this one
+	int m_lastFrame = -2;
 
 	int fix_missing_classname() const{
 		const std::vector<EntityRecord> entities = collect_entities();
@@ -299,28 +296,31 @@ class IssueBrowserPanel final : public QWidget
 	}
 
 	const IssueEntry* current_issue() const{
-		if( QTreeWidgetItem* item = m_tree->currentItem() ){
-			const int index = item->data( 0, Qt::ItemDataRole::UserRole ).toInt();
-			if( index >= 0 && static_cast<std::size_t>( index ) < m_issues.size() ){
-				return &m_issues[static_cast<std::size_t>( index )];
-			}
+		if( m_current >= 0 && static_cast<std::size_t>( m_current ) < m_issues.size() ){
+			return &m_issues[static_cast<std::size_t>( m_current )];
 		}
 		return nullptr;
 	}
 
-	void rebuild_issue_tree(){
-		m_tree->clear();
-		for( std::size_t i = 0; i < m_issues.size(); ++i ){
-			const IssueEntry& issue = m_issues[i];
-			auto* item = new QTreeWidgetItem( m_tree );
-			item->setText( 0, issue_severity_text( issue.kind ) );
-			item->setText( 1, issue_kind_text( issue.kind ) );
-			item->setText( 2, issue.value.empty() ? "-" : issue.value.c_str() );
-			item->setText( 3, QString::number( issue.count ) );
-			item->setData( 0, Qt::ItemDataRole::UserRole, static_cast<int>( i ) );
+	static std::string cell( const IssueEntry& issue, int column ){
+		switch ( column )
+		{
+		case 0: return issue_severity_text( issue.kind );
+		case 1: return issue_kind_text( issue.kind );
+		case 2: return issue.value.empty() ? "-" : issue.value;
+		default: return std::to_string( issue.count );
 		}
-		if( m_tree->topLevelItemCount() > 0 ){
-			m_tree->setCurrentItem( m_tree->topLevelItem( 0 ) );
+	}
+
+	/// \brief Makes the columns as wide as their content.
+	void measure_columns( ui::Ui& ui ){
+		const float scale = shell::globalShell().scale();
+		for( int i = 0; i < 4; ++i ){
+			int width = ui.font().width( m_columns[i].title );
+			for( const IssueEntry& issue : m_issues ){
+				width = std::max( width, ui.font().width( cell( issue, i ) ) );
+			}
+			m_columns[i].width = static_cast<int>( width / scale ) + 12;
 		}
 	}
 
@@ -330,106 +330,100 @@ class IssueBrowserPanel final : public QWidget
 			affectedCount += issue.count;
 		}
 		if( m_issues.empty() ){
-			m_summary->setText( "No map issues found." );
+			m_summary = "No map issues found.";
 		}
 		else{
-			m_summary->setText( QString( "%1 issue groups, %2 affected entities" )
-			                    .arg( m_issues.size() )
-			                    .arg( affectedCount ) );
+			m_summary = std::to_string( m_issues.size() ) + " issue groups, " + std::to_string( affectedCount ) + " affected entities";
 		}
 	}
 
 	void refresh(){
 		m_issues = build_issues();
-		rebuild_issue_tree();
+		m_current = m_issues.empty() ? -1 : 0;
+		m_fontWidth = 0;
 		update_summary();
+		shell::globalShell().ui().requestRedraw();
 	}
 
-protected:
-	void showEvent( QShowEvent* event ) override {
-		QWidget::showEvent( event );
+	void select_current() const{
+		if( const IssueEntry* issue = current_issue(); issue != nullptr ){
+			select_issue( *issue );
+		}
+	}
+	void fix_current(){
+		if( const IssueEntry* issue = current_issue(); issue != nullptr ){
+			apply_issue( *issue );
+			refresh();
+		}
+	}
+	void fix_all(){
+		const std::vector<IssueEntry> issuesToFix = m_issues;
+		for( const IssueEntry& issue : issuesToFix ){
+			apply_issue( issue );
+		}
 		refresh();
 	}
 
 public:
-	explicit IssueBrowserPanel( QWidget* parent ) : QWidget( parent ){
-		auto* mainLayout = new QVBoxLayout( this );
-		mainLayout->setContentsMargins( 6, 6, 6, 6 );
-		mainLayout->setSpacing( 6 );
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		const int frame = ui.mu().frame;
+		if( frame - std::exchange( m_lastFrame, frame ) > 1 ){ // is shown again
+			ui.post( [this]{ refresh(); } );
+		}
+		if( const int width = ui.font().width( "Severity" ); std::exchange( m_fontWidth, width ) != width ){
+			measure_columns( ui );
+		}
 
-		auto* topLayout = new QHBoxLayout;
-		m_summary = new QLabel( this );
-		m_summary->setText( "Scan to discover map issues." );
-		topLayout->addWidget( m_summary, 1 );
+		const int spacing = ui.px( 6 );
+		ui::Rect area = ui::inset( rect, spacing );
+		ui::Rect top = ui::cutTop( area, ui.rowHeight() );
+		ui::Rect bottom = ui::cutBottom( area, ui.rowHeight() );
+		ui::cutTop( area, spacing );
+		ui::cutBottom( area, spacing );
+		const auto button = [&]( ui::Rect place, const char* text ){
+			mu_layout_set_next( &ui.mu(), place, 0 );
+			return ui::button( ui, text );
+		};
 
-		auto* scanButton = new QPushButton( "Scan", this );
-		topLayout->addWidget( scanButton );
-		mainLayout->addLayout( topLayout );
+		if( button( ui::cutRight( top, ui.px( 80 ) ), "Scan" ) ){
+			ui.post( [this]{ refresh(); } );
+		}
+		ui::cutRight( top, spacing );
+		ui.drawText( top, m_summary, ui.theme().text );
 
-		m_tree = new QTreeWidget( this );
-		m_tree->setColumnCount( 4 );
-		m_tree->setUniformRowHeights( true );
-		m_tree->setRootIsDecorated( false );
-		m_tree->setAlternatingRowColors( true );
-		m_tree->setSelectionMode( QAbstractItemView::SelectionMode::SingleSelection );
-		m_tree->setHeaderLabels( { "Severity", "Issue", "Value", "Count" } );
-		m_tree->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-		m_tree->header()->setStretchLastSection( true );
-		mainLayout->addWidget( m_tree, 1 );
+		ui::ListEvent event;
+		{
+			const FieldBackground background( ui );
+			event = ui::table( ui, "!issues", area, m_columns, static_cast<int>( m_issues.size() ), m_current, [this]( int row, int column ){
+				return cell( m_issues[row], column );
+			} );
+		}
+		if( event.clicked != -1 && event.button == ui::MouseLeft && event.clicks == 2 ){
+			ui.post( [this]{ select_current(); } );
+		}
 
-		auto* buttonsLayout = new QHBoxLayout;
-		auto* selectButton = new QPushButton( "Select Affected", this );
-		auto* fixSelectedButton = new QPushButton( "Fix Selected", this );
-		auto* fixAllButton = new QPushButton( "Fix All", this );
-		buttonsLayout->addWidget( selectButton );
-		buttonsLayout->addWidget( fixSelectedButton );
-		buttonsLayout->addWidget( fixAllButton );
-		mainLayout->addLayout( buttonsLayout );
-
-		QObject::connect( scanButton, &QPushButton::clicked, this, [this](){
-			refresh();
-		} );
-		QObject::connect( selectButton, &QPushButton::clicked, this, [this](){
-			if( const IssueEntry* issue = current_issue(); issue != nullptr ){
-				select_issue( *issue );
-			}
-		} );
-		QObject::connect( fixSelectedButton, &QPushButton::clicked, this, [this](){
-			if( const IssueEntry* issue = current_issue(); issue != nullptr ){
-				apply_issue( *issue );
-				refresh();
-			}
-		} );
-		QObject::connect( fixAllButton, &QPushButton::clicked, this, [this](){
-			const std::vector<IssueEntry> issuesToFix = m_issues;
-			for( const IssueEntry& issue : issuesToFix ){
-				apply_issue( issue );
-			}
-			refresh();
-		} );
-		QObject::connect( m_tree, &QTreeWidget::itemDoubleClicked, this, [this]( QTreeWidgetItem*, int ){
-			if( const IssueEntry* issue = current_issue(); issue != nullptr ){
-				select_issue( *issue );
-			}
-		} );
-
-		refresh();
+		const int width = ( bottom.w - spacing * 2 ) / 3;
+		const ui::Rect select = ui::cutLeft( bottom, width );
+		ui::cutLeft( bottom, spacing );
+		const ui::Rect fix = ui::cutLeft( bottom, width );
+		ui::cutLeft( bottom, spacing );
+		if( button( select, "Select Affected" ) ){
+			ui.post( [this]{ select_current(); } );
+		}
+		if( button( fix, "Fix Selected" ) ){
+			ui.post( [this]{ fix_current(); } );
+		}
+		if( button( bottom, "Fix All" ) ){
+			ui.post( [this]{ fix_all(); } );
+		}
 	}
 };
-
-IssueBrowserPanel* g_issueBrowserPanel = nullptr;
 }
 
-QWidget* IssueBrowser_constructWindow( QWidget* toplevel ){
-	if( g_issueBrowserPanel == nullptr ){
-		g_issueBrowserPanel = new IssueBrowserPanel( toplevel );
-		QObject::connect( g_issueBrowserPanel, &QObject::destroyed, []( QObject* ){
-			g_issueBrowserPanel = nullptr;
-		} );
-	}
-	return g_issueBrowserPanel;
+Panel* IssueBrowser_constructWindow(){
+	static IssueBrowserPanel panel;
+	return &panel;
 }
 
 void IssueBrowser_destroyWindow(){
-	g_issueBrowserPanel = nullptr;
 }

@@ -31,6 +31,7 @@
 #include "stream/stringstream.h"
 #include "xmlstuff.h"
 #include "qerplugin.h"
+#include "panel.h"
 #include "gfx/draw.h"
 
 // we use these classes to let plugins draw inside the Radiant windows
@@ -162,9 +163,10 @@ public:
 	void Draw2D( gfx::DrawContext& context, VIEWTYPE vt ) override;
 };
 
-class CDbgDlg
+class CDbgDlg final : public ToolWindow
 {
 	std::vector<ISAXHandler*> m_feedbackElements;
+	int m_selected = -1;
 	ISAXHandler *m_pHighlight{};
 	IGL2DWindow* m_pDraw2D{};
 public:
@@ -175,7 +177,11 @@ public:
 private:
 	void SetHighlight( std::size_t row );
 	void DropHighlight();
+	void feedback_selection_changed();
+	void build( ui::Ui& ui, const ui::Rect& rect ) override;
 public:
+	CDbgDlg() : ToolWindow( "!q3mapDebug", "Q3Map debug window", { 300, 200, 420, 260 } ){
+	}
 	void draw2D( gfx::DrawContext& context, VIEWTYPE viewType ){
 		if ( m_pDraw2D != 0 ) {
 			m_pDraw2D->Draw2D( context, viewType );

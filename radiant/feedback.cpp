@@ -34,7 +34,7 @@
 
 #include "map.h"
 #include "mainframe.h"
-#include "unported.h"
+#include "browserwidgets.h"
 
 
 CDbgDlg g_DbgDlg;
@@ -217,6 +217,16 @@ void CWindingMsg::Draw2D( gfx::DrawContext& context, VIEWTYPE vt ){
 	context.state.blend = false;
 }
 
+// triggered when the user selects an entry in the feedback box
+void CDbgDlg::feedback_selection_changed(){
+	DropHighlight();
+
+	if( m_selected >= 0 && std::size_t( m_selected ) < m_feedbackElements.size() ){
+		SetHighlight( m_selected );
+	}
+	XY_UpdateAllWindows();
+}
+
 void CDbgDlg::DropHighlight(){
 	if ( m_pHighlight != 0 ) {
 		m_pHighlight->DropHighlight();
@@ -239,11 +249,34 @@ void CDbgDlg::Init(){
 	for( auto *e : m_feedbackElements )
 		e->Release();
 	m_feedbackElements.clear();
+	m_selected = -1;
+	XY_UpdateAllWindows();
 }
 
 void CDbgDlg::Push( ISAXHandler *pHandler ){
 	// push in the list
 	m_feedbackElements.push_back( pHandler );
 
-	Unported_show( "Q3Map debug window" );
+	// the list starts again without a selection
+	m_selected = -1;
+	feedback_selection_changed();
+
+	show();
+}
+
+void CDbgDlg::build( ui::Ui& ui, const ui::Rect& rect ){
+	const ui::Rect area = ui::inset( rect, ui.px( 6 ) );
+	const int margin = ui.px( 4 );
+	int width = 0;
+	for ( auto *element : m_feedbackElements )
+		width = std::max( width, ui.font().width( element->getName() ) + margin * 2 );
+	const FieldBackground background( ui );
+	const ui::ListEvent event = ui::list( ui, "!messages", area, int( m_feedbackElements.size() ), m_selected, [&]( const ui::ListRow& row ){
+		ui::Rect place = row.rect;
+		ui::cutLeft( place, margin );
+		ui.drawText( place, m_feedbackElements[row.index]->getName(), ui.theme().text );
+	}, 0, width );
+	if ( event.changed ) {
+		ui.post( [this]{ feedback_selection_changed(); } );
+	}
 }

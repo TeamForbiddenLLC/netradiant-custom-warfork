@@ -1,0 +1,99 @@
+# layers browser: tree, selection, visibility. Places of 'cam' are relative to the camera view, which is left of the panel:
+# rows are at 0.0156, 0.069, 0.1224, 0.1758, columns at 0.431 (current), 0.54 (name), 0.976 (select), 1.0136 (visible)
+window 1200 800
+view XY 0 0 0 1
+answer-file basewf/maps/layers.map
+command OpenMap
+command ToggleLayersBrowser
+expect base
+expect walls
+expect deep
+expect lights
+expect :check
+save same.map
+expect-file same.map 1 layerdef "base" -1 0 0 0
+expect-file same.map 1 layerdef "walls" 0 200 60 60
+expect-file same.map 1 layerdef "deep" 1 0 0 0
+expect-file same.map 1 layerdef "lights" -1 60 200 60
+grab layers main
+# select: a layer with those below it
+cam move 0.976 0.069
+wait 800
+expect SHIFT = Move to layer
+cam down 0.976 0.069
+cam up 0.976 0.069
+command DeleteSelection
+save selected.map
+expect-file selected.map 2 // brush
+expect-file selected.map 0 func_group
+expect-file selected.map 0 //@$& layer 1
+expect-file selected.map 0 //@$& layer 2
+expect-file selected.map 1 //@$& layer 3
+command Undo
+# another one instead, more with control, less with alt. The icon tells it
+cam down 0.976 0.1758
+cam up 0.976 0.1758
+cam move 0.976 0.0156 ctrl
+grab control main
+cam down 0.976 0.069 ctrl
+cam up 0.976 0.069 ctrl
+cam down 0.976 0.1224 alt
+cam up 0.976 0.1224 alt
+command DeleteSelection
+save more.map
+expect-file more.map 4 // brush
+expect-file more.map 0 "light"
+expect-file more.map 0 //@$& layer 1
+expect-file more.map 1 //@$& layer 2
+command Undo
+# not if the button is released elsewhere, and not in the column of the name
+command UnSelectSelection
+cam down 0.976 0.069
+cam up 0.976 0.0156
+cam down 0.54 0.069
+cam up 0.54 0.069
+command DeleteSelection
+save nothing.map
+expect-file nothing.map 6 // brush
+# move the selection to a layer with shift
+click -224 32 shift
+cam down 0.976 0.1758 shift
+cam up 0.976 0.1758 shift
+command UnSelectSelection
+save moved.map
+expect-file moved.map 2 //@$& layer 3
+expect-file moved.map 1 //@$& layer 1
+# hidden with those below, which can't be selected any more
+cam move 1.0136 0.069
+cam down 1.0136 0.069
+cam up 1.0136 0.069
+grab hidden main
+command InvertSelection
+command DeleteSelection
+save hidden.map
+expect-file hidden.map 4 // brush
+expect-file hidden.map 1 func_group
+command Undo
+command UnSelectSelection
+# the one below alone, then with its parent
+cam down 1.0136 0.1224
+cam up 1.0136 0.1224
+command InvertSelection
+command DeleteSelection
+save shown.map
+expect-file shown.map 1 // brush
+expect-file shown.map 1 //@$& layer 1
+command Undo
+# all; commands for the selection are not for what is hidden
+press eye_closed.png
+command InvertSelection
+command DeleteSelection
+save none.map
+expect-file none.map 6 // brush
+press eye_open.png
+command InvertSelection
+command DeleteSelection
+save all.map
+expect-file all.map 0 // brush
+command Undo
+command UnSelectSelection

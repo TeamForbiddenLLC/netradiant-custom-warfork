@@ -69,34 +69,6 @@ public:
 	}
 };
 
-struct UnportedCommand
-{
-	const char* name;
-	void show() const {
-		Unported_show( name );
-	}
-	void notActive( const BoolImportCallback& importer ) const {
-		importer( false );
-	}
-};
-static std::list<UnportedCommand> g_unportedCommands;
-
-static void unportedCommand( const char* name, const Accelerator& accelerator = {} ){
-	g_unportedCommands.push_back( { name } );
-	GlobalCommands_insert( name, ConstMemberCaller<UnportedCommand, void(), &UnportedCommand::show>( g_unportedCommands.back() ), accelerator );
-}
-static void unportedToggle( const char* name, const Accelerator& accelerator = {} ){
-	g_unportedCommands.push_back( { name } );
-	GlobalToggles_insert( name, ConstMemberCaller<UnportedCommand, void(), &UnportedCommand::show>( g_unportedCommands.back() ),
-	                      ConstMemberCaller<UnportedCommand, void(const BoolImportCallback&), &UnportedCommand::notActive>( g_unportedCommands.back() ), accelerator );
-}
-
-void Unported_registerCommands(){
-	// layerswindow.cpp
-	unportedCommand( "ExpandSelectionToLayers", Accelerator( "Ctrl+Q" ) );
-	unportedCommand( "LayersMenu", Accelerator( "Shift+Q" ) );
-}
-
 // 3D: model and prefab browsers
 
 #define UNPORTED_BROWSER( Name, Setting ) \
@@ -122,25 +94,3 @@ void Name##Browser_setBackgroundColour( const Vector3& colour ){ \
 }
 UNPORTED_BROWSER( Model, "ColorModBroBackground" )
 UNPORTED_BROWSER( Prefab, "ColorPrefabBroBackground" )
-
-// 3E: layers and issues
-
-Panel* LayersBrowser_constructWindow(){
-	static UnportedPanel panel( "Layers browser" );
-	return &panel;
-}
-void LayersBrowser_destroyWindow(){
-}
-Menu* LayersBrowser_createMoveSelectionMenu( Menu* parent ){
-	return parent->addMenu( "Move to layer" );
-}
-void Layers_registerCommands(){
-}
-void Layers_registerShortcuts(){
-}
-Panel* IssueBrowser_constructWindow(){
-	static UnportedPanel panel( "Issue browser" );
-	return &panel;
-}
-void IssueBrowser_destroyWindow(){
-}
