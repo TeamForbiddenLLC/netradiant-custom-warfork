@@ -1,0 +1,85 @@
+# console below the 2D view: menu, selected text, lines that are too long, place of the text. Places of 'cam' are relative to the camera view:
+# the first row is at 1.4928, the left edge at -0.668
+window 1200 800
+view XY 0 0 0 1
+command SelectConnectedEntities
+command ToggleLayersBrowser
+grab error main
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+expect Select All
+expect Copy All
+# nothing is selected, so nothing is copied
+press Copy
+expect Select All
+press Clear
+expect-not Select All
+command SelectConnectedEntities
+command UnSelectSelection
+# a part of the first line
+cam down -0.668 1.4928
+cam move -0.5 1.4928
+cam move -0.39 1.4928
+cam up -0.39 1.4928
+grab selected main
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+press Copy
+press plus.png
+key Ctrl+A
+key Ctrl+V
+key Return
+expect SelectConnectedEntities
+expect-not nothing
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+press Copy All
+press plus.png
+key Ctrl+A
+key Ctrl+V
+key Return
+expect SelectConnectedEntities: nothing found
+press right SelectConnectedEntities: nothing found
+press Delete
+expect-not nothing
+# new text does not move what is shown after scrolling up
+save a.map
+save b.map
+save c.map
+save d.map
+cam move -0.5 1.55
+cam wheel 0 100
+wait 50
+save e.map
+save f.map
+grab scrolled main
+cam down -0.668 1.4928
+cam move -0.5 1.4928
+cam move -0.05 1.4928
+cam up -0.05 1.4928
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+press Copy
+press plus.png
+key Ctrl+A
+key Ctrl+V
+key Return
+expect SelectConnectedEntities: nothing found
+# down again, it follows
+cam move -0.5 1.55
+cam wheel 0 -100
+save g.map
+grab end main
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+press Select All
+cam down -0.4 1.55 right
+cam up -0.4 1.55 right
+press Copy
+press plus.png
+key Ctrl+A
+key Ctrl+V
+key Return
+grab all main
+save all.map
+expect-file all.map 1 g.map
