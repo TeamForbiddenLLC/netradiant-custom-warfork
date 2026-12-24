@@ -1,0 +1,33 @@
+# rotation and scale dialogs stay open while the views are used
+window 1200 800
+view XY 0 0 0 1.2
+command UnSelectSelection
+drag -200 100 -120 180
+command ArbitraryRotation
+expect Arbitrary rotation
+press 0.000000
+key Ctrl+A
+type 90
+press Apply
+expect Arbitrary rotation
+press OK
+expect-not Arbitrary rotation
+save rotated.map
+command ArbitraryScale
+press 1.000000
+key Ctrl+A
+type 2
+key Return
+expect-not Arbitrary scale
+save scaled.map
+# Escape closes the active window only, and resets it
+command ArbitraryScale
+expect 2.000000
+key Escape
+expect-not Arbitrary scale
+command ArbitraryScale
+expect-not 2.000000
+grab scale main
+drag 0 0 10 10
+close Arbitrary scale
+expect-not Arbitrary scale

@@ -22,76 +22,41 @@
 #pragma once
 
 
-#include <QCompleter>
-#include <QStringListModel>
-#include <QObject>
-#include <QLineEdit>
-#include <QEvent>
-
 #include "generic/static.h"
 #include "signal/isignal.h"
 #include "shaderlib.h"
 
 #include "texwindow.h"
 
+#include <span>
+#include <string>
+#include <vector>
+
+/// \brief Names for ui::FieldOptions::suggestions.
 template<typename StringList>
-class EntryCompletion : public QObject
+class EntryCompletion
 {
-	QCompleter* m_completer{};
-	QStringListModel* m_model{};
+	std::vector<std::string> m_names;
+	bool m_connected{};
 	bool m_invalid = true;
-public:
-	~EntryCompletion(){
-		delete m_completer;
-	}
-
-	void connect( QLineEdit* entry ){
-		if ( m_completer == nullptr ) {
-			m_completer = new QCompleter;
-			m_model = new QStringListModel( m_completer );
-			m_completer->setModel( m_model );
-			m_completer->setCaseSensitivity( Qt::CaseSensitivity::CaseInsensitive );
-
-			StringList().connect( InvalidateCaller( *this ) );
-		}
-
-		entry->setCompleter( m_completer );
-		entry->installEventFilter( this );
-	}
 
 	void append( const char* string ){
-		if( m_model->insertRow( m_model->rowCount() ) ){
-			m_model->setData( m_model->index( m_model->rowCount() - 1 ), string );
-		}
+		m_names.push_back( string );
 	}
-	typedef MemberCaller<EntryCompletion, void(const char*), &EntryCompletion::append> AppendCaller;
-
-	void fill(){
-		StringList().forEach( AppendCaller( *this ) );
-		m_invalid = false;
-	}
-
-	void clear(){
-		m_model->removeRows( 0, m_model->rowCount() );
-	}
-
-	void update(){
-		if( m_invalid ){
-			clear();
-			fill();
-		}
-	}
-
 	void invalidate(){
 		m_invalid = true;
 	}
-	typedef MemberCaller<EntryCompletion, void(), &EntryCompletion::invalidate> InvalidateCaller;
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::FocusIn ) {
-			update();
+public:
+	/// \brief Collects the names, if they have changed. May be called from a build function.
+	std::span<const std::string> suggestions(){
+		if ( !std::exchange( m_connected, true ) ) {
+			StringList().connect( MemberCaller<EntryCompletion, void(), &EntryCompletion::invalidate>( *this ) );
 		}
-		return QObject::eventFilter( obj, event ); // standard event processing
+		if ( std::exchange( m_invalid, false ) ) {
+			m_names.clear();
+			StringList().forEach( MemberCaller<EntryCompletion, void(const char*), &EntryCompletion::append>( *this ) );
+		}
+		return m_names;
 	}
 };
 

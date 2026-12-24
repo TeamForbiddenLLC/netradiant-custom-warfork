@@ -21,7 +21,7 @@
 
 #include "select.h"
 
-#include "unported.h"
+#include "panel.h"
 
 #include "debugging/debugging.h"
 
@@ -29,6 +29,7 @@
 #include "iselection.h"
 #include "iundo.h"
 
+#include <algorithm>
 #include <vector>
 
 #include "stream/stringstream.h"
@@ -1580,14 +1581,83 @@ void Selection_SnapToGrid(){
 
 
 
+/// \brief Three numbers and OK, Cancel, Apply.
+class TransformDialog : public ToolWindow
+{
+	const SpinnerOptions m_options;
+	const double m_default;
+	virtual void apply() = 0;
+protected:
+	double m_values[3];
+
+	TransformDialog( const char* name, const char* title, const SpinnerOptions& options, double value )
+		: ToolWindow( name, title, { 300, 200, 270, 116 } ), m_options( options ), m_default( value ), m_values{ value, value, value }{
+	}
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		ui::beginRegion( ui, "!content", rect, false );
+		constexpr struct { const char *axis, *button; } rows[] = { { "X", "OK" }, { "Y", "Cancel" }, { "Z", "Apply" } };
+		for ( int i = 0; i < 3; ++i )
+		{
+			ui::row( ui, { ui.px( 24 ), ui.px( -90 ), -1 } );
+			ui::label( ui, rows[i].axis, MU_OPT_ALIGNCENTER );
+			Spinner_build( ui, rows[i].axis, m_values[i], m_options, ui.mu().last_rect );
+			if ( ui::button( ui, rows[i].button ) ) {
+				ui.post( [this, i]{ i == 0 ? accept() : i == 1 ? close() : apply(); } );
+			}
+		}
+		ui::endRegion( ui );
+	}
+	bool usesReturn() const override {
+		return true;
+	}
+	void accept() override {
+		apply();
+		hide();
+	}
+	void close() override {
+		hide();
+		std::ranges::fill( m_values, m_default ); // reset on close
+	}
+};
+
+class RotateDialog final : public TransformDialog
+{
+	void apply() override {
+		const Vector3 eulerXYZ( m_values[0], m_values[1], m_values[2] );
+
+		const auto command = StringStream<64>( "rotateSelectedEulerXYZ -x ", eulerXYZ[0], " -y ", eulerXYZ[1], " -z ", eulerXYZ[2] );
+		UndoableCommand undo( command );
+
+		GlobalSelectionSystem().rotateSelected( quaternion_for_euler_xyz_degrees( eulerXYZ ) );
+	}
+public:
+	RotateDialog() : TransformDialog( "!rotate", "Arbitrary rotation", { .min = -360, .max = 360, .decimals = 6, .wrap = true }, 0 ){
+	}
+}
+g_rotate_dialog;
+
 void DoRotateDlg(){
-	Unported_show( "Arbitrary rotation" );
+	g_rotate_dialog.show();
 }
 
+class ScaleDialog final : public TransformDialog
+{
+	void apply() override {
+		const float sx = m_values[0], sy = m_values[1], sz = m_values[2];
 
+		const auto command = StringStream<64>( "scaleSelected -x ", sx, " -y ", sy, " -z ", sz );
+		UndoableCommand undo( command );
+
+		Select_Scale( sx, sy, sz );
+	}
+public:
+	ScaleDialog() : TransformDialog( "!scale", "Arbitrary scale", { .min = -32768, .max = 32768, .decimals = 6 }, 1 ){
+	}
+}
+g_scale_dialog;
 
 void DoScaleDlg(){
-	Unported_show( "Arbitrary scale" );
+	g_scale_dialog.show();
 }
 
 

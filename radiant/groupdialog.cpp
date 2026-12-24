@@ -22,19 +22,62 @@
 #include "groupdialog.h"
 
 #include "gtkutil/widget.h"
+#include "preferencesystem.h"
+#include "stringio.h"
 
+#include <sstream>
 #include <string>
 #include <vector>
+
+static std::vector<FloatingWindow*>& floatingWindows(){
+	static std::vector<FloatingWindow*> windows; // constructed by the first static window
+	return windows;
+}
+
+FloatingWindow* FloatingWindow::s_active;
+
+FloatingWindow::FloatingWindow( const char* name, const ui::Rect& rect ) : m_name( name ), m_rect( rect ){
+	floatingWindows().push_back( this );
+}
+FloatingWindow::~FloatingWindow(){
+	std::erase( floatingWindows(), this );
+	deactivate();
+}
+
+void FloatingWindow::registerPreferences(){
+	struct Places
+	{
+		static void importString( const char* string ){
+			for ( std::istringstream in( string ); ; )
+			{
+				std::string name;
+				ui::Rect rect;
+				if ( !( in >> name >> rect.x >> rect.y >> rect.w >> rect.h ) ) {
+					break;
+				}
+				for ( FloatingWindow* window : floatingWindows() )
+					if ( name == window->m_name && rect.w > 0 && rect.h > 0 ) {
+						window->m_rect = rect;
+					}
+			}
+		}
+		static void exportString( const StringImportCallback& importer ){
+			std::ostringstream out;
+			for ( const FloatingWindow* window : floatingWindows() )
+				out << window->m_name << ' ' << window->m_rect.x << ' ' << window->m_rect.y << ' ' << window->m_rect.w << ' ' << window->m_rect.h << ' ';
+			importer( out.str().c_str() );
+		}
+	};
+	GlobalPreferenceSystem().registerPreference( "FloatingWindows", makeCallbackF( Places::importString ), makeCallbackF( Places::exportString ) );
+}
 
 bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content ){
 	mu_Context& mu = ui.mu();
 	mu_Container& container = *mu_get_container( &mu, m_name );
-	if ( container.rect.w == 0 ) {
-		container.rect = { ui.px( m_default.x ), ui.px( m_default.y ), ui.px( m_default.w ), ui.px( m_default.h ) };
-	}
-	// keep it reachable
-	container.rect.w = std::clamp( container.rect.w, std::min( ui.px( 160 ), ui.width() ), ui.width() );
-	container.rect.h = std::clamp( container.rect.h, std::min( ui.px( 100 ), ui.height() ), ui.height() );
+	// keep it reachable. The place is only changed by the user, so it comes back when the main window grows
+	container.rect = { ui.px( m_rect.x ), ui.px( m_rect.y ), ui.px( m_rect.w ), ui.px( m_rect.h ) };
+	container.rect.w = std::clamp( container.rect.w, std::min( ui.px( 100 ), ui.width() ), ui.width() );
+	container.rect.h = std::clamp( container.rect.h, std::min( ui.px( 60 ), ui.height() ), ui.height() );
 	container.rect.x = std::clamp( container.rect.x, 0, ui.width() - container.rect.w );
 	container.rect.y = std::clamp( container.rect.y, 0, ui.height() - container.rect.h );
 	container.open = 1;
@@ -48,11 +91,38 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	ui::Rect caption = bar;
 	const ui::Rect closeRect = ui::cutRight( caption, bar.h );
 
+	if ( mu.mouse_pressed != 0 ) {
+		if ( mu.hover_root == &container ) {
+			s_active = this;
+		}
+		else{
+			deactivate();
+		}
+	}
+	// the distance is measured from the press, so nothing is lost by rounding
+	const float scale = shell::globalShell().scale();
+	static ui::Rect s_pressedRect;
+	static int s_pressedX, s_pressedY;
+	const auto dragged = [&]( ui::Id id ){
+		if ( mu.focus != id || mu.mouse_down != MU_MOUSE_LEFT ) {
+			return false;
+		}
+		if ( mu.mouse_pressed != 0 ) {
+			s_pressedRect = { int( rect.x / scale ), int( rect.y / scale ), int( rect.w / scale ), int( rect.h / scale ) };
+			s_pressedX = mu.mouse_pos.x;
+			s_pressedY = mu.mouse_pos.y;
+		}
+		return mu.mouse_pos.x != s_pressedX || mu.mouse_pos.y != s_pressedY || mu.mouse_delta.x != 0 || mu.mouse_delta.y != 0;
+	};
+	const auto distance = [&]( int from, int to ){
+		return int( ( to - from ) / scale );
+	};
 	const ui::Id move = ui.id( "!move" );
 	mu_update_control( &mu, move, caption, 0 );
-	if ( mu.focus == move && mu.mouse_down == MU_MOUSE_LEFT ) {
-		container.rect.x += mu.mouse_delta.x;
-		container.rect.y += mu.mouse_delta.y;
+	if ( dragged( move ) ) {
+		m_rect = s_pressedRect;
+		m_rect.x += distance( s_pressedX, mu.mouse_pos.x );
+		m_rect.y += distance( s_pressedY, mu.mouse_pos.y );
 	}
 	ui.drawRect( bar, ui.theme().title );
 	ui.drawText( ui::inset( caption, ui.px( 4 ) ), title, ui.theme().text );
@@ -66,9 +136,10 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	const auto resize = [&]( const char* name, const ui::Rect& handle, bool x, bool y ){
 		const ui::Id id = ui.id( name );
 		mu_update_control( &mu, id, handle, 0 );
-		if ( mu.focus == id && mu.mouse_down == MU_MOUSE_LEFT ) {
-			container.rect.w += x ? mu.mouse_delta.x : 0;
-			container.rect.h += y ? mu.mouse_delta.y : 0;
+		if ( dragged( id ) ) {
+			m_rect = s_pressedRect;
+			m_rect.w += x ? distance( s_pressedX, mu.mouse_pos.x ) : 0;
+			m_rect.h += y ? distance( s_pressedY, mu.mouse_pos.y ) : 0;
 		}
 		if ( mu.hover == id || mu.focus == id ) {
 			using Cursor = shell::Shell::Cursor;
@@ -83,9 +154,73 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	ui::cutLeft( area, edge );
 
 	content( area );
-	ui.drawBox( rect, ui.theme().border );
+	ui.drawBox( rect, active() ? ui.theme().accent : ui.theme().border );
 	mu_end_window( &mu );
 	return !closed;
+}
+
+static std::vector<ToolWindow*>& toolWindows(){
+	static std::vector<ToolWindow*> windows;
+	return windows;
+}
+
+ToolWindow::ToolWindow( const char* name, const char* title, const ui::Rect& rect ) : m_window( name, rect ), title( title ){
+	toolWindows().push_back( this );
+}
+ToolWindow::~ToolWindow(){
+	std::erase( toolWindows(), this );
+}
+
+void ToolWindow::show(){
+	m_shown = true;
+	m_window.raise();
+	shell::globalShell().ui().requestRedraw();
+	shownChanged();
+}
+void ToolWindow::hide(){
+	if ( std::exchange( m_shown, false ) ) {
+		m_window.deactivate();
+		shell::globalShell().ui().requestRedraw();
+		shownChanged();
+	}
+}
+
+void ToolWindow::buildAll( ui::Ui& ui ){
+	const std::vector<ToolWindow*> windows = toolWindows();
+	for ( ToolWindow* window : windows )
+	{
+		if ( !window->m_shown ) {
+			continue;
+		}
+		if ( window->m_window.active() && !ui.popupOpen() ) { // before text fields, which use these keys too
+			for ( const ui::Event& event : ui.events() )
+			{
+				if ( event.type != ui::Event::KeyDown || event.consumed || ( event.key.mods & ~ui::ModKeypad ) != 0 ) {
+					continue;
+				}
+				if ( event.key.code == ui::KeyEscape ) {
+					ui.claimKeyboard(); // no shortcut
+					ui.post( [window]{ window->close(); } );
+				}
+				else if ( ( event.key.code == ui::KeyReturn || event.key.code == ui::KeyEnter ) && window->usesReturn() ) {
+					ui.claimKeyboard();
+					ui.post( [window]{ window->accept(); } );
+				}
+			}
+		}
+		if ( !window->m_window.build( ui, window->title.c_str(), [&]( const ui::Rect& rect ){ window->build( ui, rect ); } ) ) {
+			ui.post( [window]{ window->close(); } );
+		}
+	}
+}
+
+bool ToolWindow::closeByTitle( std::string_view title ){
+	for ( ToolWindow* window : toolWindows() )
+		if ( window->m_shown && window->title.find( title ) != std::string::npos ) {
+			window->close();
+			return true;
+		}
+	return false;
 }
 
 namespace

@@ -68,32 +68,37 @@ static double spinner_step( double value, int decimals, bool up ){
 	return std::max( smallest, std::pow( 10., std::floor( std::log10( std::round( value * shift ) / shift ) ) - 1 ) );
 }
 
-static std::string spinner_text( const DialogItem& item ){
+static std::string spinner_text( double number, int decimals ){
 	char text[64];
-	snprintf( text, sizeof( text ), "%.*f", item.decimals, item.number );
+	snprintf( text, sizeof( text ), "%.*f", decimals, number );
 	return text;
 }
 
 /// \param label place of the name, which can be dragged to change the value
-static void Spinner_build( ui::Ui& ui, DialogItem& item, const ui::Rect& label ){
+bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOptions& item, const ui::Rect& label ){
+	const double before = value;
 	mu_Context& mu = ui.mu();
 	const ui::Rect rect = ui::next( ui );
-	const ui::Id id = ui.id( "!value" );
+	const ui::Id id = ui.id( name );
 	const bool editing = ui.field.id == id;
 	if ( editing ) {
 		const char* text = ui.field.edit.text().c_str();
 		char* end;
 		const double number = strtod( text, &end );
 		if ( end != text && std::isfinite( number ) ) {
-			item.number = number;
+			value = number;
 		}
 	}
 	const auto stepBy = [&]( int steps, double factor ){
-		item.number = std::clamp( item.number + steps * factor * spinner_step( item.number, item.decimals, steps > 0 ), item.min, item.max );
-		item.number = strtod( spinner_text( item ).c_str(), nullptr );
+		value += steps * factor * spinner_step( value, item.decimals, steps > 0 );
+		if ( item.wrap && ( value > item.max || value < item.min ) ) {
+			value = value > item.max ? item.min : item.max;
+		}
+		value = std::clamp( value, item.min, item.max );
+		value = strtod( spinner_text( value, item.decimals ).c_str(), nullptr );
 		if ( editing ) {
 			ui.field.edit.selectAll();
-			ui.field.edit.insert( spinner_text( item ) );
+			ui.field.edit.insert( spinner_text( value, item.decimals ) );
 			ui.field.edit.selectAll();
 		}
 	};
@@ -103,7 +108,7 @@ static void Spinner_build( ui::Ui& ui, DialogItem& item, const ui::Rect& label )
 	};
 
 	static int dragged; // rest of the distance
-	const ui::Id drag = ui.id( "!drag" );
+	const ui::Id drag = ui.id( std::string( name ) + "!drag" );
 	mu_update_control( &mu, drag, label, 0 );
 	if ( ui.pressed( drag ) ) {
 		dragged = 0;
@@ -141,7 +146,8 @@ static void Spinner_build( ui::Ui& ui, DialogItem& item, const ui::Rect& label )
 		}
 	}
 	mu_layout_set_next( &mu, rect, 0 );
-	ui::spinBox( ui, "!value", item.number, { .min = item.min, .max = item.max, .step = spinner_step( item.number, item.decimals, !down ), .decimals = item.decimals } );
+	ui::spinBox( ui, name, value, { .min = item.min, .max = item.max, .step = spinner_step( value, item.decimals, !down ), .decimals = item.decimals } );
+	return value != before;
 }
 
 static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth ){
@@ -242,10 +248,10 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 	case DialogItem::Spinner:
 		field( { ui.px( 120 ), -1 } );
 		if ( enabled ) {
-			Spinner_build( ui, item, label );
+			Spinner_build( ui, "!value", item.number, { .min = item.min, .max = item.max, .decimals = item.decimals }, label );
 		}
 		else{
-			std::string text = spinner_text( item );
+			std::string text = spinner_text( item.number, item.decimals );
 			ui::textField( ui, "!value", text, { .enabled = false } );
 		}
 		ui::label( ui, item.suffix );

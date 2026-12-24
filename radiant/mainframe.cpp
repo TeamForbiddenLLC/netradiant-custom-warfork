@@ -1736,6 +1736,7 @@ void MainFrame::Build( ui::Ui& ui ){
 	if ( !g_Layout_builtInGroupDialog.m_value || CurrentStyle() == eFloating ) {
 		GroupDialog_buildFloating( ui );
 	}
+	ToolWindow::buildAll( ui );
 	Menu_buildPopup( ui );
 	WaitDialog_build( ui );
 }
@@ -1874,6 +1875,7 @@ void MainFrame_Construct(){
 	Patch_registerCommands();
 	XYShow_registerCommands();
 
+	FloatingWindow::registerPreferences();
 	for ( const auto& [ name, ratio ] : { std::pair( "SplitColumns", &g_hSplit ), std::pair( "SplitLeft", &g_vSplit ), std::pair( "SplitRight", &g_vSplit2 ), std::pair( "SplitGroupDialog", &g_groupSplit ) } )
 		GlobalPreferenceSystem().registerPreference( name, FloatImportStringCaller( *ratio ), FloatExportStringCaller( *ratio ) );
 	GlobalPreferenceSystem().registerPreference( "QE4StyleWindows", makeIntStringImportCallback( LatchedAssignCaller( g_Layout_viewStyle ) ), IntExportStringCaller( g_Layout_viewStyle.m_latched ) );

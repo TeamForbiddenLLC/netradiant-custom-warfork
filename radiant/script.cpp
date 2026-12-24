@@ -27,7 +27,8 @@
 ///   expect TEXT                       fails unless this is shown
 ///   expect-not TEXT
 ///   wait MILLISECONDS
-///   grab NAME [AREA]                  writes NAME.png: 'main' (default), 'camera' or 'xy'
+///   close TITLE                       closes a tool window or the dialog
+///   grab NAME [AREA]                  writes NAME.png: 'main' (default), 'camera' or 'xy'. Else fails unless AREA is shown
 ///   time VIEW COUNT                   draws 'camera' or 'xy' repeatedly, and prints the average time
 ///   save PATH                         writes the map
 /// Paths are relative to the directory of the script's output, which is the environment variable RADIANT_SCRIPT_OUTPUT.
@@ -37,6 +38,7 @@
 #include "camwindow.h"
 #include "commands.h"
 #include "mainframe.h"
+#include "panel.h"
 #include "map.h"
 #include "xywindow.h"
 #include "shell/shell.h"
@@ -447,7 +449,7 @@ bool run( const std::string& line ){
 			}
 			rect = viewRect( *view );
 		}
-		else if ( area != "main" && area != name ) {
+		else if ( area != "main" && area != name && findShown( line.substr( line.find( area ) ) ) == nullptr ) { // a title, only to check it
 			return false;
 		}
 		const std::vector<uint8_t>& pixels = shell().capture();
@@ -472,6 +474,22 @@ bool run( const std::string& line ){
 			shell().processEvents();
 		}
 		fprintf( stderr, "script: time %s: %.2f ms\n", word.c_str(), ( seconds() - start ) * 1000 / count );
+		return true;
+	}
+	if ( word == "close" ) {
+		std::string title;
+		std::getline( in >> std::ws, title );
+		if ( ToolWindow::closeByTitle( title ) ) {
+			return true;
+		}
+		if ( !shell().ui().modal() || findShown( title ) == nullptr ) {
+			return false;
+		}
+		ui::Event event;
+		event.type = ui::Event::KeyDown;
+		event.key = { ui::KeyEscape };
+		shell().ui().push( event );
+		processEvents( 0 );
 		return true;
 	}
 	if ( word == "save" ) {

@@ -13,19 +13,81 @@ public:
 	virtual void build( ui::Ui& ui, const ui::Rect& rect ) = 0;
 };
 
-/// \brief Movable window inside of the main window.
+/// \brief Movable window inside of the main window. The place is saved in the preferences.
 class FloatingWindow
 {
 	const char* m_name;
-	ui::Rect m_default; // in units of the interface
+	ui::Rect m_rect; // in units of the interface
 	bool m_raise{};
+	static FloatingWindow* s_active;
 public:
-	FloatingWindow( const char* name, const ui::Rect& rect ) : m_name( name ), m_default( rect ){
-	}
-	/// \brief Puts the window in front of the others.
+	/// \param name unique, also in the preferences
+	/// \param rect default place in units of the interface
+	FloatingWindow( const char* name, const ui::Rect& rect );
+	~FloatingWindow();
+	FloatingWindow( const FloatingWindow& ) = delete;
+	FloatingWindow& operator=( const FloatingWindow& ) = delete;
+	/// \brief Puts the window in front of the others and activates it.
 	void raise(){
 		m_raise = true;
+		s_active = this;
+	}
+	/// \brief The window was clicked or raised last. It gets keys like Escape.
+	bool active() const {
+		return s_active == this;
+	}
+	void deactivate(){
+		if ( active() ) {
+			s_active = nullptr;
+		}
 	}
 	/// \return false if the close button was pressed. \p content gets the free area.
 	bool build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content );
+
+	static void registerPreferences();
+};
+
+/// \brief Window of a tool, which stays open while the user works in the views. The main window builds all that are shown.
+/// Derive from it and make a static object. See RotateDialog in select.cpp for a small example.
+class ToolWindow
+{
+	FloatingWindow m_window;
+	bool m_shown{};
+public:
+	std::string title;
+
+	/// \param name unique, see FloatingWindow
+	ToolWindow( const char* name, const char* title, const ui::Rect& rect );
+	virtual ~ToolWindow();
+
+	bool shown() const {
+		return m_shown;
+	}
+	/// \brief Shows the window in front of the others.
+	void show();
+	void hide();
+	void toggle(){
+		m_shown ? hide() : show();
+	}
+
+	static void buildAll( ui::Ui& ui );
+	/// \brief Closes the shown window whose title contains \p title, like its close button. For scripts.
+	static bool closeByTitle( std::string_view title );
+
+protected:
+	/// \brief Builds the content. The same rules as for Panel::build().
+	virtual void build( ui::Ui& ui, const ui::Rect& rect ) = 0;
+	// The following run outside of build functions.
+	/// \brief Close button, or Escape while the window is active.
+	virtual void close(){
+		hide();
+	}
+	/// \brief Return while the window is active, also in a text field.
+	/// \return false if the key is not used
+	virtual bool usesReturn() const {
+		return false;
+	}
+	virtual void accept(){}
+	/// \brief After show() and hide().
+	virtual void shownChanged(){}
 };
