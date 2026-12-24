@@ -1,0 +1,37 @@
+# drags in the 2D view. The counters show the whole map without a selection, else the selection
+window 1200 800
+view XY 0 0 0 1.2
+command UnSelectSelection
+wait 50
+expect 4
+# a new brush, released outside of the view
+drag -300 -300 -100 -1000
+command UnSelectSelection
+wait 50
+expect 5
+command Undo
+command Undo
+view XY 0 0 0 1.2
+drag -200 100 -120 180
+# the status bar shows the position while something is moved, not while a brush is drawn
+drag -160 140 -128 140
+expect x: -128.0  y:  144.0
+command Undo
+command UnSelectSelection
+wait 50
+expect 5
+# rectangle
+drag -220 80 -100 200 right shift
+wait 50
+expect 1
+command UnSelectSelection
+# moving the brush out of the view scrolls it, and stops with the release
+click -160 140 shift
+drag -160 140 -1000 140
+grab chased xy
+wait 100
+grab chase-stopped xy
+command DeleteSelection
+command UnSelectSelection
+wait 50
+expect 4

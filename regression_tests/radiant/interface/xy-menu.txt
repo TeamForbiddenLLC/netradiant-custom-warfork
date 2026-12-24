@@ -1,0 +1,47 @@
+# context menu of the 2D view: content follows the selection, entities are created at the clicked place
+window 1200 800
+view XY 0 0 0 1.2
+click 100 100 right
+expect Display
+expect New Entity
+expect-not Make detail
+expect-not Caulk selection
+expect-not Move to layer
+press Display
+expect Show wireframe
+click 300 -300
+expect-not New Entity
+click 100 100 right
+press New Entity
+press light
+expect-not New Entity
+save light.map
+command UnSelectSelection
+click -32 -32 shift
+click -100 100 right
+expect Make detail
+expect Make structural
+expect Caulk selection
+expect Move to layer
+expect-not Select vertex row
+expect-not Convert Prefab
+key Escape
+command UnSelectSelection
+# control keeps the menu open, the right button converts what is selected
+click 200 -200 right
+press New Entity
+press ctrl light
+press ctrl light
+expect New Entity
+press right path_corner
+expect-not New Entity
+save convert.map
+# a patch in vertex mode
+command UnSelectSelection
+drag -200 -200 -100 -100
+command PatchCylinder
+command DragVertices
+drag -230 -230 -70 -70 right shift
+click 200 100 right
+expect Select vertex row
+key Escape

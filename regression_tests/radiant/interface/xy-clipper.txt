@@ -1,0 +1,36 @@
+# the pauses keep the second click from being a double click, which cuts
+window 1200 800
+view XY 0 0 0 2
+drag -200 100 -120 180
+command ToggleClipper
+click -160 80
+wait 300
+click -160 200
+wait 300
+key Shift+Return
+command ToggleClipper
+command UnSelectSelection
+wait 50
+expect 6
+command Undo
+command Undo
+command Undo
+command UnSelectSelection
+wait 50
+expect 4
+# quick clip leaves the tool after the cut
+drag -200 100 -120 180
+wait 300
+click -160 80 ctrl
+wait 300
+click -160 200 ctrl
+wait 300
+key Shift+Return
+command UnSelectSelection
+wait 50
+expect 6
+save quick.map
+drag 50 -250 150 -150
+command UnSelectSelection
+wait 50
+expect 7
