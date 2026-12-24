@@ -56,8 +56,9 @@ float4 psTriangleDiscard( Varyings input ) : SV_Target
 }
 
 // ---- lines
-// With multisampling lines are rectangles. Without it they are parallelograms, whose ends are parallel to the minor axis, and cover the
-// pixels whose diamond is left by the line. Points on the border between two pixels belong to the left and lower one.
+// Lines are parallelograms, whose ends are parallel to the minor axis, also with multisampling in Apple's implementation of OpenGL.
+// Without multisampling they cover the pixels whose diamond is left by the line. Points on the border between two pixels belong to the
+// left and lower one.
 // Positions are calculated here in pixels, and emitted with w = 1, as the ends have to be exact. Varyings are divided by w explicitly.
 
 struct LineVaryings
@@ -141,10 +142,9 @@ LineVaryings vsLine( uint index : SV_VertexID )
 	float2 p;
 	float t;
 	if ( ( flags & FLAG_MULTISAMPLE ) != 0 ) {
-		const float2 direction = normalize( wb - wa );
-		p = end + float2( -direction.y, direction.x ) * side * max( gPushConstants.lineWidth, 1 );
+		p = float2( end.x, end.y + side * max( gPushConstants.lineWidth, 1 ) );
 		t = atB ? 1 : 0;
-		output.distance = segment.distance + ( atB ? distance( wa, wb ) : 0 );
+		output.distance = segment.distance + ( atB ? abs( major ) : 0 );
 	}
 	else{
 		const float direction = major > 0 ? 1 : -1;

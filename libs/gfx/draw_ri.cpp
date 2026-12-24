@@ -1359,7 +1359,7 @@ float RIDrawContext::linePixels( const float* a, const float* b ) const {
 	}
 	const float dx = w[1][0] - w[0][0], dy = w[1][1] - w[0][1];
 	if ( m_samples > 1 ) {
-		return std::sqrt( dx * dx + dy * dy );
+		return std::max( std::fabs( dx ), std::fabs( dy ) );
 	}
 	const int x = std::fabs( dy ) > std::fabs( dx ) ? 1 : 0;
 	const float major = x == 0 ? dx : dy, minor = x == 0 ? dy : dx;

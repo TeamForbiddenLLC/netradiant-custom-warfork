@@ -271,7 +271,7 @@ static void testLines(){
 	CHECK( wide.column( 24, 0, 10 ) == ".###..###." );
 	CHECK( wide.row( 3, 30, 40 ) == ".#........" );
 
-	// with multisampling lines are rectangles
+	// with multisampling the ends are not aligned to pixels, but still parallel to an axis
 	const Image smooth = render( "lines-multisampled", []( DrawContext& context ){
 		line( context, 2, 3.5f, 8, 3.5f );
 		line( context, 12, 3, 18, 3 );
@@ -289,7 +289,7 @@ static void testLines(){
 	for ( int y = 0; y < 64; ++y )
 		for ( int x = 31; x < 64; ++x )
 			area += ( smooth.at( x, y ) & 255 ) / 255.;
-	CHECK( std::fabs( area - 8 * std::hypot( 20, 13 ) ) < 3 );
+	CHECK( std::fabs( area - 8 * 20 ) < 3 );
 
 }
 
@@ -364,7 +364,7 @@ static void testColours(){
 		CHECK( image.at( 33, 5 ) == 0xffff00 && image.at( 36, 4 ) == 0xffff00 );
 		CHECK( image.at( 43, 3 ) == c_blue && image.at( 46, 7 ) == 0xffff00 );
 		CHECK( image.at( 56, 3 ) == c_blue && image.at( 53, 6 ) == 0xffff00 );
-		CHECK( image.at( 5, 11 ) == c_blue && image.at( 8, 15 ) == c_blue && image.at( 5, 15 ) == c_blue );
+		CHECK( image.at( 5, 11 ) == c_blue && image.at( 8, 15 ) == c_blue && image.at( 5, 15 ) != 0 && ( image.at( 5, 15 ) & 0xffff00 ) == 0 );
 		CHECK( image.at( 15, 11 ) == 0xffff00 && image.at( 11, 15 ) == 0xffff00 && image.at( 15, 15 ) == 0 );
 		CHECK( image.at( 25, 11 ) == c_red && image.at( 28, 15 ) == c_red && image.at( 25, 15 ) == 0 );
 		CHECK( image.at( 35, 11 ) == 0xffff00 && image.at( 35, 15 ) == 0 );
