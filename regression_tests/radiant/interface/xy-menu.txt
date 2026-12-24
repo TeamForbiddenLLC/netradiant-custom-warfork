@@ -6,7 +6,7 @@ expect Display
 expect New Entity
 expect-not Make detail
 expect-not Caulk selection
-expect-not Move to layer
+expect-not Move selection to layer
 press Display
 expect Show wireframe
 click 300 -300
@@ -25,7 +25,7 @@ click -100 100 right
 expect Make detail
 expect Make structural
 expect Caulk selection
-expect Move to layer
+expect Move selection to layer
 expect-not Select vertex row
 expect-not Convert Prefab
 key Escape
