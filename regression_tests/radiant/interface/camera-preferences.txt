@@ -8,7 +8,6 @@ press Camera
 press 100
 key Ctrl+A
 type 60
-key Return
 press Discrete movement
 press OK
 expect-not NetRadiant Preferences

@@ -408,15 +408,18 @@ public:
 		height = 150;
 		const char* engine;
 #if defined( WIN32 )
-		engine = g_pGameDescription->getRequiredKeyValue( "engine_win32" );
+		engine = g_pGameDescription->getKeyValue( "engine_win32" );
 #elif defined( __linux__ ) || defined ( __FreeBSD__ )
-		engine = g_pGameDescription->getRequiredKeyValue( "engine_linux" );
+		engine = g_pGameDescription->getKeyValue( "engine_linux" );
 #elif defined( __APPLE__ )
-		engine = g_pGameDescription->getRequiredKeyValue( "engine_macos" );
+		engine = g_pGameDescription->getKeyValue( "engine_macos" );
 #else
 #error "unsupported platform"
 #endif
-		m_text = StringStream( "Select directory, where game executable sits (typically ", Quoted( engine ), ")" ).c_str();
+		m_text = "Select directory, where game executable sits";
+		if ( !string_empty( engine ) ) { // not every game names it for every system
+			m_text += StringStream( " (typically ", Quoted( engine ), ")" ).c_str();
+		}
 		PreferencesPage page( *this, addForm( "Path settings" ) );
 		Paths_constructPreferences( page );
 	}

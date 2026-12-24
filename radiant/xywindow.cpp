@@ -967,7 +967,6 @@ void XYWnd::OnContextMenu(){
 }
 
 static FreezePointer g_xywnd_freezePointer;
-static int g_dragMove[2]; // pixels that are not scrolled yet
 
 unsigned int Move_buttons(){
 	return RAD_RBUTTON;
@@ -978,22 +977,13 @@ void XYWnd::Move_Begin(){
 		Move_End();
 	}
 	m_move_started = true;
-	g_dragMove[0] = g_dragMove[1] = 0;
 	g_xywnd_freezePointer.freeze_pointer( m_widget.get(),
 		[this]( int x, int y, const MouseEvent& event ){
 			if ( x == 0 && y == 0 ) {
 				return;
 			}
 			EntityCreate_MouseMove( x, y );
-			// motion counts in units of the interface, not in pixels
-			const float scale = m_widget->scale();
-			int units[2];
-			for ( int i = 0; i < 2; ++i ) {
-				g_dragMove[i] += i == 0 ? x : y;
-				units[i] = int( g_dragMove[i] / scale );
-				g_dragMove[i] -= float_to_integer( units[i] * scale );
-			}
-			Scroll( -units[0], units[1] );
+			Scroll( -x, y );
 		},
 		[this](){
 			Move_End();
@@ -1025,7 +1015,7 @@ void XYWnd::Zoom_Begin( int x, int y ){
 		[this]( int x, int y, const MouseEvent& event ){
 			if ( y != 0 ) {
 				g_dragZoom += y;
-				const int threshold = float_to_integer( 16 * m_widget->scale() ); // motion counts in units of the interface
+				const int threshold = 16;
 				while ( abs( g_dragZoom ) > threshold )
 				{
 					if ( g_dragZoom > 0 ) {
