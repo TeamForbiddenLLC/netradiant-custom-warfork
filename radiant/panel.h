@@ -75,6 +75,10 @@ public:
 	static bool closeByTitle( std::string_view title );
 
 protected:
+	/// \brief It was clicked or shown last, so it gets keys.
+	bool active() const {
+		return m_window.active();
+	}
 	/// \brief Builds the content. The same rules as for Panel::build().
 	virtual void build( ui::Ui& ui, const ui::Rect& rect ) = 0;
 	// The following run outside of build functions.
