@@ -95,7 +95,7 @@ enum VIEWTYPE
 // the radiant core API
 struct _QERFuncTable_1
 {
-	INTEGER_CONSTANT( Version, 1 );
+	INTEGER_CONSTANT( Version, 2 );
 	STRING_CONSTANT( Name, "radiant" );
 
 	const char* ( *getEnginePath )( );
