@@ -3695,6 +3695,24 @@ public:
 			fi.setSelected( mode, select );
 		}
 	}
+	void exportComponentSelection( SelectionSystem::EComponentMode mode, std::vector<unsigned char>& state ) const override {
+		state.clear();
+		if ( mode == SelectionSystem::eFace ) {
+			state.reserve( m_faceInstances.size() );
+			for ( const auto& fi : m_faceInstances ) {
+				state.push_back( fi.isSelected() ? 1 : 0 );
+			}
+		}
+	}
+	void importComponentSelection( SelectionSystem::EComponentMode mode, const std::vector<unsigned char>& state ) override {
+		if ( mode == SelectionSystem::eFace ) {
+			for ( std::size_t i = 0; i < m_faceInstances.size() && i < state.size(); ++i ) {
+				if ( state[i] ) {
+					m_faceInstances[i].setSelected( mode, true );
+				}
+			}
+		}
+	}
 	void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) override {
 		test.BeginMesh( localToWorld() );
 

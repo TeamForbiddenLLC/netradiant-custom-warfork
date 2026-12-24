@@ -22,6 +22,7 @@
 #include "selection.h"
 
 #include <cmath>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -29,6 +30,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include "tools.h"
 #include "selection_.h"
 #include "selection_render.h"
 #include "selection_volume.h"
@@ -1095,7 +1097,9 @@ private:
 		EMode mode;
 		EComponentMode componentMode;
 		std::set<scene::Node*> selectedNodes;
-		std::set<scene::Node*> componentNodes;
+		// node -> which of its components were selected (instance-defined encoding,
+		// empty when the instance has no component-level snapshot support)
+		std::map<scene::Node*, std::vector<unsigned char>> componentStates;
 
 		bool operator==( const SelectionSnapshot& other ) const = default;
 	};
@@ -1107,6 +1111,7 @@ private:
 		std::vector<SelectionSnapshot> m_redo;
 		std::optional<SelectionSnapshot> m_before;
 		std::optional<SelectionSnapshot> m_pendingBefore;
+		bool m_pushedDuringCommand = false;
 		bool m_restoring = false;
 		std::optional<SelectionSnapshot> m_pendingRestore;
 		std::size_t m_restoreGeneration = 0;
@@ -1121,19 +1126,33 @@ private:
 			m_redo.clear();
 			m_before.reset();
 			m_pendingBefore.reset();
+			m_pushedDuringCommand = false;
 			m_pendingRestore.reset();
 			++m_restoreGeneration;
 		}
 		void begin() override {
 			m_before = m_system.captureSelectionSnapshot();
 			m_pendingBefore = m_before;
+			m_pushedDuringCommand = false;
 		}
 		bool finish() override {
 			const SelectionSnapshot after = m_system.captureSelectionSnapshot();
 			const bool changed = m_before.has_value() && !( *m_before == after );
-			m_before.reset();
 			m_pendingBefore.reset();
 			return changed;
+		}
+		// every undo entry needs exactly one selection snapshot so undo/redo stay in
+		// sync with the undo/redo stacks: selection changes push their own snapshot in
+		// onSelectionChanged(); commands that only changed map state get the unchanged
+		// "before" snapshot here, so undoing them keeps the current selection
+		void commit( bool operationAdded ) override {
+			if ( operationAdded && m_before.has_value() && !m_pushedDuringCommand ) {
+				m_undo.push_back( *m_before );
+				m_redo.clear();
+			}
+			m_before.reset();
+			m_pendingBefore.reset();
+			m_pushedDuringCommand = false;
 		}
 		void undo() override {
 			if ( m_undo.empty() ) {
@@ -1163,6 +1182,7 @@ private:
 			m_undo.push_back( *m_pendingBefore );
 			m_redo.clear();
 			m_pendingBefore.reset();
+			m_pushedDuringCommand = true;
 		}
 	private:
 		void scheduleRestore( SelectionSnapshot&& snapshot ){
@@ -1381,15 +1401,19 @@ public:
 		}
 		for ( scene::Instance* instance : m_component_selection )
 		{
-			snapshot.componentNodes.insert( instance->path().top().get_pointer() );
+			std::vector<unsigned char> state;
+			if ( ComponentSelectionTestable* component = Instance_getComponentSelectionTestable( *instance ) ) {
+				component->exportComponentSelection( snapshot.componentMode, state );
+			}
+			snapshot.componentStates[instance->path().top().get_pointer()] = std::move( state );
 		}
 
 		return snapshot;
 	}
 	void restoreSelectionSnapshot( const SelectionSnapshot& snapshot ){
-		SetMode( snapshot.mode );
-		SetComponentMode( snapshot.componentMode );
-
+		// deselect/select first: clearing a component selection while in component
+		// mode fires ComponentMode_SelectionChanged, which resets the mode to default
+		// when nothing is selected yet, so the snapshot's mode is restored last
 		setSelectedAllComponents( false );
 		setSelectedAll( false );
 
@@ -1407,8 +1431,14 @@ public:
 					}
 				}
 				if ( ComponentSelectionTestable* component = Instance_getComponentSelectionTestable( instance ) ) {
-					if ( m_snapshot.componentNodes.find( path.top().get_pointer() ) != m_snapshot.componentNodes.end() ) {
-						component->setSelectedComponents( true, m_snapshot.componentMode );
+					const auto it = m_snapshot.componentStates.find( path.top().get_pointer() );
+					if ( it != m_snapshot.componentStates.end() ) {
+						if ( !it->second.empty() ) {
+							component->importComponentSelection( m_snapshot.componentMode, it->second );
+						}
+						else {
+							component->setSelectedComponents( true, m_snapshot.componentMode );
+						}
 					}
 				}
 				return true;
@@ -1416,6 +1446,11 @@ public:
 		};
 
 		GlobalSceneGraph().traverse( RestoreSelectionWalker( snapshot ) );
+
+		SetMode( snapshot.mode );
+		SetComponentMode( snapshot.componentMode );
+		ComponentModeChanged();
+		SceneChangeNotify();
 	}
 
 	void foreachSelected( const Visitor& visitor ) const override {

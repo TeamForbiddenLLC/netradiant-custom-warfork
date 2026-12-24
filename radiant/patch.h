@@ -1539,6 +1539,37 @@ public:
 			m_dragPlanes.setSelected( select );
 		}
 	}
+	void exportComponentSelection( SelectionSystem::EComponentMode mode, std::vector<unsigned char>& state ) const override {
+		state.clear();
+		if ( mode == SelectionSystem::eVertex ) {
+			state.reserve( m_ctrl_instances.size() );
+			for ( const auto& instance : m_ctrl_instances ) {
+				state.push_back( instance.m_selectable.isSelected() ? 1 : 0 );
+			}
+		}
+		else if ( mode == SelectionSystem::eFace ) {
+			for ( const auto& selectable : m_dragPlanes.getSelectables() ) {
+				state.push_back( selectable.isSelected() ? 1 : 0 );
+			}
+		}
+	}
+	void importComponentSelection( SelectionSystem::EComponentMode mode, const std::vector<unsigned char>& state ) override {
+		if ( mode == SelectionSystem::eVertex ) {
+			for ( std::size_t i = 0; i < m_ctrl_instances.size() && i < state.size(); ++i ) {
+				if ( state[i] ) {
+					m_ctrl_instances[i].m_selectable.setSelected( true );
+				}
+			}
+		}
+		else if ( mode == SelectionSystem::eFace ) {
+			auto& selectables = m_dragPlanes.getSelectables();
+			for ( std::size_t i = 0; i < 6 && i < state.size(); ++i ) {
+				if ( state[i] ) {
+					selectables[i].setSelected( true );
+				}
+			}
+		}
+	}
 	void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) override {
 		test.BeginMesh( localToWorld() );
 

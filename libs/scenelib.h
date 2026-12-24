@@ -45,6 +45,14 @@ public:
 
 	virtual bool isSelectedComponents() const = 0;
 	virtual void setSelectedComponents( bool select, SelectionSystem::EComponentMode mode ) = 0;
+	// optional per-instance snapshot of the selected components, used to restore the
+	// exact component selection on undo/redo; an empty state means the instance does
+	// not support component-level snapshots and falls back to selecting all components
+	virtual void exportComponentSelection( SelectionSystem::EComponentMode /*mode*/, std::vector<unsigned char>& state ) const {
+		state.clear();
+	}
+	virtual void importComponentSelection( SelectionSystem::EComponentMode /*mode*/, const std::vector<unsigned char>& /*state*/ ) {
+	}
 	virtual void testSelectComponents( Selector& selector, SelectionTest& test, SelectionSystem::EComponentMode mode ) = 0;
 	virtual void gatherComponentsHighlight( std::vector<std::vector<Vector3>>& polygons, SelectionIntersection& intersection, SelectionTest& test, SelectionSystem::EComponentMode mode ) const = 0;
 };

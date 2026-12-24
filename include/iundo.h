@@ -53,6 +53,11 @@ public:
 	virtual void clear() = 0;
 	virtual void begin() = 0;
 	virtual bool finish() = 0;
+	/// called after finish() once the undo system knows whether the command actually
+	/// created an undo entry; lets trackers that store per-command state stay aligned
+	/// with the undo/redo stacks when a command changes state without changing what
+	/// the tracker observes (for example a selection snapshot on a transform command)
+	virtual void commit( bool /*operationAdded*/ ){}
 	virtual void undo() = 0;
 	virtual void redo() = 0;
 };

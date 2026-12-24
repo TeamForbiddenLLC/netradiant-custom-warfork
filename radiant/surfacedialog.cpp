@@ -48,10 +48,15 @@
 #include <QOpenGLWidget>
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <memory>
+#include <vector>
 
 #include "igl.h"
 #include "signal/isignal.h"
 #include "math/vector.h"
+#include "math/matrix.h"
+#include "math/pi.h"
 #include "texturelib.h"
 #include "shaderlib.h"
 #include "stringio.h"
@@ -103,10 +108,20 @@ public:
 
 void SurfaceInspector_GridChange();
 
+struct OverlayBounds
+{
+	float minU = 0.0f, minV = 0.0f, maxU = 0.0f, maxV = 0.0f;
+	float MidU() const { return ( minU + maxU ) * 0.5f; }
+	float MidV() const { return ( minV + maxV ) * 0.5f; }
+};
+
 class SurfaceTextureView final : public QOpenGLWidget
 {
 	static constexpr float kMinZoom = 0.125f;
 	static constexpr float kMaxZoom = 32.0f;
+
+	enum class UVHandle { None, ScaleLeft, ScaleRight, ScaleTop, ScaleBottom, Rotate };
+	enum class UVDrag { None, Translate, ScaleU, ScaleV, Rotate };
 
 	CopiedString m_shaderName;
 	Vector2 m_center{ 0.5f, 0.5f };
@@ -126,9 +141,69 @@ class SurfaceTextureView final : public QOpenGLWidget
 	float m_textureWidth = 0.0f;
 	float m_textureHeight = 0.0f;
 
+	// UV figure drag gesture (texture grid stays fixed; the shape is transformed)
+	UVDrag m_uvDrag = UVDrag::None;
+	Vector2 m_dragOrigin{ 0.0f, 0.0f }; // transformation origin at drag start (pivot)
+	Vector2 m_dragStartTile{ 0.0f, 0.0f };
+	Vector2 m_dragGrab{ 0.0f, 0.0f };
+	OverlayBounds m_dragStartBounds;
+	float m_dragEdge = 0.0f; // bbox edge coordinate being scaled
+	float m_rotateLastAngle = 0.0f;
+	float m_rotateAccum = 0.0f;
+	bool m_uvDragIdentity = true;
+	std::unique_ptr<UndoableCommand> m_uvUndo;
+
+	// Stored texdef shift wraps modulo one tile, but the overlay should keep showing the
+	// figure where the user put it. While a gesture is active the display uses the
+	// drag-start polygons transformed continuously in unwrapped tile space; after the
+	// drag an integer tile offset per face is kept so the wrapped winding still maps to
+	// the unwrapped position. The offset is valid only while the face's actual first UV
+	// matches the anchor recorded when the offset was stored.
+	struct FaceDisplayState
+	{
+		Vector2 offset{ 0.0f, 0.0f };
+		Vector2 anchor{ 0.0f, 0.0f };
+	};
+	std::map<const Face*, FaceDisplayState> m_faceDisplayStates;
+	std::vector<const Face*> m_dragStartFaces;
+	std::vector<std::vector<Vector2>> m_dragStartPolygons;
+	std::vector<std::vector<Vector2>> m_dragDisplayPolygons;
+	std::map<const Face*, Vector2> m_dragFaceOffsets;
+
+	bool GetFaceDisplayOffset( const Face& face, Vector2& offset ) const {
+		const auto it = m_faceDisplayStates.find( &face );
+		if ( it == m_faceDisplayStates.end() ) {
+			return false;
+		}
+		const Winding& winding = face.getWinding();
+		if ( winding.numpoints < 1
+		     || std::fabs( winding[0].texcoord.x() - it->second.anchor.x() ) > 1e-3f
+		     || std::fabs( winding[0].texcoord.y() - it->second.anchor.y() ) > 1e-3f ) {
+			return false;
+		}
+		offset = it->second.offset;
+		return true;
+	}
+	void CaptureDragStart(){
+		m_dragStartPolygons.clear();
+		m_dragStartFaces.clear();
+		m_dragFaceOffsets.clear();
+		GetSelectedFacePolygons( m_dragStartPolygons, &m_dragStartFaces );
+		for ( const Face* face : m_dragStartFaces ) {
+			Vector2 offset;
+			if ( GetFaceDisplayOffset( *face, offset ) ) {
+				m_dragFaceOffsets[face] = offset;
+			}
+		}
+		m_dragDisplayPolygons = m_dragStartPolygons;
+	}
+
+	QPointF TileToScreen( const Vector2& p ) const {
+		return QPointF( m_width * 0.5 + ( p.x() - m_center.x() ) * m_scaleX,
+		                m_height * 0.5 + ( p.y() - m_center.y() ) * m_scaleY );
+	}
 	QPointF OriginScreenPos() const {
-		return QPointF( m_width * 0.5 + ( m_origin.x() - m_center.x() ) * m_scaleX,
-		                m_height * 0.5 + ( m_origin.y() - m_center.y() ) * m_scaleY );
+		return TileToScreen( m_origin );
 	}
 	Vector2 TileAt( const QPointF& devicePos ) const {
 		return Vector2( m_center.x() + ( devicePos.x() - m_width * 0.5 ) / m_scaleX,
@@ -154,8 +229,18 @@ class SurfaceTextureView final : public QOpenGLWidget
 	// read-only UV overlay: the selected brush faces' planar projection in tile space.
 	// Empty when there are no selected face instances, the selection includes a patch,
 	// or the selected faces do not all share the previewed texture.
-	bool GetSelectedFacePolygons( std::vector<std::vector<Vector2>>& polygons ) const {
+	bool GetSelectedFacePolygons( std::vector<std::vector<Vector2>>& polygons, std::vector<const Face*>* faces = nullptr ) const {
 		polygons.clear();
+		if ( faces != nullptr ) {
+			faces->clear();
+		}
+		if ( m_uvDrag != UVDrag::None ) {
+			polygons = m_dragDisplayPolygons;
+			if ( faces != nullptr ) {
+				*faces = m_dragStartFaces;
+			}
+			return !polygons.empty();
+		}
 		if ( g_SelectedFaceInstances.empty() || m_shaderName.empty() ) {
 			return false;
 		}
@@ -170,18 +255,287 @@ class SurfaceTextureView final : public QOpenGLWidget
 			if ( winding.numpoints < 3 ) {
 				return;
 			}
+			Vector2 offset( 0.0f, 0.0f );
+			GetFaceDisplayOffset( face, offset );
 			std::vector<Vector2> polygon;
 			polygon.reserve( winding.numpoints );
 			for ( const WindingVertex& vertex : winding ) {
-				polygon.push_back( vertex.texcoord );
+				polygon.push_back( vertex.texcoord + offset );
 			}
 			polygons.push_back( std::move( polygon ) );
+			if ( faces != nullptr ) {
+				faces->push_back( &face );
+			}
 		} );
 		if ( !sameShader ) {
 			polygons.clear();
+			if ( faces != nullptr ) {
+				faces->clear();
+			}
 			return false;
 		}
 		return !polygons.empty();
+	}
+	static bool ComputeBounds( const std::vector<std::vector<Vector2>>& polygons, OverlayBounds& bounds ){
+		if ( polygons.empty() ) {
+			return false;
+		}
+		OverlayBounds b;
+		b.minU = b.minV = 1e30f;
+		b.maxU = b.maxV = -1e30f;
+		for ( const auto& polygon : polygons ) {
+			for ( const Vector2& p : polygon ) {
+				b.minU = std::min( b.minU, p.x() );
+				b.maxU = std::max( b.maxU, p.x() );
+				b.minV = std::min( b.minV, p.y() );
+				b.maxV = std::max( b.maxV, p.y() );
+			}
+		}
+		bounds = b;
+		return true;
+	}
+	// adjustment that moves a coordinate onto the nearest tile grid line when it is
+	// within the same small magnetic range as the transformation origin snap
+	float SnapEdgeDelta( float edge, float scale ) const {
+		if ( scale <= 0.0f ) {
+			return 0.0f;
+		}
+		const float nearest = std::round( edge );
+		const float delta = nearest - edge;
+		return std::fabs( delta ) * scale <= 6.0f ? delta : 0.0f;
+	}
+	// Shift while translating: lock the drag to the U (horizontal) or V (vertical) axis
+	// when its screen-space direction lies within a 15 degree cone around that axis; a
+	// direction outside both cones stays free so diagonal drags still work with Shift held.
+	// lockedAxis: 1 = horizontal/U only, 2 = vertical/V only, 0 = free.
+	Vector2 ConstrainTranslateDelta( const Vector2& rawDelta, int& lockedAxis ) const {
+		lockedAxis = 0;
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return rawDelta;
+		}
+		const float kAxisSnapAngle = static_cast<float>( c_pi / 12.0 ); // 15 degrees
+		const float screenDx = std::fabs( rawDelta.x() * m_scaleX );
+		const float screenDy = std::fabs( rawDelta.y() * m_scaleY );
+		const float tanLimit = std::tan( kAxisSnapAngle );
+		if ( screenDy <= screenDx * tanLimit ) {
+			lockedAxis = 1;
+			return Vector2( rawDelta.x(), 0.0f );
+		}
+		if ( screenDx <= screenDy * tanLimit ) {
+			lockedAxis = 2;
+			return Vector2( 0.0f, rawDelta.y() );
+		}
+		return rawDelta;
+	}
+	// translate delta snapped so that either side of the UV figure's bounds lands on a
+	// tile grid line (per axis independently)
+	Vector2 SnapTranslateDelta( const Vector2& rawDelta, const OverlayBounds& startBounds ) const {
+		const auto snapAxis = [&]( float edgeMin, float edgeMax, float delta, float scale ){
+			const float adjustMin = SnapEdgeDelta( edgeMin + delta, scale );
+			const float adjustMax = SnapEdgeDelta( edgeMax + delta, scale );
+			if ( adjustMin != 0.0f && ( adjustMax == 0.0f || std::fabs( adjustMin ) <= std::fabs( adjustMax ) ) ) {
+				return delta + adjustMin;
+			}
+			if ( adjustMax != 0.0f ) {
+				return delta + adjustMax;
+			}
+			return delta;
+		};
+		Vector2 result = rawDelta;
+		result.x() = snapAxis( startBounds.minU, startBounds.maxU, rawDelta.x(), m_scaleX );
+		result.y() = snapAxis( startBounds.minV, startBounds.maxV, rawDelta.y(), m_scaleY );
+		return result;
+	}
+	bool GetOverlayBounds( OverlayBounds& bounds ) const {
+		std::vector<std::vector<Vector2>> polygons;
+		if ( !GetSelectedFacePolygons( polygons ) ) {
+			return false;
+		}
+		return ComputeBounds( polygons, bounds );
+	}
+	// rotation knob next to the transformation origin (the pivot); kept close to the
+	// origin so it cannot be clipped by the view edge after the auto-fit framing
+	QPointF RotateHandlePos() const {
+		const QPointF origin = OriginScreenPos();
+		return QPointF( origin.x() + 22.0 * m_scale, origin.y() + 22.0 * m_scale );
+	}
+	UVHandle HandleAt( const QPointF& devicePos, const OverlayBounds& b ) const {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return UVHandle::None;
+		}
+		const qreal rotateRadius = 9.0 * m_scale;
+		const QPointF rotatePos = RotateHandlePos();
+		const qreal rdx = devicePos.x() - rotatePos.x();
+		const qreal rdy = devicePos.y() - rotatePos.y();
+		if ( rdx * rdx + rdy * rdy <= rotateRadius * rotateRadius ) {
+			return UVHandle::Rotate;
+		}
+		const qreal half = 8.0 * m_scale;
+		const auto nearPos = [&]( const Vector2& tile ){
+			const QPointF screen = TileToScreen( tile );
+			return std::fabs( devicePos.x() - screen.x() ) <= half
+			       && std::fabs( devicePos.y() - screen.y() ) <= half;
+		};
+		if ( nearPos( Vector2( b.minU, b.MidV() ) ) ) {
+			return UVHandle::ScaleLeft;
+		}
+		if ( nearPos( Vector2( b.maxU, b.MidV() ) ) ) {
+			return UVHandle::ScaleRight;
+		}
+		if ( nearPos( Vector2( b.MidU(), b.minV ) ) ) {
+			return UVHandle::ScaleTop;
+		}
+		if ( nearPos( Vector2( b.MidU(), b.maxV ) ) ) {
+			return UVHandle::ScaleBottom;
+		}
+		return UVHandle::None;
+	}
+	bool OverlayHit( const QPointF& devicePos ) const {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return false;
+		}
+		std::vector<std::vector<Vector2>> polygons;
+		if ( !GetSelectedFacePolygons( polygons ) ) {
+			return false;
+		}
+		const Vector2 tile = TileAt( devicePos );
+		const qreal edgeRadius = 6.0 * m_scale;
+		for ( const auto& polygon : polygons ) {
+			const std::size_t n = polygon.size();
+			bool inside = false;
+			for ( std::size_t i = 0, j = n - 1; i < n; j = i++ ) {
+				const Vector2& a = polygon[i];
+				const Vector2& b = polygon[j];
+				if ( ( ( a.y() > tile.y() ) != ( b.y() > tile.y() ) )
+				     && ( tile.x() < ( b.x() - a.x() ) * ( tile.y() - a.y() ) / ( b.y() - a.y() ) + a.x() ) ) {
+					inside = !inside;
+				}
+				// screen-space distance to the edge, so thin polygons are still easy to grab
+				const QPointF sa = TileToScreen( a );
+				const QPointF sb = TileToScreen( b );
+				const qreal vx = sb.x() - sa.x();
+				const qreal vy = sb.y() - sa.y();
+				const qreal wx = devicePos.x() - sa.x();
+				const qreal wy = devicePos.y() - sa.y();
+				const qreal len2 = vx * vx + vy * vy;
+				qreal t = len2 > 0.0 ? ( wx * vx + wy * vy ) / len2 : 0.0;
+				t = std::clamp( t, 0.0, 1.0 );
+				const qreal dx = wx - t * vx;
+				const qreal dy = wy - t * vy;
+				if ( dx * dx + dy * dy <= edgeRadius * edgeRadius ) {
+					return true;
+				}
+			}
+			if ( inside ) {
+				return true;
+			}
+		}
+		return false;
+	}
+	// apply a desired affine transform in tile (UV) space to every selected face's
+	// projection, pivoting at the transformation origin; the texture grid does not move.
+	// Face::transform_texdef moves the winding UVs by the inverse of the matrix it is
+	// given, so pass P^-1 * T^-1 * P for each face (P maps world space to tile space).
+	void ApplyUVTransform( const Matrix4& tileTransform ){
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f || g_SelectedFaceInstances.empty() ) {
+			return;
+		}
+		m_uvDragIdentity = matrix4_equal_epsilon( tileTransform, g_matrix4_identity, 1e-5f );
+		if ( !m_uvUndo ) {
+			m_uvUndo = std::make_unique<UndoableCommand>( "textureProjectionSetSelected" );
+		}
+		// displayed figure = drag-start figure transformed continuously in unwrapped tile
+		// space, so it never jumps back a tile when the stored shift wraps
+		if ( m_uvDrag != UVDrag::None ) {
+			m_dragDisplayPolygons = m_dragStartPolygons;
+			for ( auto& polygon : m_dragDisplayPolygons ) {
+				for ( Vector2& p : polygon ) {
+					const Vector3 transformed = matrix4_transformed_point( tileTransform, Vector3( p.x(), p.y(), 0.0f ) );
+					p = Vector2( transformed.x(), transformed.y() );
+				}
+			}
+		}
+		g_SelectedFaceInstances.foreach( [&]( FaceInstance& faceInstance ){
+			Face& face = faceInstance.getFace();
+			const std::size_t width = face.getShader().width();
+			const std::size_t height = face.getShader().height();
+			if ( width == 0 || height == 0 ) {
+				return;
+			}
+			// display coordinates of this face are actual tile coordinates plus its
+			// persistent integer tile offset; transform about the same display pivot
+			Vector2 offset( 0.0f, 0.0f );
+			const auto offsetIt = m_dragFaceOffsets.find( &face );
+			if ( offsetIt != m_dragFaceOffsets.end() ) {
+				offset = offsetIt->second;
+			}
+			Matrix4 shiftedTransform = matrix4_translation_for_vec3( Vector3( -offset.x(), -offset.y(), 0.0f ) );
+			matrix4_multiply_by_matrix4( shiftedTransform, tileTransform );
+			matrix4_multiply_by_matrix4( shiftedTransform, matrix4_translation_for_vec3( Vector3( offset.x(), offset.y(), 0.0f ) ) );
+			const Matrix4 inverseTransform = matrix4_affine_inverse( shiftedTransform );
+			const Vector3 pivot( m_dragOrigin.x() - offset.x(), m_dragOrigin.y() - offset.y(), 0.0f );
+			const Plane3& plane = face.plane3();
+			Matrix4 local2tex;
+			Texdef_Construct_local2tex( face.getTexdef().m_projection, width, height, plane.normal(), local2tex );
+			const Matrix4 tex2local = matrix4_affine_inverse( local2tex );
+			const Matrix4 matrix = matrix4_multiplied_by_matrix4(
+			                           matrix4_multiplied_by_matrix4( tex2local, inverseTransform ),
+			                           local2tex );
+			// fixed point of the transform that lies on the face plane (for the pivot)
+			const Vector3 a = matrix4_transformed_point( tex2local, pivot );
+			const Vector3 dir = matrix4_transformed_direction( tex2local, Vector3( 0.0f, 0.0f, 1.0f ) );
+			const float denom = vector3_dot( plane.normal(), dir );
+			const Vector3 invariant = std::fabs( denom ) > 1e-6f
+			                          ? a + dir * ( ( plane.dist() - vector3_dot( plane.normal(), a ) ) / denom )
+			                          : a;
+			face.transform_texdef( matrix, invariant );
+		} );
+		SceneChangeNotify();
+		update();
+	}
+	void FinishUVDrag(){
+		if ( m_uvDrag == UVDrag::None ) {
+			return;
+		}
+		m_uvDrag = UVDrag::None;
+		unsetCursor();
+		if ( m_uvUndo ) {
+			const bool identity = m_uvDragIdentity;
+			g_SelectedFaceInstances.foreach( [&]( FaceInstance& faceInstance ){
+				if ( identity ) {
+					faceInstance.getFace().texdefChanged();
+				}
+				else {
+					faceInstance.getFace().freezeTransform();
+				}
+			} );
+			if ( !identity && m_dragDisplayPolygons.size() == m_dragStartFaces.size() ) {
+				// remember how many whole tiles the stored (wrapped) UVs differ from the
+				// figure the user sees, so it stays where it was dragged/scaled/rotated
+				for ( std::size_t i = 0; i < m_dragStartFaces.size(); ++i ) {
+					const Face* face = m_dragStartFaces[i];
+					const Winding& winding = face->getWinding();
+					if ( winding.numpoints < 1 || m_dragDisplayPolygons[i].empty() ) {
+						continue;
+					}
+					const Vector2 actual = winding[0].texcoord;
+					const Vector2 intended = m_dragDisplayPolygons[i][0];
+					FaceDisplayState state;
+					state.offset = Vector2( std::round( intended.x() - actual.x() ),
+					                        std::round( intended.y() - actual.y() ) );
+					state.anchor = actual;
+					m_faceDisplayStates[face] = state;
+				}
+			}
+			Brush_textureChanged();
+			SceneChangeNotify();
+			m_uvUndo.reset();
+			update();
+		}
+		m_dragStartFaces.clear();
+		m_dragStartPolygons.clear();
+		m_dragDisplayPolygons.clear();
+		m_dragFaceOffsets.clear();
 	}
 	// center and zoom the view so the given tile-space rectangle fits with a 10% margin
 	void FitViewToBounds( float minU, float minV, float maxU, float maxV, float textureWidth, float textureHeight ){
@@ -237,6 +591,13 @@ public:
 			m_zoom = 1.0f;
 			m_panning = false;
 			m_draggingOrigin = false;
+			m_uvDrag = UVDrag::None;
+			m_uvUndo.reset();
+			m_faceDisplayStates.clear();
+			m_dragStartFaces.clear();
+			m_dragStartPolygons.clear();
+			m_dragDisplayPolygons.clear();
+			m_dragFaceOffsets.clear();
 			unsetCursor();
 		}
 		update();
@@ -312,22 +673,17 @@ protected:
 		std::vector<std::vector<Vector2>> overlayPolygons;
 		const bool hasOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
 		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
-			// on a new surface, place the transformation origin next to the UV figure
-			// and fit the view to the UV projection (same framing as double-click)
+			// on a new surface, place the transformation origin at the true center of the
+			// UV figure's bounds (it magnet-snaps to the tile grid when dragged) and fit
+			// the view to the UV projection (same framing as double-click)
 			const Face* face = &g_SelectedFaceInstances.last().getFace();
 			if ( face != m_originFace ) {
 				m_originFace = face;
-				float minU = 1e30f, minV = 1e30f, maxU = -1e30f, maxV = -1e30f;
-				for ( const auto& polygon : overlayPolygons ) {
-					for ( const Vector2& p : polygon ) {
-						minU = std::min( minU, p.x() );
-						maxU = std::max( maxU, p.x() );
-						minV = std::min( minV, p.y() );
-						maxV = std::max( maxV, p.y() );
-					}
+				OverlayBounds bounds;
+				if ( ComputeBounds( overlayPolygons, bounds ) ) {
+					m_origin = Vector2( bounds.MidU(), bounds.MidV() );
+					FitViewToBounds( bounds.minU, bounds.minV, bounds.maxU, bounds.maxV, textureWidth, textureHeight );
 				}
-				m_origin = Vector2( std::round( minU ), std::round( minV ) );
-				FitViewToBounds( minU, minV, maxU, maxV, textureWidth, textureHeight );
 			}
 		}
 		else {
@@ -415,6 +771,63 @@ protected:
 					}
 					gl().glEnd();
 				}
+
+				// UV shape handles (screen-space sized): four edge squares for scaling
+				// in U or V about the origin, and a rotation knob above the top edge
+				OverlayBounds bounds;
+				if ( ComputeBounds( overlayPolygons, bounds ) ) {
+					const float s = static_cast<float>( m_scale );
+					const auto drawQuad = [&]( const QPointF& center, float half ){
+						const float x = static_cast<float>( center.x() );
+						const float y = static_cast<float>( center.y() );
+						gl().glBegin( GL_QUADS );
+						gl().glVertex2f( x - half, y - half );
+						gl().glVertex2f( x + half, y - half );
+						gl().glVertex2f( x + half, y + half );
+						gl().glVertex2f( x - half, y + half );
+						gl().glEnd();
+					};
+					const auto drawDisk = [&]( const QPointF& center, float radius ){
+						gl().glBegin( GL_TRIANGLE_FAN );
+						gl().glVertex2f( static_cast<float>( center.x() ), static_cast<float>( center.y() ) );
+						for ( int i = 0; i <= 20; ++i ) {
+							const float a = static_cast<float>( i ) * static_cast<float>( c_2pi / 20.0 );
+							gl().glVertex2f( static_cast<float>( center.x() ) + std::cos( a ) * radius,
+							                 static_cast<float>( center.y() ) + std::sin( a ) * radius );
+						}
+						gl().glEnd();
+					};
+					const QPointF left = TileToScreen( Vector2( bounds.minU, bounds.MidV() ) );
+					const QPointF right = TileToScreen( Vector2( bounds.maxU, bounds.MidV() ) );
+					const QPointF top = TileToScreen( Vector2( bounds.MidU(), bounds.minV ) );
+					const QPointF bottom = TileToScreen( Vector2( bounds.MidU(), bounds.maxV ) );
+					const QPointF origin = OriginScreenPos();
+					const QPointF knob = RotateHandlePos();
+					// rotation stem: dark underlay then yellow line from the pivot to the knob
+					gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.9f );
+					gl().glLineWidth( 3.0f * s );
+					gl().glBegin( GL_LINES );
+					gl().glVertex2f( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
+					gl().glVertex2f( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
+					gl().glEnd();
+					gl().glColor4f( 1.0f, 0.9f, 0.25f, 1.0f );
+					gl().glLineWidth( 1.0f );
+					gl().glBegin( GL_LINES );
+					gl().glVertex2f( static_cast<float>( origin.x() ), static_cast<float>( origin.y() ) );
+					gl().glVertex2f( static_cast<float>( knob.x() ), static_cast<float>( knob.y() ) );
+					gl().glEnd();
+					// handles: dark outline then yellow fill
+					gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.9f );
+					for ( const QPointF& p : { left, right, top, bottom } ) {
+						drawQuad( p, 6.0f * s );
+					}
+					drawDisk( knob, 6.0f * s );
+					gl().glColor4f( 1.0f, 0.9f, 0.25f, 1.0f );
+					for ( const QPointF& p : { left, right, top, bottom } ) {
+						drawQuad( p, 4.0f * s );
+					}
+					drawDisk( knob, 4.0f * s );
+				}
 				gl().glColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
 				gl().glLineWidth( 1.0f );
 				gl().glDisable( GL_BLEND );
@@ -484,6 +897,57 @@ protected:
 				event->accept();
 				return;
 			}
+			OverlayBounds bounds;
+			if ( m_scaleX > 0.0f && m_scaleY > 0.0f && GetOverlayBounds( bounds ) ) {
+				const UVHandle handle = HandleAt( position, bounds );
+				const Vector2 tile = TileAt( position );
+				if ( handle == UVHandle::Rotate ) {
+					CaptureDragStart();
+					m_uvDrag = UVDrag::Rotate;
+					m_dragOrigin = m_origin;
+					m_rotateLastAngle = std::atan2( tile.y() - m_dragOrigin.y(), tile.x() - m_dragOrigin.x() );
+					m_rotateAccum = 0.0f;
+					m_uvDragIdentity = true;
+					setCursor( Qt::ClosedHandCursor );
+					event->accept();
+					return;
+				}
+				if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
+					CaptureDragStart();
+					m_uvDrag = UVDrag::ScaleU;
+					m_dragOrigin = m_origin;
+					m_dragStartBounds = bounds;
+					m_dragEdge = handle == UVHandle::ScaleLeft ? bounds.minU : bounds.maxU;
+					m_dragGrab = Vector2( m_dragEdge - tile.x(), 0.0f );
+					m_uvDragIdentity = true;
+					setCursor( Qt::SizeHorCursor );
+					event->accept();
+					return;
+				}
+				if ( handle == UVHandle::ScaleTop || handle == UVHandle::ScaleBottom ) {
+					CaptureDragStart();
+					m_uvDrag = UVDrag::ScaleV;
+					m_dragOrigin = m_origin;
+					m_dragStartBounds = bounds;
+					m_dragEdge = handle == UVHandle::ScaleTop ? bounds.minV : bounds.maxV;
+					m_dragGrab = Vector2( 0.0f, m_dragEdge - tile.y() );
+					m_uvDragIdentity = true;
+					setCursor( Qt::SizeVerCursor );
+					event->accept();
+					return;
+				}
+				if ( OverlayHit( position ) ) {
+					CaptureDragStart();
+					m_uvDrag = UVDrag::Translate;
+					m_dragOrigin = m_origin;
+					m_dragStartTile = tile;
+					m_dragStartBounds = bounds;
+					m_uvDragIdentity = true;
+					setCursor( Qt::ClosedHandCursor );
+					event->accept();
+					return;
+				}
+			}
 		}
 		QOpenGLWidget::mousePressEvent( event );
 	}
@@ -496,6 +960,85 @@ protected:
 					m_origin = target;
 					update();
 				}
+			}
+			event->accept();
+			return;
+		}
+		if ( m_uvDrag != UVDrag::None ) {
+			const Vector2 tile = TileAt( position );
+			if ( m_uvDrag == UVDrag::Translate ) {
+				Vector2 rawDelta = tile - m_dragStartTile;
+				int lockedAxis = 0;
+				if ( event->modifiers() & Qt::ShiftModifier ) {
+					rawDelta = ConstrainTranslateDelta( rawDelta, lockedAxis );
+				}
+				Vector2 delta = SnapTranslateDelta( rawDelta, m_dragStartBounds );
+				if ( lockedAxis == 1 ) {
+					delta.y() = 0.0f;
+				}
+				else if ( lockedAxis == 2 ) {
+					delta.x() = 0.0f;
+				}
+				ApplyUVTransform( matrix4_translation_for_vec3( Vector3( delta.x(), delta.y(), 0.0f ) ) );
+			}
+			else if ( m_uvDrag == UVDrag::ScaleU ) {
+				const bool proportional = ( event->modifiers() & Qt::ShiftModifier ) != 0;
+				float target = tile.x() + m_dragGrab.x();
+				target += SnapEdgeDelta( target, m_scaleX );
+				const float denom = m_dragEdge - m_dragOrigin.x();
+				if ( std::fabs( denom ) > 1e-5f ) {
+					float factor = ( target - m_dragOrigin.x() ) / denom;
+					if ( std::fabs( factor ) < 0.01f ) {
+						factor = factor < 0.0f ? -0.01f : 0.01f;
+					}
+					// Shift scales U and V by the same factor, keeping the UV proportions
+					const float factorX = factor;
+					const float factorY = proportional ? factor : 1.0f;
+					Matrix4 transform = g_matrix4_identity;
+					matrix4_pivoted_scale_by_vec3( transform, Vector3( factorX, factorY, 1.0f ),
+					                               Vector3( m_dragOrigin.x(), m_dragOrigin.y(), 0.0f ) );
+					ApplyUVTransform( transform );
+				}
+			}
+			else if ( m_uvDrag == UVDrag::ScaleV ) {
+				const bool proportional = ( event->modifiers() & Qt::ShiftModifier ) != 0;
+				float target = tile.y() + m_dragGrab.y();
+				target += SnapEdgeDelta( target, m_scaleY );
+				const float denom = m_dragEdge - m_dragOrigin.y();
+				if ( std::fabs( denom ) > 1e-5f ) {
+					float factor = ( target - m_dragOrigin.y() ) / denom;
+					if ( std::fabs( factor ) < 0.01f ) {
+						factor = factor < 0.0f ? -0.01f : 0.01f;
+					}
+					// Shift scales U and V by the same factor, keeping the UV proportions
+					const float factorX = proportional ? factor : 1.0f;
+					const float factorY = factor;
+					Matrix4 transform = g_matrix4_identity;
+					matrix4_pivoted_scale_by_vec3( transform, Vector3( factorX, factorY, 1.0f ),
+					                               Vector3( m_dragOrigin.x(), m_dragOrigin.y(), 0.0f ) );
+					ApplyUVTransform( transform );
+				}
+			}
+			else if ( m_uvDrag == UVDrag::Rotate ) {
+				const float angle = std::atan2( tile.y() - m_dragOrigin.y(), tile.x() - m_dragOrigin.x() );
+				float delta = angle - m_rotateLastAngle;
+				while ( delta > static_cast<float>( c_pi ) ) {
+					delta -= static_cast<float>( c_2pi );
+				}
+				while ( delta < -static_cast<float>( c_pi ) ) {
+					delta += static_cast<float>( c_2pi );
+				}
+				m_rotateLastAngle = angle;
+				m_rotateAccum += delta;
+				float applied = m_rotateAccum;
+				if ( event->modifiers() & Qt::ShiftModifier ) {
+					const float step = static_cast<float>( c_pi / 12.0 ); // 15 degrees
+					applied = std::round( applied / step ) * step;
+				}
+				Matrix4 transform = matrix4_translation_for_vec3( Vector3( m_dragOrigin.x(), m_dragOrigin.y(), 0.0f ) );
+				matrix4_multiply_by_matrix4( transform, matrix4_rotation_for_z( applied ) );
+				matrix4_translate_by_vec3( transform, Vector3( -m_dragOrigin.x(), -m_dragOrigin.y(), 0.0f ) );
+				ApplyUVTransform( transform );
 			}
 			event->accept();
 			return;
@@ -516,7 +1059,30 @@ protected:
 				setCursor( Qt::OpenHandCursor );
 			}
 			else {
-				unsetCursor();
+				OverlayBounds bounds;
+				bool handled = false;
+				if ( m_scaleY > 0.0f && GetOverlayBounds( bounds ) ) {
+					const UVHandle handle = HandleAt( position, bounds );
+					if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
+						setCursor( Qt::SizeHorCursor );
+						handled = true;
+					}
+					else if ( handle == UVHandle::ScaleTop || handle == UVHandle::ScaleBottom ) {
+						setCursor( Qt::SizeVerCursor );
+						handled = true;
+					}
+					else if ( handle == UVHandle::Rotate ) {
+						setCursor( Qt::CrossCursor );
+						handled = true;
+					}
+					else if ( OverlayHit( position ) ) {
+						setCursor( Qt::SizeAllCursor );
+						handled = true;
+					}
+				}
+				if ( !handled ) {
+					unsetCursor();
+				}
 			}
 		}
 		QOpenGLWidget::mouseMoveEvent( event );
@@ -525,6 +1091,11 @@ protected:
 		if ( event->button() == Qt::LeftButton && m_draggingOrigin ) {
 			m_draggingOrigin = false;
 			unsetCursor();
+			event->accept();
+			return;
+		}
+		if ( event->button() == Qt::LeftButton && m_uvDrag != UVDrag::None ) {
+			FinishUVDrag();
 			event->accept();
 			return;
 		}
