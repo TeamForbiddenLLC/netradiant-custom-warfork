@@ -1,3 +1,4 @@
+# needs WARFORK_DATA
 # tags are given to the selected texture. Needs WARFORK_DATA
 window 1600 1000
 press double billboard

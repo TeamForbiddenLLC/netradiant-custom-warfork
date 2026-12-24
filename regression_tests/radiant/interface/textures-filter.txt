@@ -1,3 +1,4 @@
+# needs WARFORK_DATA
 # name filter, which has the keyboard while the mouse is over it. Needs WARFORK_DATA
 window 1600 1000
 press double billboard

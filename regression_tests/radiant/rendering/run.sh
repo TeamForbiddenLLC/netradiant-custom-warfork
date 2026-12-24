@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs scripts/*.txt in the editor and collects the screenshots and maps they write.
-# SCRIPTS is another directory of scripts. Without WARFORK_DATA there are no textures.
+# SCRIPTS is another directory of scripts. Without WARFORK_DATA there are no textures, and scripts
+# with the line "# needs WARFORK_DATA" are skipped.
 # RADIANT_ARGS are more arguments, for example settings: RADIANT_ARGS="-warfork.game-QE4StyleWindows 2" for the layout with 4 views.
 # Usage: WARFORK_DATA=/path/to/basewf run.sh <directory of the radiant executable> <output directory> [script name...]
 # A script that takes longer than TIME_LIMIT seconds (60) fails. Uses a temporary home, so your settings are neither read nor changed.
@@ -20,6 +21,7 @@ cp "$here/reference.map" "$work/engine/basewf/maps/"
 echo common > "$work/engine/basewf/scripts/shaderlist.txt"
 count=0
 for name; do
+	if [ -z "${WARFORK_DATA:-}" ] && grep -q "^# needs WARFORK_DATA" "$SCRIPTS/$name.txt"; then touch "$work/$name.skipped"; continue; fi
 	mkdir -p "$output/$name" "$work/$name"
 	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
 		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" ${RADIANT_ARGS:-} \
@@ -30,6 +32,6 @@ done
 wait
 status=0
 for name; do
-	if [ -e "$work/$name.ok" ]; then echo "ok $name"; else echo "FAILED $name, see $output/$name/log.txt"; grep "script: failed" "$output/$name/log.txt" | sort -u; status=1; fi
+	if [ -e "$work/$name.ok" ]; then echo "ok $name"; elif [ -e "$work/$name.skipped" ]; then echo "skipped $name, needs WARFORK_DATA"; else echo "FAILED $name, see $output/$name/log.txt"; grep "script: failed" "$output/$name/log.txt" | sort -u; status=1; fi
 done
 exit $status

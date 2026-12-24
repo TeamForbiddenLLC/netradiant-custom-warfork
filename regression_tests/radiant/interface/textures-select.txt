@@ -1,3 +1,4 @@
+# needs WARFORK_DATA
 # a picked texture scrolls into place, a double click shows its directory. Needs WARFORK_DATA
 window 1200 800
 camera -300 -420 260 -25 50

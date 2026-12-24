@@ -1,3 +1,4 @@
+# needs WARFORK_DATA
 # find and replace: a clicked texture goes to the active field. Needs WARFORK_DATA
 window 1600 1000
 press double billboard

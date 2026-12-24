@@ -1,3 +1,4 @@
+# needs WARFORK_DATA
 # the texture browser is below the camera. 'cam' with a place below 1 moves the mouse there. Needs WARFORK_DATA
 window 1600 1000
 view XY 0 0 0 1.2
