@@ -457,6 +457,53 @@ static void testEditor( Page& page ){
 	page.key( "Ctrl+End" );
 	page.key( "Ctrl+V" );
 	CHECK( demo.editor.edit.text() == original + original );
+
+	// colours of overlapping parts, only asked for visible lines
+	int highlighted = 0;
+	demo.editor.edit.reset( "one two three\n" + std::string( 1000, '\n' ) );
+	demo.editor.highlight = [&]( int line, std::vector<Editor::Span>& spans ){
+		++highlighted;
+		if ( line == 0 ) {
+			spans.push_back( { 0, 7, rgb( 255, 0, 0 ) } );
+			spans.push_back( { 4, 7, rgb( 0, 255, 0 ), rgb( 0, 0, 255 ) } );
+		}
+	};
+	page.passes = 0;
+	page.key( "Ctrl+Home" );
+	CHECK( page.passes > 0 && highlighted > 0 && highlighted < page.passes * 100 );
+	const auto colour = [&]( const char* text ){
+		mu_Command* command = nullptr;
+		while ( mu_next_command( &page.ui.mu(), &command ) )
+			if ( command->type == MU_COMMAND_TEXT && strcmp( command->text.str, text ) == 0 ) {
+				return command->text.color;
+			}
+		return Color{};
+	};
+	CHECK( colour( "one " ).r == 255 && colour( "one " ).g == 0 );
+	CHECK( colour( "two" ).g == 255 && colour( "two" ).r == 0 );
+	CHECK( colour( " three" ).r == page.ui.theme().text.r && colour( " three" ).a != 0 );
+
+	// the wheel with Ctrl changes the size of the text and doesn't scroll
+	const int lineHeight = demo.editor.cursor.h, top = demo.editor.cursor.y;
+	const auto wheel = [&]( float notches, uint8_t mods ){
+		Event event;
+		event.type = Event::Wheel;
+		event.key.mods = mods;
+		event.x = event.y = 200;
+		event.wheel = notches;
+		page.ui.push( event );
+		page.update();
+	};
+	page.move( 200, 200 );
+	wheel( 5, ModCtrl );
+	CHECK( demo.editor.fontSize == 20 && demo.editor.cursor.h == lineHeight + 5 && demo.editor.cursor.y == top );
+	page.capture( "editor-zoomed" );
+	wheel( -5, ModCtrl );
+	CHECK( demo.editor.fontSize == 15 && demo.editor.cursor.h == lineHeight );
+	wheel( -2, 0 );
+	CHECK( demo.editor.fontSize == 15 && demo.editor.cursor.y < top );
+	demo.editor.highlight = {};
+	demo.editor.edit.reset( original );
 }
 
 static void testAppearance( Page& page ){

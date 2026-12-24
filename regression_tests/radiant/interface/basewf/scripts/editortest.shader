@@ -113,5 +113,6 @@ textures/test/editor_shader
 
 textures/test/last
 {
+	q3map_sun 1 .5 0 100 90 45
 	cull disable
 }

@@ -942,8 +942,8 @@ ViewInput viewport( Ui& ui, std::string_view name, Rect rect, TextureId texture 
 bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 	mu_Context& mu = ui.mu();
 	TextEdit& edit = editor.edit;
-	Font& font = ui.monoFont();
 	const Theme& theme = ui.theme();
+	const Color textColour = editor.text.a != 0 ? editor.text : theme.text;
 	const unsigned revision = edit.revision();
 	mu_push_id( &mu, name.data(), int( name.size() ) );
 	const Id id = ui.id( "!text" );
@@ -985,6 +985,19 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 		}
 	}
 
+	float zoom = 1;
+	if ( ( ui.modifiers() & ModCtrl ) && over( ui, rect ) ) {
+		for ( Event& event : ui.events() )
+			if ( event.type == Event::Wheel && !event.consumed ) {
+				const float size = std::clamp( editor.fontSize + event.wheel, 6.f, 60.f );
+				zoom *= size / editor.fontSize;
+				editor.fontSize = size;
+				event.consumed = true;
+				mu.scroll_delta = {};
+				ui.requestRedraw();
+			}
+	}
+	Font& font = ui.monoFont( editor.fontSize );
 	const int lineHeight = font.height() + ui.px( 2 );
 	const int numbers = font.width( std::to_string( edit.lineCount() ) ) + ui.px( 12 );
 	const int advance = std::max( 1, font.width( "MMMMMMMMMM" ) / 10 );
@@ -1002,6 +1015,7 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 	beginRegion( ui, "!lines", rect );
 	mu.style->padding = padding;
 	mu_Container& container = *mu_get_current_container( &mu );
+	container.scroll.y = int( container.scroll.y * zoom ); // the same lines stay visible
 	const Rect body = container.body;
 	const Rect content = layout( ui ).body;
 	mutableLayout( ui ).max = { content.x + numbers + ( editor.columns + 2 ) * advance, content.y + edit.lineCount() * lineHeight };
@@ -1051,7 +1065,9 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 		ui.requestRedraw();
 	}
 
-	ui.drawRect( body, theme.field );
+	editor.cursor = { textX + cursorX, content.y + cursorLine * lineHeight, std::max( 1, ui.px( 1 ) ), lineHeight };
+	ui.drawRect( body, editor.background.a != 0 ? editor.background : theme.field );
+	std::vector<Editor::Span> spans;
 	const int first = std::max( 0, ( body.y - content.y ) / lineHeight );
 	const int last = std::min( edit.lineCount() - 1, ( body.y + body.h - content.y ) / lineHeight );
 	mu_push_clip_rect( &mu, { body.x + numbers, body.y, body.w - numbers, body.h } );
@@ -1060,6 +1076,37 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 		const int y = content.y + i * lineHeight;
 		const std::string_view line = edit.line( i );
 		const size_t start = edit.lineStart( i );
+		spans.clear();
+		if ( editor.highlight ) {
+			editor.highlight( i, spans );
+			std::erase_if( spans, [&]( const Editor::Span& span ){ return span.begin >= std::min( span.end, line.size() ); } );
+		}
+		// calls draw( begin, end, span ) for each part of the line; span is null outside of the spans
+		const auto forEachPart = [&]( const auto& draw ){
+			for ( size_t begin = 0; begin < line.size(); )
+			{
+				const Editor::Span* found = nullptr;
+				size_t end = line.size();
+				for ( const Editor::Span& span : spans )
+				{
+					if ( span.begin <= begin && begin < span.end ) {
+						found = &span;
+					}
+					for ( const size_t edge : { span.begin, span.end } )
+						if ( edge > begin ) {
+							end = std::min( end, edge );
+						}
+				}
+				draw( begin, end, found );
+				begin = end;
+			}
+		};
+		forEachPart( [&]( size_t begin, size_t end, const Editor::Span* span ){
+			if ( span != nullptr && span->background.a != 0 ) {
+				const int x = font.width( line.substr( 0, begin ) );
+				ui.drawRect( { textX + x, y, font.width( line.substr( 0, end ) ) - x, lineHeight }, span->background );
+			}
+		} );
 		if ( edit.hasSelection() && edit.selectionBegin() <= start + line.size() && edit.selectionEnd() > start ) {
 			const size_t begin = std::max( edit.selectionBegin(), start ) - start;
 			const size_t end = std::min( edit.selectionEnd() - start, line.size() );
@@ -1067,11 +1114,11 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 			const int newline = edit.selectionEnd() > start + line.size() ? advance / 2 : 0;
 			ui.drawRect( { textX + x, y, font.width( line.substr( 0, end ) ) - x + newline, lineHeight }, theme.selection );
 		}
-		if ( !line.empty() ) {
-			ui.drawTextAt( font, line, textX, y + ui.px( 1 ), theme.text );
-		}
+		forEachPart( [&]( size_t begin, size_t end, const Editor::Span* span ){
+			ui.drawTextAt( font, line.substr( begin, end - begin ), textX + font.width( line.substr( 0, begin ) ), y + ui.px( 1 ), span != nullptr ? span->text : textColour );
+		} );
 		if ( i == cursorLine && mu.focus == id ) {
-			ui.drawRect( { textX + cursorX, y, std::max( 1, ui.px( 1 ) ), lineHeight }, theme.text );
+			ui.drawRect( editor.cursor, textColour );
 		}
 	}
 	mu_pop_clip_rect( &mu );

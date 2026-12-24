@@ -155,6 +155,8 @@ public:
 	Font& monoFont(){
 		return m_mono;
 	}
+	/// \param size in unscaled pixels. Only one size besides the default is kept, so don't mix several.
+	Font& monoFont( float size );
 	int px( float size ) const {
 		return int( size * m_scale + .5f );
 	}
@@ -318,7 +320,7 @@ private:
 	std::unique_ptr<mu_Context> m_mu;
 	Theme m_theme;
 	Atlas m_atlas;
-	Font m_font{ m_atlas }, m_mono{ m_atlas };
+	Font m_font{ m_atlas }, m_mono{ m_atlas }, m_monoZoomed{ m_atlas };
 	Icons m_icons{ m_atlas };
 	int m_width{}, m_height{};
 	float m_scale{};
@@ -477,6 +479,18 @@ ViewInput viewport( Ui& ui, std::string_view name, Rect rect, TextureId texture 
 /// \brief Text editor with line numbers and search.
 struct Editor
 {
+	struct Span
+	{
+		size_t begin, end; // in the line
+		Color text;
+		Color background{}; // alpha 0: none
+	};
+	/// \brief Colours of a line, only called for the visible ones. Where spans overlap the last one is valid.
+	std::function<void( int line, std::vector<Span>& spans )> highlight;
+	Color text{}, background{}; // alpha 0: of the theme
+	float fontSize = 15; // changed by the wheel with Ctrl
+	Rect cursor{}; // where it was drawn, for popups
+
 	TextEdit edit{ true };
 	std::string search;
 	bool searching{};

@@ -114,7 +114,19 @@ bool Ui::init( const std::string& dataPath ){
 	m_mu->style->font = &m_font;
 	m_icons.setPath( dataPath + "bitmaps/" );
 	setTheme( Theme::dark() );
-	return m_font.load( dataPath + "fonts/Roboto-Medium.ttf" ) && m_mono.load( dataPath + "fonts/Cousine-Regular.ttf" );
+	return m_font.load( dataPath + "fonts/Roboto-Medium.ttf" ) && m_mono.load( dataPath + "fonts/Cousine-Regular.ttf" )
+	       && m_monoZoomed.load( dataPath + "fonts/Cousine-Regular.ttf" );
+}
+
+Font& Ui::monoFont( float size ){
+	const int pixels = std::max( 1, px( size ) );
+	if ( pixels == m_mono.height() ) {
+		return m_mono;
+	}
+	if ( pixels != m_monoZoomed.height() ) {
+		m_monoZoomed.setSize( pixels );
+	}
+	return m_monoZoomed;
 }
 
 void Ui::setTheme( const Theme& theme ){
@@ -234,6 +246,7 @@ void Ui::update( int width, int height, float scale, const std::function<void()>
 		if ( m_atlas.resetIfFull() ) {
 			m_font.forgetGlyphs();
 			m_mono.forgetGlyphs();
+			m_monoZoomed.forgetGlyphs();
 			m_icons.forget();
 			settle = 2;
 		}

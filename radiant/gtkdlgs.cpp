@@ -809,6 +809,9 @@ static const char c_pageSurf[] = "q3map-surface-parameter-directives.html$";
 static const char c_pageQER[] = "quake-editor-radiant-directives.html#";
 static const char c_pageStage[] = "stage-directives.html#";
 
+static constexpr ui::Color c_colorForeground = ui::rgb( 255, 255, 255 );
+static constexpr ui::Color c_colorBackground = ui::rgb( 46, 52, 54 );
+
 static constexpr ui::Color c_colorComment = ui::rgb( 128, 128, 128 );
 static constexpr ui::Color c_colorShaderName = ui::rgb( 249, 174, 88 );
 static constexpr ui::Color c_colorBrace = ui::rgb( 248, 228, 0 );
@@ -1879,7 +1882,7 @@ public:
 	}
 };
 
-/// \brief Window with a shader file. Highlighting has to wait for support in ui::textEditor().
+/// \brief Window with a shader file.
 class TextEditor final : public ToolWindow
 {
 	ui::Editor m_editor;
@@ -1913,6 +1916,27 @@ class TextEditor final : public ToolWindow
 		ShaderParser::State state;
 		for( int i = 0; i < edit().lineCount(); ++i )
 			m_states[i] = state = ShaderParser::parse( edit().line( i ), state );
+	}
+	void highlight( int line, std::vector<ui::Editor::Span>& spans ){
+		if( line >= int( m_states.size() ) ) // changed right now, drawn again with the new states
+			return;
+		const std::string_view text = edit().line( line );
+		ShaderParser::parse( text, line == 0 ? ShaderParser::State() : m_states[line - 1], [&]( std::size_t begin, std::size_t end, const ui::Color& colour ){
+			if( colour.a != 0 ){
+				spans.push_back( { begin, end, colour } );
+				return;
+			}
+			// c_colorColor3f
+			Vector3 clr( 0 );
+			string_parse_colour( std::string( text.substr( begin, end - begin ) ).c_str(), clr );
+			if( const auto max = vector3_max_component( clr ); max > 0 ) // normalise color
+				clr /= max;
+			const auto component = []( float value ){
+				return int( std::clamp( value, 0.f, 1.f ) * 255 + .5f );
+			};
+			const int red = component( clr[0] ), green = component( clr[1] ), blue = component( clr[2] );
+			spans.push_back( { begin, end, ui::rgb( 255 - red, 255 - green, 255 - blue ), ui::rgb( red, green, blue ) } );
+		} );
 	}
 	void updateCompletion(){
 		const int line = edit().lineAt( edit().cursor() );
@@ -2200,17 +2224,12 @@ class TextEditor final : public ToolWindow
 				ui.requestRedraw();
 			}
 		}
-		// as in ui::textEditor()
-		const int lineHeight = ui.monoFont().height() + ui.px( 2 );
-		const int line = edit().lineAt( edit().cursor() );
 		if( m_scrollToCursor != 0 ){ // needs the size of the content, which is known after the first time
 			--m_scrollToCursor;
-			container.scroll.y = std::max( 0, line - 1 ) * lineHeight;
+			container.scroll.y = std::max( 0, edit().lineAt( edit().cursor() ) - 1 ) * m_editor.cursor.h;
 			ui.requestRedraw();
 		}
-		const int numbers = ui.monoFont().width( std::to_string( edit().lineCount() ) ) + ui.px( 12 );
-		const int cursorX = ui.monoFont().width( edit().line( line ).substr( 0, edit().cursor() - edit().lineStart( line ) ) );
-		buildCompletion( ui, editorId, { area.x + numbers + cursorX - container.scroll.x, area.y + line * lineHeight - container.scroll.y, 1, lineHeight } );
+		buildCompletion( ui, editorId, m_editor.cursor );
 
 		bar = ui::inset( bar, ui.px( 3 ) );
 		mu_layout_set_next( &mu, ui::cutLeft( bar, ui.px( 80 ) ), 0 );
@@ -2290,6 +2309,9 @@ class TextEditor final : public ToolWindow
 	}
 public:
 	TextEditor() : ToolWindow( "!shaderEditor", "", { 300, 40, 550, 700 } ){
+		m_editor.text = c_colorForeground;
+		m_editor.background = c_colorBackground;
+		m_editor.highlight = [this]( int line, std::vector<ui::Editor::Span>& spans ){ highlight( line, spans ); };
 	}
 	void DoGtkTextEditor( const char* text, const char* shaderName, const char* filename, const bool editable ){
 		if( !ensure_saved() )
