@@ -1,0 +1,6 @@
+window 1200 800
+camera -300 -420 260 -25 50
+wait 500
+camclick 0.4 0.55 ctrl
+grab face-selected camera
+# The preview of the surface inspector is not grabbed: Qt leaves parts of it uninitialised while it grabs a dialog.

@@ -44,11 +44,20 @@ std::vector<std::string> g_lines;
 std::size_t g_next;
 int g_failures;
 int g_wait;
-bool g_dragging;
+bool g_busy; // a line is still running and handles events
 
 QString outputPath( const std::string& name ){
 	const char* directory = getenv( "RADIANT_SCRIPT_OUTPUT" );
 	return QString( directory != nullptr ? directory : "." ) + "/" + name.c_str();
+}
+
+void processEvents( int milliseconds ){
+	QElapsedTimer timer;
+	timer.start();
+	g_busy = true;
+	while ( timer.elapsed() < milliseconds )
+		QApplication::processEvents( QEventLoop::AllEvents, 5 );
+	g_busy = false;
 }
 
 QWidget* findWindow( const std::string& name ){
@@ -84,12 +93,7 @@ void mouse( QWidget* widget, QEvent::Type type, const QPointF& point, Qt::MouseB
 	QMouseEvent event( type, point, widget->mapToGlobal( point.toPoint() ), type == QEvent::MouseMove ? Qt::NoButton : button, buttons, modifiers );
 	QApplication::sendEvent( widget, &event );
 	// the views handle motion later, in a timer: a button event right after it would discard it
-	QElapsedTimer timer;
-	timer.start();
-	g_dragging = true;
-	while ( timer.elapsed() < 30 )
-		QApplication::processEvents( QEventLoop::AllEvents, 5 );
-	g_dragging = false;
+	processEvents( 30 );
 }
 
 QPointF viewPoint( float x, float y ){
@@ -205,6 +209,10 @@ bool run( const std::string& line ){
 		in >> name;
 		std::getline( in >> std::ws, title );
 		QWidget* window = findWindow( title.empty() ? name : title );
+		for ( int i = 0; window == nullptr && i < 60; ++i ) { // may take a while to open
+			processEvents( 50 );
+			window = findWindow( title );
+		}
 		if ( window != nullptr && window != MainFrame_getWindow() && window->isWindow() ) {
 			// whether the window is active depends on other programs, and changes how it looks
 			QApplication::setActiveWindow( window );
@@ -213,6 +221,21 @@ bool run( const std::string& line ){
 			}
 		}
 		return window != nullptr && window->grab().save( outputPath( name + ".png" ) );
+	}
+	if ( word == "time" ) { // draws a view repeatedly and reports the average
+		int count;
+		in >> word >> count;
+		QWidget* window = findWindow( word );
+		if ( in.fail() || window == nullptr || count <= 0 ) {
+			return false;
+		}
+		window->grab();
+		QElapsedTimer timer;
+		timer.start();
+		for ( int i = 0; i < count; ++i )
+			window->grab();
+		fprintf( stderr, "script: time %s: %.2f ms\n", word.c_str(), timer.nsecsElapsed() / 1e6 / count );
+		return true;
 	}
 	if ( word == "close" ) {
 		std::string title;
@@ -228,7 +251,7 @@ bool run( const std::string& line ){
 }
 
 void step(){
-	if ( g_dragging ) {
+	if ( g_busy ) {
 		QTimer::singleShot( 20, step );
 		return;
 	}
