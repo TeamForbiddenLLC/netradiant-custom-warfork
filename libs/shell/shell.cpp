@@ -9,6 +9,7 @@
 #include "itextstream.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace shell
 {
@@ -165,7 +166,7 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 		globalErrorStream() << "shell: failed to create a swapchain\n";
 		return false;
 	}
-	if ( !m_renderer.init( m_device, dataPath + "shaders/" ) || !m_ui.init( dataPath ) ) {
+	if ( !initInterface( dataPath ) ) {
 		return false;
 	}
 
@@ -178,9 +179,6 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 	m_ui.clipboard.set = []( const std::string& text ){
 		SDL_SetClipboardText( text.c_str() );
 	};
-	m_ui.pump = [this]{
-		frame();
-	};
 	SDL_StartTextInput( m_window );
 	// the event loop does not run while a window is being resized on some systems
 	SDL_AddEventWatch( []( void* self, SDL_Event* event ){
@@ -192,9 +190,45 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 	return true;
 }
 
+bool Shell::initInterface( const std::string& dataPath ){
+	if ( !m_renderer.init( m_device, dataPath + "shaders/" ) || !m_ui.init( dataPath ) ) {
+		return false;
+	}
+	m_ui.pump = [this]{
+		frame();
+	};
+	m_initialized = true;
+	return true;
+}
+
+bool Shell::initOffscreen( int width, int height, float scale, const std::string& dataPath ){
+	m_offscreen = true;
+	m_width = width;
+	m_height = height;
+	m_scale = scale;
+	if ( !SDL_Init( SDL_INIT_EVENTS ) || !m_device.init( "offscreen" ) ) {
+		globalErrorStream() << "shell: no usable GPU\n";
+		return false;
+	}
+	auto text = std::make_shared<std::string>(); // the clipboard of the system stays untouched
+	m_ui.clipboard.get = [text]{
+		return *text;
+	};
+	m_ui.clipboard.set = [text]( const std::string& value ){
+		*text = value;
+	};
+	return initInterface( dataPath );
+}
+
 void Shell::shutdown(){
+	m_initialized = false;
+	m_build = nullptr;
 	m_renderer.shutdown();
 	m_device.shutdown();
+	if ( m_offscreen ) {
+		SDL_Quit();
+		return;
+	}
 #if defined( __APPLE__ )
 	SDL_Metal_DestroyView( m_metalView );
 #endif
@@ -203,14 +237,43 @@ void Shell::shutdown(){
 }
 
 void Shell::setTitle( const std::string& title ){
-	SDL_SetWindowTitle( m_window, title.c_str() );
+	if ( !m_offscreen ) {
+		SDL_SetWindowTitle( m_window, title.c_str() );
+	}
 }
 
 void Shell::captureMouse( bool capture ){
-	SDL_SetWindowRelativeMouseMode( m_window, capture );
+	m_mouseCaptured = capture;
+	if ( !m_offscreen ) {
+		SDL_SetWindowRelativeMouseMode( m_window, capture );
+	}
+}
+
+bool Shell::mouseDown() const {
+	return !m_offscreen && SDL_GetMouseState( nullptr, nullptr ) != 0;
+}
+
+void Shell::setSize( int width, int height ){
+	if ( m_offscreen ) {
+		m_width = width;
+		m_height = height;
+		m_ui.requestRedraw();
+	}
+	else{
+		SDL_SetWindowSize( m_window, width, height );
+	}
+}
+
+void Shell::toggleFullscreen(){
+	if ( !m_offscreen ) {
+		SDL_SetWindowFullscreen( m_window, !( SDL_GetWindowFlags( m_window ) & SDL_WINDOW_FULLSCREEN ) );
+	}
 }
 
 void Shell::handle( const SDL_Event& event ){
+	if ( m_offscreen ) {
+		return;
+	}
 	const float density = SDL_GetWindowPixelDensity( m_window );
 	ui::Event out;
 	out.key.mods = modifiers( SDL_GetModState() );
@@ -331,39 +394,60 @@ int Shell::waitTime() const {
 	return time;
 }
 
+void Shell::render( RICmd& cmd, const gfx::Target& target ){
+	if ( onRender ) {
+		onRender( cmd );
+	}
+	m_renderer.render( cmd, target, m_ui );
+}
+
 void Shell::draw(){
-	if ( m_drawing || !m_build ) {
+	if ( m_drawing || !m_initialized ) {
 		return;
 	}
-	int width, height;
-	SDL_GetWindowSizeInPixels( m_window, &width, &height );
-	if ( width <= 0 || height <= 0 ) {
+	if ( !m_offscreen ) {
+		SDL_GetWindowSizeInPixels( m_window, &m_width, &m_height );
+	}
+	if ( m_width <= 0 || m_height <= 0 ) {
 		return;
 	}
-	m_ui.update( width, height, SDL_GetWindowDisplayScale( m_window ), m_build );
-	if ( !m_visible || !m_running ) {
+	m_ui.update( m_width, m_height, m_offscreen ? m_scale : SDL_GetWindowDisplayScale( m_window ), [this]{
+		if ( m_build ) {
+			m_build();
+		}
+	} );
+	if ( !m_visible || !m_initialized ) {
 		return;
 	}
 	// posted actions may have opened a dialog, which draws its own frames, and changed the window
-	SDL_GetWindowSizeInPixels( m_window, &width, &height );
+	const auto record = [this]( RICmd& cmd, const gfx::Target& target ){
+		render( cmd, target );
+	};
 	m_drawing = true;
-	const bool presented = m_device.resize( width, height ) && m_device.present( [this]( RICmd& cmd, const gfx::Target& target ){
-		if ( onRender ) {
-			onRender( cmd );
-		}
-		m_renderer.render( cmd, target, m_ui );
-	} );
-	m_drawing = false;
-	if ( !presented ) {
-		m_ui.requestRedraw();
-		SDL_Delay( 10 );
+	if ( m_offscreen ) {
+		m_pixels = m_device.capture( m_width, m_height, record );
 	}
+	else{
+		SDL_GetWindowSizeInPixels( m_window, &m_width, &m_height );
+		if ( !m_device.resize( m_width, m_height ) || !m_device.present( record ) ) {
+			m_ui.requestRedraw();
+			SDL_Delay( 10 );
+		}
+	}
+	m_drawing = false;
 }
 
-void Shell::frame(){
+const std::vector<uint8_t>& Shell::capture(){
+	if ( m_pixels.size() != size_t( m_width ) * m_height * 4 || m_ui.takeRedraw() ) {
+		draw();
+	}
+	return m_pixels;
+}
+
+void Shell::step( bool wait ){
 	SDL_Event event;
 	bool redraw = m_ui.takeRedraw();
-	if ( !redraw && SDL_WaitEventTimeout( &event, waitTime() ) ) {
+	if ( !redraw && SDL_WaitEventTimeout( &event, wait ? waitTime() : 0 ) ) {
 		handle( event );
 		if ( event.type == SDL_EVENT_USER ) { // somebody waits for a frame
 			redraw = true;
@@ -378,16 +462,33 @@ void Shell::frame(){
 	}
 }
 
-void Shell::run( std::function<void()> build ){
-	m_build = std::move( build );
+void Shell::frame(){
+	step( true );
+}
+
+void Shell::processEvents(){
+	step( false );
+}
+
+int Shell::run(){
 	m_running = true;
+	m_result = 0;
 	m_ui.requestRedraw();
 	while ( m_running )
 		frame();
-	m_build = nullptr;
+	return m_result;
+}
+
+Shell& globalShell(){
+	static Shell& shell = *new Shell;
+	return shell;
 }
 
 std::vector<std::string> Shell::fileDialog( FileDialog type, const std::string& path, const std::vector<FileFilter>& filters, bool multiple ){
+	if ( m_offscreen ) {
+		globalErrorStream() << "shell: there are no file dialogs without a window\n";
+		return {};
+	}
 	struct State
 	{
 		std::vector<std::string> files;

@@ -737,6 +737,18 @@ $(INSTALLDIR)/ui-demo.$(EXE): \
 	libui.$(A) \
 	libri.$(A) \
 
+$(INSTALLDIR)/shell-test.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) $(CPPFLAGS_SDL) -Wno-missing-field-initializers
+$(INSTALLDIR)/shell-test.$(EXE): LIBS_EXTRA := $(LIBS_RI) $(LIBS_SDL)
+$(INSTALLDIR)/shell-test.$(EXE): \
+	libs/shell/shell.o \
+	libs/shell/test.o \
+	libui.$(A) \
+	libri.$(A) \
+
+.PHONY: shell-test
+shell-test: $(INSTALLDIR)/shell-test.$(EXE) ui-data
+	$(INSTALLDIR)/shell-test.$(EXE) $(INSTALLDIR)/
+
 # drawing interface of the editor on RI: 'make gfx-test' runs its tests, GFX_TEST_OUTPUT is a directory for images
 libgfx.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers
 libgfx.$(A): \

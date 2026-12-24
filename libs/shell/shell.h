@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Window;
@@ -27,13 +28,31 @@ class Shell
 public:
 	/// \param dataPath directory of fonts/, bitmaps/ and shaders/, with trailing slash
 	bool init( const char* title, int width, int height, const std::string& dataPath );
+	/// \brief Works without a window, for tests. Input comes from ui().push() only; capture() gets the image.
+	/// \param width,height size in pixels
+	bool initOffscreen( int width, int height, float scale, const std::string& dataPath );
 	void shutdown();
-
-	/// \brief Runs until quit() is called.
-	void run( std::function<void()> build );
-	void quit(){
-		m_running = false;
+	bool offscreen() const {
+		return m_offscreen;
 	}
+	bool initialized() const {
+		return m_initialized;
+	}
+
+	/// \brief Sets the main interface. Modal dialogs also work without one.
+	void setBuild( std::function<void()> build ){
+		m_build = std::move( build );
+		m_ui.requestRedraw();
+	}
+	/// \brief Runs until quit() is called.
+	/// \return value given to quit()
+	int run();
+	void quit( int result = 0 ){
+		m_running = false;
+		m_result = result;
+	}
+	/// \brief Handles what is pending and draws once, without waiting. For long operations; must not be called from a build function.
+	void processEvents();
 	/// \brief Handles pending events and draws, if something has changed. Sleeps when idle.
 	void frame();
 
@@ -46,8 +65,24 @@ public:
 	int addTimer( unsigned milliseconds, bool repeat, std::function<void()> callback );
 	void removeTimer( int id );
 
+	/// \brief The last frame as RGBA8, only with initOffscreen(). Draws one if there is none yet.
+	const std::vector<uint8_t>& capture();
+	int width() const {
+		return m_width;
+	}
+	int height() const {
+		return m_height;
+	}
+	void setSize( int width, int height );
+	void toggleFullscreen();
+
 	/// \brief Hides the cursor and reports relative motion, for dragging without limits.
 	void captureMouse( bool capture );
+	bool mouseCaptured() const {
+		return m_mouseCaptured;
+	}
+	/// \brief Any button is pressed.
+	bool mouseDown() const;
 	void setTitle( const std::string& title );
 
 	// system dialogs; must not be called from a build function. The result is empty if cancelled
@@ -80,7 +115,10 @@ private:
 	enum class FileDialog { Open, Save, Folder };
 
 	void handle( const SDL_Event& event );
+	void step( bool wait );
 	void draw();
+	void render( RICmd& cmd, const gfx::Target& target );
+	bool initInterface( const std::string& dataPath );
 	void runTimers();
 	int waitTime() const;
 	std::vector<std::string> fileDialog( FileDialog type, const std::string& path, const std::vector<FileFilter>& filters, bool multiple );
@@ -93,8 +131,58 @@ private:
 	std::function<void()> m_build;
 	std::vector<Timer> m_timers;
 	int m_nextTimer = 1;
+	std::vector<uint8_t> m_pixels;
+	int m_width{}, m_height{}; // only offscreen, or as of the last frame
+	float m_scale{ 1 };
+	int m_result{};
+	bool m_offscreen{};
+	bool m_initialized{};
 	bool m_running{};
 	bool m_drawing{};
 	bool m_visible{ true };
+	bool m_mouseCaptured{};
+};
+
+/// \brief The one of the program. It is never destroyed, so timers of static objects can use it at any time.
+Shell& globalShell();
+
+/// \brief Timer of the global shell with a fixed callback.
+class CallbackTimer
+{
+	std::function<void()> m_callback;
+	unsigned m_interval;
+	bool m_repeat;
+	int m_id{};
+public:
+	explicit CallbackTimer( std::function<void()> callback, unsigned milliseconds = 0, bool repeat = false )
+		: m_callback( std::move( callback ) ), m_interval( milliseconds ), m_repeat( repeat ){
+	}
+	CallbackTimer( const CallbackTimer& ) = delete;
+	CallbackTimer& operator=( const CallbackTimer& ) = delete;
+	~CallbackTimer(){
+		stop();
+	}
+	/// \brief Starts again if it is active already.
+	void start(){
+		stop();
+		m_id = globalShell().addTimer( m_interval, m_repeat, [this]{
+			if ( !m_repeat ) {
+				m_id = 0;
+			}
+			m_callback();
+		} );
+	}
+	void start( unsigned milliseconds ){
+		m_interval = milliseconds;
+		start();
+	}
+	void stop(){
+		if ( m_id != 0 ) {
+			globalShell().removeTimer( std::exchange( m_id, 0 ) );
+		}
+	}
+	bool active() const {
+		return m_id != 0;
+	}
 };
 }

@@ -45,7 +45,9 @@ int main( int argc, char* argv[] ){
 			shell.ui().requestRedraw();
 			return true;
 		};
-		shell.run( [&]{ demo.build(); } );
+		shell.setBuild( [&]{ demo.build(); } );
+		shell.run();
+		shell.setBuild( nullptr );
 	}
 	shell.shutdown();
 	return 0;
