@@ -40,6 +40,7 @@
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QButtonGroup>
 #include <QToolButton>
 #include <QGroupBox>
 #include <QCheckBox>
@@ -49,6 +50,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -115,19 +117,35 @@ struct OverlayBounds
 	float MidV() const { return ( minV + maxV ) * 0.5f; }
 };
 
+// read-only UV overlay of a selected patch, taken from its actual per-control-point
+// texture coordinates: the tessellated surface grid gives the rendered UV figure and
+// the control lattice shows where the editable control-point UVs currently sit
+struct PatchUVOverlay
+{
+	const Patch* patch = nullptr;
+	std::size_t width = 0;
+	std::size_t height = 0;
+	std::vector<Vector2> controlPoints; // row-major width * height
+	std::size_t gridWidth = 0;
+	std::size_t gridHeight = 0;
+	std::vector<Vector2> gridPoints; // row-major gridWidth * gridHeight
+};
+
 class SurfaceTextureView final : public QOpenGLWidget
 {
 	static constexpr float kMinZoom = 0.125f;
 	static constexpr float kMaxZoom = 32.0f;
 
 	enum class UVHandle { None, ScaleLeft, ScaleRight, ScaleTop, ScaleBottom, Rotate };
-	enum class UVDrag { None, Translate, ScaleU, ScaleV, Rotate };
+	enum class UVDrag { None, Translate, ScaleU, ScaleV, Rotate, PatchPoint };
+	// what a control-point press selects/drags (in-panel manipulator mode buttons)
+	enum class UVEditMode { Figure, Points, Rows, Columns };
 
 	CopiedString m_shaderName;
 	Vector2 m_center{ 0.5f, 0.5f };
 	Vector2 m_origin{ 0.0f, 0.0f }; // UV transformation origin, tile space
 	Vector2 m_originGrab{ 0.0f, 0.0f };
-	const Face* m_originFace = nullptr; // face whose UVs the auto-placed origin follows
+	const void* m_originAnchor = nullptr; // selected face/patch the auto-placed origin follows
 	float m_zoom = 1.0f;
 	bool m_glInitialized = false;
 	bool m_panning = false;
@@ -152,6 +170,21 @@ class SurfaceTextureView final : public QOpenGLWidget
 	float m_rotateAccum = 0.0f;
 	bool m_uvDragIdentity = true;
 	std::unique_ptr<UndoableCommand> m_uvUndo;
+	// per-control-point UV drag (4c): which patch/control point of the drag-start
+	// selection is being moved, and where it started
+	int m_dragPointPatch = -1;
+	int m_dragPointIndex = -1;
+	Vector2 m_dragPointStartUV{ 0.0f, 0.0f };
+	Vector2 m_dragPointGrab{ 0.0f, 0.0f };
+	UVEditMode m_editMode = UVEditMode::Points;
+	// panel-local patch control-point selection (patch -> control-point indices), with
+	// the patch dimensions recorded when the selection was made (stale entries pruned)
+	std::map<Patch*, std::set<int>> m_selectedPoints;
+	std::map<Patch*, std::pair<std::size_t, std::size_t>> m_selectedPointDims;
+	// control points moved by the active drag, resolved against the drag-start patches:
+	// (index into m_dragStartPatches, control-point index)
+	std::vector<std::pair<int, int>> m_dragMovingPoints;
+	std::vector<QToolButton*> m_modeButtons;
 
 	// Stored texdef shift wraps modulo one tile, but the overlay should keep showing the
 	// figure where the user put it. While a gesture is active the display uses the
@@ -169,6 +202,11 @@ class SurfaceTextureView final : public QOpenGLWidget
 	std::vector<std::vector<Vector2>> m_dragStartPolygons;
 	std::vector<std::vector<Vector2>> m_dragDisplayPolygons;
 	std::map<const Face*, Vector2> m_dragFaceOffsets;
+	// selected patches transformed by the current gesture (whole-patch UV transforms):
+	// drag-start control-point texcoords, and the continuously transformed display copy
+	std::vector<Patch*> m_dragStartPatches;
+	std::vector<std::vector<Vector2>> m_dragStartPatchUVs;
+	std::vector<std::vector<Vector2>> m_dragDisplayPatchUVs;
 
 	bool GetFaceDisplayOffset( const Face& face, Vector2& offset ) const {
 		const auto it = m_faceDisplayStates.find( &face );
@@ -196,6 +234,16 @@ class SurfaceTextureView final : public QOpenGLWidget
 			}
 		}
 		m_dragDisplayPolygons = m_dragStartPolygons;
+		m_dragStartPatches.clear();
+		m_dragStartPatchUVs.clear();
+		std::vector<PatchUVOverlay> patches;
+		if ( GetSelectedPatchUVs( patches ) ) {
+			for ( const PatchUVOverlay& overlay : patches ) {
+				m_dragStartPatches.push_back( const_cast<Patch*>( overlay.patch ) );
+				m_dragStartPatchUVs.push_back( overlay.controlPoints );
+			}
+		}
+		m_dragDisplayPatchUVs = m_dragStartPatchUVs;
 	}
 
 	QPointF TileToScreen( const Vector2& p ) const {
@@ -276,23 +324,93 @@ class SurfaceTextureView final : public QOpenGLWidget
 		}
 		return !polygons.empty();
 	}
-	static bool ComputeBounds( const std::vector<std::vector<Vector2>>& polygons, OverlayBounds& bounds ){
-		if ( polygons.empty() ) {
+	// UV overlay of selected patches whose shader matches the preview.
+	// Positions are their actual stored m_texcoord values (no invented layout), so
+	// overlapping vertices in planar bevel/cap patches show exactly as they map.
+	bool GetSelectedPatchUVs( std::vector<PatchUVOverlay>& patches ) const {
+		patches.clear();
+		if ( m_shaderName.empty() ) {
 			return false;
 		}
+		bool sameShader = true;
+		Scene_forEachSelectedPatch( [&]( PatchInstance& patchInstance ){
+			Patch& patch = patchInstance.getPatch();
+			if ( !shader_equal( patch.GetShader(), m_shaderName.c_str() ) ) {
+				sameShader = false;
+				return;
+			}
+			PatchUVOverlay overlay;
+			overlay.patch = &patch;
+			overlay.width = patch.getWidth();
+			overlay.height = patch.getHeight();
+			overlay.controlPoints.reserve( overlay.width * overlay.height );
+			for ( std::size_t r = 0; r < overlay.height; ++r ) {
+				for ( std::size_t c = 0; c < overlay.width; ++c ) {
+					overlay.controlPoints.push_back( patch.ctrlAt( r, c ).m_texcoord );
+				}
+			}
+			// during a gesture the transformed texcoords live in the transformed control
+			// points (and the tessellation), so show the display copy instead of the
+			// committed drag-start values
+			if ( m_uvDrag != UVDrag::None ) {
+				for ( std::size_t i = 0; i < m_dragStartPatches.size(); ++i ) {
+					if ( m_dragStartPatches[i] == &patch
+					     && i < m_dragDisplayPatchUVs.size()
+					     && m_dragDisplayPatchUVs[i].size() == overlay.controlPoints.size() ) {
+						overlay.controlPoints = m_dragDisplayPatchUVs[i];
+						break;
+					}
+				}
+			}
+			const PatchTesselation& tess = patch.getTessellation();
+			if ( tess.m_nArrayWidth >= 2 && tess.m_nArrayHeight >= 2
+			     && tess.m_vertices.size() >= tess.m_nArrayWidth * tess.m_nArrayHeight ) {
+				overlay.gridWidth = tess.m_nArrayWidth;
+				overlay.gridHeight = tess.m_nArrayHeight;
+				overlay.gridPoints.reserve( overlay.gridWidth * overlay.gridHeight );
+				for ( std::size_t i = 0; i < overlay.gridWidth * overlay.gridHeight; ++i ) {
+					const TexCoord2f& uv = tess.m_vertices[i].texcoord;
+					overlay.gridPoints.push_back( Vector2( uv.x(), uv.y() ) );
+				}
+			}
+			patches.push_back( std::move( overlay ) );
+		} );
+		if ( !sameShader ) {
+			patches.clear();
+			return false;
+		}
+		return !patches.empty();
+	}
+	static bool ComputeOverlayBounds( const std::vector<std::vector<Vector2>>& polygons,
+	                                  const std::vector<PatchUVOverlay>& patches, OverlayBounds& bounds ){
 		OverlayBounds b;
 		b.minU = b.minV = 1e30f;
 		b.maxU = b.maxV = -1e30f;
+		bool any = false;
+		const auto add = [&]( const Vector2& p ){
+			any = true;
+			b.minU = std::min( b.minU, p.x() );
+			b.maxU = std::max( b.maxU, p.x() );
+			b.minV = std::min( b.minV, p.y() );
+			b.maxV = std::max( b.maxV, p.y() );
+		};
 		for ( const auto& polygon : polygons ) {
 			for ( const Vector2& p : polygon ) {
-				b.minU = std::min( b.minU, p.x() );
-				b.maxU = std::max( b.maxU, p.x() );
-				b.minV = std::min( b.minV, p.y() );
-				b.maxV = std::max( b.maxV, p.y() );
+				add( p );
 			}
 		}
-		bounds = b;
-		return true;
+		for ( const auto& patch : patches ) {
+			for ( const Vector2& p : patch.gridPoints ) {
+				add( p );
+			}
+			for ( const Vector2& p : patch.controlPoints ) {
+				add( p );
+			}
+		}
+		if ( any ) {
+			bounds = b;
+		}
+		return any;
 	}
 	// adjustment that moves a coordinate onto the nearest tile grid line when it is
 	// within the same small magnetic range as the transformation origin snap
@@ -348,10 +466,38 @@ class SurfaceTextureView final : public QOpenGLWidget
 	}
 	bool GetOverlayBounds( OverlayBounds& bounds ) const {
 		std::vector<std::vector<Vector2>> polygons;
-		if ( !GetSelectedFacePolygons( polygons ) ) {
+		std::vector<PatchUVOverlay> patches;
+		const bool hasFaces = GetSelectedFacePolygons( polygons );
+		const bool hasPatches = GetSelectedPatchUVs( patches );
+		if ( !hasFaces && !hasPatches ) {
 			return false;
 		}
-		return ComputeBounds( polygons, bounds );
+		return ComputeOverlayBounds( polygons, patches, bounds );
+	}
+	// rotation is performed in texel (screen) space, not in normalized UV space: the panel
+	// maps one UV unit in U to textureWidth px and one in V to textureHeight px, so for
+	// non-square textures a rigid rotation in normalized UV space would appear sheared.
+	// This angle is the cursor direction around the origin in texel/screen space.
+	float RotationAngleAt( const Vector2& tile ) const {
+		return std::atan2( ( tile.y() - m_dragOrigin.y() ) * m_scaleY,
+		                   ( tile.x() - m_dragOrigin.x() ) * m_scaleX );
+	}
+	// affine in normalized UV that is a rigid rotation by angle in texel/screen space:
+	// S^-1 * R * S with S = diag( scaleX, scaleY ), pivoting at m_dragOrigin
+	Matrix4 BuildRotationTransform( float angle ) const {
+		const float c = std::cos( angle );
+		const float s = std::sin( angle );
+		const float aspectY = m_scaleY / m_scaleX;
+		const float aspectX = m_scaleX / m_scaleY;
+		Matrix4 rotation = g_matrix4_identity;
+		rotation[0] = c;
+		rotation[1] = s * aspectX;
+		rotation[4] = -s * aspectY;
+		rotation[5] = c;
+		Matrix4 transform = matrix4_translation_for_vec3( Vector3( m_dragOrigin.x(), m_dragOrigin.y(), 0.0f ) );
+		matrix4_multiply_by_matrix4( transform, rotation );
+		matrix4_translate_by_vec3( transform, Vector3( -m_dragOrigin.x(), -m_dragOrigin.y(), 0.0f ) );
+		return transform;
 	}
 	// rotation knob next to the transformation origin (the pivot); kept close to the
 	// origin so it cannot be clipped by the view edge after the auto-fit framing
@@ -359,7 +505,36 @@ class SurfaceTextureView final : public QOpenGLWidget
 		const QPointF origin = OriginScreenPos();
 		return QPointF( origin.x() + 22.0 * m_scale, origin.y() + 22.0 * m_scale );
 	}
-	UVHandle HandleAt( const QPointF& devicePos, const OverlayBounds& b ) const {
+	// scale handle positions; when patches are selected the handles sit a little outside
+	// the UV bounds so they do not overlap boundary control points (3x3 patches put
+	// control points exactly on the AABB edge midpoints)
+	QPointF ScaleHandleScreenPos( const OverlayBounds& b, UVHandle handle, bool offsetOutward ) const {
+		Vector2 tile;
+		switch ( handle )
+		{
+		case UVHandle::ScaleLeft: tile = Vector2( b.minU, b.MidV() ); break;
+		case UVHandle::ScaleRight: tile = Vector2( b.maxU, b.MidV() ); break;
+		case UVHandle::ScaleTop: tile = Vector2( b.MidU(), b.minV ); break;
+		default: tile = Vector2( b.MidU(), b.maxV ); break;
+		}
+		if ( offsetOutward ) {
+			const float gap = 16.0f * static_cast<float>( m_scale );
+			if ( handle == UVHandle::ScaleLeft ) {
+				tile.x() -= gap / m_scaleX;
+			}
+			else if ( handle == UVHandle::ScaleRight ) {
+				tile.x() += gap / m_scaleX;
+			}
+			else if ( handle == UVHandle::ScaleTop ) {
+				tile.y() -= gap / m_scaleY;
+			}
+			else {
+				tile.y() += gap / m_scaleY;
+			}
+		}
+		return TileToScreen( tile );
+	}
+	UVHandle HandleAt( const QPointF& devicePos, const OverlayBounds& b, bool offsetPatches ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return UVHandle::None;
 		}
@@ -371,31 +546,130 @@ class SurfaceTextureView final : public QOpenGLWidget
 			return UVHandle::Rotate;
 		}
 		const qreal half = 8.0 * m_scale;
-		const auto nearPos = [&]( const Vector2& tile ){
-			const QPointF screen = TileToScreen( tile );
+		const auto nearPos = [&]( const QPointF& screen ){
 			return std::fabs( devicePos.x() - screen.x() ) <= half
 			       && std::fabs( devicePos.y() - screen.y() ) <= half;
 		};
-		if ( nearPos( Vector2( b.minU, b.MidV() ) ) ) {
+		if ( nearPos( ScaleHandleScreenPos( b, UVHandle::ScaleLeft, offsetPatches ) ) ) {
 			return UVHandle::ScaleLeft;
 		}
-		if ( nearPos( Vector2( b.maxU, b.MidV() ) ) ) {
+		if ( nearPos( ScaleHandleScreenPos( b, UVHandle::ScaleRight, offsetPatches ) ) ) {
 			return UVHandle::ScaleRight;
 		}
-		if ( nearPos( Vector2( b.MidU(), b.minV ) ) ) {
+		if ( nearPos( ScaleHandleScreenPos( b, UVHandle::ScaleTop, offsetPatches ) ) ) {
 			return UVHandle::ScaleTop;
 		}
-		if ( nearPos( Vector2( b.MidU(), b.maxV ) ) ) {
+		if ( nearPos( ScaleHandleScreenPos( b, UVHandle::ScaleBottom, offsetPatches ) ) ) {
 			return UVHandle::ScaleBottom;
 		}
 		return UVHandle::None;
+	}
+	// find the selected patch control point nearest to the cursor (within a few screen
+	// pixels); points can overlap (bevel/cap patches), the nearest/first one wins
+	bool PatchControlPointAt( const std::vector<PatchUVOverlay>& patches, const QPointF& devicePos,
+	                          int& outPatch, int& outPoint ) const {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return false;
+		}
+		const qreal radius = 7.0 * m_scale;
+		qreal best = radius * radius;
+		bool found = false;
+		for ( std::size_t pi = 0; pi < patches.size(); ++pi ) {
+			const std::vector<Vector2>& points = patches[pi].controlPoints;
+			for ( std::size_t k = 0; k < points.size(); ++k ) {
+				const QPointF screen = TileToScreen( points[k] );
+				const qreal dx = devicePos.x() - screen.x();
+				const qreal dy = devicePos.y() - screen.y();
+				const qreal d2 = dx * dx + dy * dy;
+				if ( d2 <= best ) {
+					best = d2;
+					outPatch = static_cast<int>( pi );
+					outPoint = static_cast<int>( k );
+					found = true;
+				}
+			}
+		}
+		return found;
+	}
+	bool IsPointSelected( const Patch* patch, int index ) const {
+		const auto it = m_selectedPoints.find( const_cast<Patch*>( patch ) );
+		return it != m_selectedPoints.end() && index >= 0 && it->second.count( index ) != 0;
+	}
+	// drop selections for patches that are no longer shown, whose dimensions changed
+	// (insert/delete rows/columns), or whose indices fell out of range
+	void PrunePointSelection( const std::vector<PatchUVOverlay>& patches ){
+		for ( auto it = m_selectedPoints.begin(); it != m_selectedPoints.end(); ) {
+			const PatchUVOverlay* overlay = nullptr;
+			for ( const PatchUVOverlay& o : patches ) {
+				if ( o.patch == it->first ) {
+					overlay = &o;
+					break;
+				}
+			}
+			const auto dimsIt = m_selectedPointDims.find( it->first );
+			const bool dimsMismatch = overlay == nullptr || dimsIt == m_selectedPointDims.end()
+			                          || dimsIt->second != std::pair<std::size_t, std::size_t>( overlay->width, overlay->height );
+			if ( dimsMismatch ) {
+				m_selectedPointDims.erase( it->first );
+				it = m_selectedPoints.erase( it );
+				continue;
+			}
+			const std::size_t count = overlay->width * overlay->height;
+			for ( auto sit = it->second.begin(); sit != it->second.end(); ) {
+				sit = ( *sit < 0 || static_cast<std::size_t>( *sit ) >= count ) ? it->second.erase( sit ) : std::next( sit );
+			}
+			if ( it->second.empty() ) {
+				m_selectedPointDims.erase( it->first );
+				it = m_selectedPoints.erase( it );
+			}
+			else {
+				++it;
+			}
+		}
+	}
+	// boundary loop of a patch UV figure, from its tessellated grid when available,
+	// otherwise from the control-point lattice
+	static std::vector<Vector2> PatchBoundaryPoints( const PatchUVOverlay& patch ){
+		std::vector<Vector2> loop;
+		const std::size_t gw = patch.gridWidth >= 2 ? patch.gridWidth : patch.width;
+		const std::size_t gh = patch.gridHeight >= 2 ? patch.gridHeight : patch.height;
+		const std::vector<Vector2>& points = patch.gridWidth >= 2 ? patch.gridPoints : patch.controlPoints;
+		if ( gw < 2 || gh < 2 || points.size() < gw * gh ) {
+			return loop;
+		}
+		const auto at = [&]( std::size_t r, std::size_t c ) -> const Vector2& {
+			return points[r * gw + c];
+		};
+		for ( std::size_t c = 0; c < gw; ++c ) {
+			loop.push_back( at( 0, c ) );
+		}
+		for ( std::size_t r = 1; r < gh; ++r ) {
+			loop.push_back( at( r, gw - 1 ) );
+		}
+		for ( std::size_t c = gw - 1; c-- > 0; ) {
+			loop.push_back( at( gh - 1, c ) );
+		}
+		for ( std::size_t r = gh - 1; r-- > 0; ) {
+			loop.push_back( at( r, 0 ) );
+		}
+		return loop;
 	}
 	bool OverlayHit( const QPointF& devicePos ) const {
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
 			return false;
 		}
 		std::vector<std::vector<Vector2>> polygons;
-		if ( !GetSelectedFacePolygons( polygons ) ) {
+		GetSelectedFacePolygons( polygons );
+		std::vector<PatchUVOverlay> patches;
+		if ( GetSelectedPatchUVs( patches ) ) {
+			for ( const PatchUVOverlay& patch : patches ) {
+				std::vector<Vector2> loop = PatchBoundaryPoints( patch );
+				if ( loop.size() >= 3 ) {
+					polygons.push_back( std::move( loop ) );
+				}
+			}
+		}
+		if ( polygons.empty() ) {
 			return false;
 		}
 		const Vector2 tile = TileAt( devicePos );
@@ -437,7 +711,8 @@ class SurfaceTextureView final : public QOpenGLWidget
 	// Face::transform_texdef moves the winding UVs by the inverse of the matrix it is
 	// given, so pass P^-1 * T^-1 * P for each face (P maps world space to tile space).
 	void ApplyUVTransform( const Matrix4& tileTransform ){
-		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f || g_SelectedFaceInstances.empty() ) {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f
+		     || ( g_SelectedFaceInstances.empty() && m_dragStartPatches.empty() ) ) {
 			return;
 		}
 		m_uvDragIdentity = matrix4_equal_epsilon( tileTransform, g_matrix4_identity, 1e-5f );
@@ -450,6 +725,13 @@ class SurfaceTextureView final : public QOpenGLWidget
 			m_dragDisplayPolygons = m_dragStartPolygons;
 			for ( auto& polygon : m_dragDisplayPolygons ) {
 				for ( Vector2& p : polygon ) {
+					const Vector3 transformed = matrix4_transformed_point( tileTransform, Vector3( p.x(), p.y(), 0.0f ) );
+					p = Vector2( transformed.x(), transformed.y() );
+				}
+			}
+			m_dragDisplayPatchUVs = m_dragStartPatchUVs;
+			for ( auto& uvs : m_dragDisplayPatchUVs ) {
+				for ( Vector2& p : uvs ) {
 					const Vector3 transformed = matrix4_transformed_point( tileTransform, Vector3( p.x(), p.y(), 0.0f ) );
 					p = Vector2( transformed.x(), transformed.y() );
 				}
@@ -490,6 +772,74 @@ class SurfaceTextureView final : public QOpenGLWidget
 			                          : a;
 			face.transform_texdef( matrix, invariant );
 		} );
+		// whole-patch transforms, same pattern as the UV manipulator: write the
+		// transformed texcoords from the drag-start values into the transformed control
+		// points and rebuild the tessellation; commit happens in FinishUVDrag
+		for ( std::size_t i = 0; i < m_dragStartPatches.size(); ++i ) {
+			Patch& patch = *m_dragStartPatches[i];
+			patch.revertTransform();
+			auto& transformed = patch.getControlPointsTransformed();
+			const std::vector<Vector2>& start = m_dragStartPatchUVs[i];
+			if ( transformed.size() != start.size() ) {
+				continue;
+			}
+			for ( std::size_t j = 0; j < start.size(); ++j ) {
+				const Vector3 uv = matrix4_transformed_point( tileTransform, Vector3( start[j], 0.0f ) );
+				transformed[j].m_texcoord = uv.vec2();
+			}
+			patch.UpdateCachedData();
+		}
+		SceneChangeNotify();
+		update();
+	}
+	// per-control-point UV drag: move the selected control points (m_dragMovingPoints)
+	// by delta from their drag-start texcoords; the rest of each patch is unchanged
+	// (same live/commit pattern as whole-patch transforms)
+	void ApplyPatchGroupDrag( const Vector2& delta ){
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f || m_dragMovingPoints.empty() ) {
+			return;
+		}
+		m_uvDragIdentity = std::fabs( delta.x() ) < 1e-6f && std::fabs( delta.y() ) < 1e-6f;
+		if ( !m_uvUndo ) {
+			m_uvUndo = std::make_unique<UndoableCommand>( "textureProjectionSetSelected" );
+		}
+		m_dragDisplayPatchUVs = m_dragStartPatchUVs;
+		for ( const auto& moving : m_dragMovingPoints ) {
+			const int pi = moving.first;
+			const int idx = moving.second;
+			if ( pi >= 0 && static_cast<std::size_t>( pi ) < m_dragDisplayPatchUVs.size()
+			     && idx >= 0 && static_cast<std::size_t>( idx ) < m_dragDisplayPatchUVs[pi].size()
+			     && static_cast<std::size_t>( pi ) < m_dragStartPatchUVs.size()
+			     && static_cast<std::size_t>( idx ) < m_dragStartPatchUVs[pi].size() ) {
+				m_dragDisplayPatchUVs[pi][idx] = m_dragStartPatchUVs[pi][idx] + delta;
+			}
+		}
+		for ( std::size_t pi = 0; pi < m_dragStartPatches.size(); ++pi ) {
+			bool any = false;
+			for ( const auto& moving : m_dragMovingPoints ) {
+				if ( moving.first == static_cast<int>( pi ) ) {
+					any = true;
+					break;
+				}
+			}
+			if ( !any || pi >= m_dragStartPatchUVs.size() ) {
+				continue;
+			}
+			Patch& patch = *m_dragStartPatches[pi];
+			patch.revertTransform();
+			auto& transformed = patch.getControlPointsTransformed();
+			const std::vector<Vector2>& start = m_dragStartPatchUVs[pi];
+			if ( transformed.size() != start.size() ) {
+				continue;
+			}
+			for ( const auto& moving : m_dragMovingPoints ) {
+				if ( moving.first == static_cast<int>( pi ) && moving.second >= 0
+				     && static_cast<std::size_t>( moving.second ) < start.size() ) {
+					transformed[moving.second].m_texcoord = start[moving.second] + delta;
+				}
+			}
+			patch.UpdateCachedData();
+		}
 		SceneChangeNotify();
 		update();
 	}
@@ -509,6 +859,15 @@ class SurfaceTextureView final : public QOpenGLWidget
 					faceInstance.getFace().freezeTransform();
 				}
 			} );
+			for ( Patch* patch : m_dragStartPatches ) {
+				if ( identity ) {
+					patch->revertTransform();
+					patch->UpdateCachedData();
+				}
+				else {
+					patch->freezeTransform();
+				}
+			}
 			if ( !identity && m_dragDisplayPolygons.size() == m_dragStartFaces.size() ) {
 				// remember how many whole tiles the stored (wrapped) UVs differ from the
 				// figure the user sees, so it stays where it was dragged/scaled/rotated
@@ -528,6 +887,9 @@ class SurfaceTextureView final : public QOpenGLWidget
 				}
 			}
 			Brush_textureChanged();
+			if ( !m_dragStartPatches.empty() ) {
+				Patch_textureChanged();
+			}
 			SceneChangeNotify();
 			m_uvUndo.reset();
 			update();
@@ -536,6 +898,12 @@ class SurfaceTextureView final : public QOpenGLWidget
 		m_dragStartPolygons.clear();
 		m_dragDisplayPolygons.clear();
 		m_dragFaceOffsets.clear();
+		m_dragStartPatches.clear();
+		m_dragStartPatchUVs.clear();
+		m_dragDisplayPatchUVs.clear();
+		m_dragPointPatch = -1;
+		m_dragPointIndex = -1;
+		m_dragMovingPoints.clear();
 	}
 	// center and zoom the view so the given tile-space rectangle fits with a 10% margin
 	void FitViewToBounds( float minU, float minV, float maxU, float maxV, float textureWidth, float textureHeight ){
@@ -575,7 +943,56 @@ public:
 	SurfaceTextureView(){
 		setSizePolicy( QSizePolicy::Expanding, QSizePolicy::Fixed );
 		setFixedHeight( 160 );
+		// repaint on scene changes, like the 3D views (CamWnd/XYWnd): patch operations
+		// that only call controlPointsChanged() (Insert/Delete rows/columns, Invert,
+		// Transpose, ...) fire SceneChangeNotify() without a texture-changed signal,
+		// so without this the panel kept showing the pre-edit patch until moved
+		AddSceneChangeCallback( RefreshCaller( *this ) );
+		// in-panel edit-mode buttons (whole figure / patch points / rows / columns),
+		// laid out at the top-left of the view in resizeEvent
+		auto* group = new QButtonGroup( this );
+		group->setExclusive( true );
+		const auto addModeButton = [&]( UVEditMode mode, const char* text, const char* tip ) -> QToolButton* {
+			auto* button = new QToolButton( this );
+			button->setText( text );
+			button->setToolTip( tip );
+			button->setCheckable( true );
+			button->setStyleSheet( "QToolButton{background:rgba(30,30,30,180);color:#dddddd;border:1px solid #666666;border-radius:3px;padding:2px 6px;}"
+			                       "QToolButton:checked{background:rgba(140,105,0,210);color:white;}"
+			                       "QToolButton:hover{background:rgba(70,70,70,200);}" );
+			button->adjustSize();
+			button->show();
+			group->addButton( button, static_cast<int>( mode ) );
+			connect( button, &QToolButton::toggled, this, [this, mode]( bool on ){
+				if ( on ) {
+					m_editMode = mode;
+				}
+			} );
+			m_modeButtons.push_back( button );
+			return button;
+		};
+		addModeButton( UVEditMode::Figure, "Fig", "Whole figure: drag / scale / rotate the whole UV figure" );
+		QToolButton* pointsButton = addModeButton( UVEditMode::Points, "Pt", "Patch points: click selects, Shift-click toggles, drag selected points together" );
+		addModeButton( UVEditMode::Rows, "Row", "Patch rows: click selects the whole row, drag moves it" );
+		addModeButton( UVEditMode::Columns, "Col", "Patch columns: click selects the whole column, drag moves it" );
+		pointsButton->setChecked( true );
+		LayoutModeButtons();
 	}
+	void LayoutModeButtons(){
+		int x = 6;
+		for ( QToolButton* button : m_modeButtons ) {
+			if ( button == nullptr ) {
+				continue;
+			}
+			button->adjustSize();
+			button->move( x, 6 );
+			x += button->width() + 4;
+		}
+	}
+	void refresh(){
+		update();
+	}
+	typedef MemberCaller<SurfaceTextureView, void(), &SurfaceTextureView::refresh> RefreshCaller;
 	~SurfaceTextureView() override {
 		if ( m_glInitialized ) {
 			glwidget_context_destroyed();
@@ -587,7 +1004,7 @@ public:
 			m_shaderName = name;
 			m_center = Vector2( 0.5f, 0.5f );
 			m_origin = Vector2( 0.0f, 0.0f );
-			m_originFace = nullptr;
+			m_originAnchor = nullptr;
 			m_zoom = 1.0f;
 			m_panning = false;
 			m_draggingOrigin = false;
@@ -598,6 +1015,14 @@ public:
 			m_dragStartPolygons.clear();
 			m_dragDisplayPolygons.clear();
 			m_dragFaceOffsets.clear();
+			m_dragStartPatches.clear();
+			m_dragStartPatchUVs.clear();
+			m_dragDisplayPatchUVs.clear();
+			m_dragPointPatch = -1;
+			m_dragPointIndex = -1;
+			m_dragMovingPoints.clear();
+			m_selectedPoints.clear();
+			m_selectedPointDims.clear();
 			unsetCursor();
 		}
 		update();
@@ -611,6 +1036,7 @@ protected:
 			setFixedHeight( side );
 		}
 		QOpenGLWidget::resizeEvent( event );
+		LayoutModeButtons();
 		// Render immediately for the new geometry. Otherwise Qt can composite the
 		// previous, differently shaped framebuffer into the new widget rectangle
 		// before the queued paint runs, which stretches the whole image.
@@ -671,23 +1097,33 @@ protected:
 		m_textureHeight = textureHeight;
 
 		std::vector<std::vector<Vector2>> overlayPolygons;
-		const bool hasOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
+		std::vector<PatchUVOverlay> overlayPatches;
+		const bool hasFaceOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
+		const bool hasPatchOverlay = textureNumber != 0 && GetSelectedPatchUVs( overlayPatches );
+		const bool hasOverlay = hasFaceOverlay || hasPatchOverlay;
+		PrunePointSelection( overlayPatches );
 		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
 			// on a new surface, place the transformation origin at the true center of the
 			// UV figure's bounds (it magnet-snaps to the tile grid when dragged) and fit
 			// the view to the UV projection (same framing as double-click)
-			const Face* face = &g_SelectedFaceInstances.last().getFace();
-			if ( face != m_originFace ) {
-				m_originFace = face;
+			const void* anchor = nullptr;
+			if ( hasFaceOverlay && !g_SelectedFaceInstances.empty() ) {
+				anchor = &g_SelectedFaceInstances.last().getFace();
+			}
+			else if ( hasPatchOverlay ) {
+				anchor = overlayPatches.back().patch;
+			}
+			if ( anchor != nullptr && anchor != m_originAnchor ) {
+				m_originAnchor = anchor;
 				OverlayBounds bounds;
-				if ( ComputeBounds( overlayPolygons, bounds ) ) {
+				if ( ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
 					m_origin = Vector2( bounds.MidU(), bounds.MidV() );
 					FitViewToBounds( bounds.minU, bounds.minV, bounds.maxU, bounds.maxV, textureWidth, textureHeight );
 				}
 			}
 		}
 		else {
-			m_originFace = nullptr;
+			m_originAnchor = nullptr;
 		}
 
 		if ( textureNumber != 0 && m_width > 0 && m_height > 0 ) {
@@ -772,10 +1208,135 @@ protected:
 					gl().glEnd();
 				}
 
+				// UV overlay of selected patches, in their actual stored
+				// texture coordinates: filled tessellated surface, outline, control lattice
+				// and control-point markers (overlapping bevel/cap vertices overlap here too)
+				for ( const PatchUVOverlay& patch : overlayPatches ) {
+					const std::size_t gw = patch.gridWidth;
+					const std::size_t gh = patch.gridHeight;
+					if ( gw >= 2 && gh >= 2 && patch.gridPoints.size() >= gw * gh ) {
+						const auto gridAt = [&]( std::size_t r, std::size_t c ) -> const Vector2& {
+							return patch.gridPoints[r * gw + c];
+						};
+						gl().glColor4f( 1.0f, 0.85f, 0.2f, 0.16f );
+						gl().glBegin( GL_QUADS );
+						for ( std::size_t r = 0; r + 1 < gh; ++r ) {
+							for ( std::size_t c = 0; c + 1 < gw; ++c ) {
+								const Vector2& p00 = gridAt( r, c );
+								const Vector2& p10 = gridAt( r, c + 1 );
+								const Vector2& p11 = gridAt( r + 1, c + 1 );
+								const Vector2& p01 = gridAt( r + 1, c );
+								gl().glVertex2f( toScreenX( p00.x() ), toScreenY( p00.y() ) );
+								gl().glVertex2f( toScreenX( p10.x() ), toScreenY( p10.y() ) );
+								gl().glVertex2f( toScreenX( p11.x() ), toScreenY( p11.y() ) );
+								gl().glVertex2f( toScreenX( p01.x() ), toScreenY( p01.y() ) );
+							}
+						}
+						gl().glEnd();
+						gl().glColor4f( 1.0f, 0.9f, 0.25f, 0.95f );
+						gl().glBegin( GL_LINE_LOOP );
+						for ( std::size_t c = 0; c < gw; ++c ) {
+							const Vector2& p = gridAt( 0, c );
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						for ( std::size_t r = 1; r < gh; ++r ) {
+							const Vector2& p = gridAt( r, gw - 1 );
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						for ( std::size_t c = gw - 1; c-- > 0; ) {
+							const Vector2& p = gridAt( gh - 1, c );
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						for ( std::size_t r = gh - 1; r-- > 0; ) {
+							const Vector2& p = gridAt( r, 0 );
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						gl().glEnd();
+					}
+					if ( patch.width >= 2 && patch.height >= 2
+					     && patch.controlPoints.size() >= patch.width * patch.height ) {
+						const auto ctrlAt = [&]( std::size_t r, std::size_t c ) -> const Vector2& {
+							return patch.controlPoints[r * patch.width + c];
+						};
+						gl().glColor4f( 1.0f, 0.6f, 0.2f, 0.85f );
+						gl().glBegin( GL_LINES );
+						for ( std::size_t r = 0; r < patch.height; ++r ) {
+							for ( std::size_t c = 0; c + 1 < patch.width; ++c ) {
+								const Vector2& a = ctrlAt( r, c );
+								const Vector2& b = ctrlAt( r, c + 1 );
+								gl().glVertex2f( toScreenX( a.x() ), toScreenY( a.y() ) );
+								gl().glVertex2f( toScreenX( b.x() ), toScreenY( b.y() ) );
+							}
+						}
+						for ( std::size_t c = 0; c < patch.width; ++c ) {
+							for ( std::size_t r = 0; r + 1 < patch.height; ++r ) {
+								const Vector2& a = ctrlAt( r, c );
+								const Vector2& b = ctrlAt( r + 1, c );
+								gl().glVertex2f( toScreenX( a.x() ), toScreenY( a.y() ) );
+								gl().glVertex2f( toScreenX( b.x() ), toScreenY( b.y() ) );
+							}
+						}
+						gl().glEnd();
+						const float s = static_cast<float>( m_scale );
+						const bool activePointPatch = m_uvDrag == UVDrag::PatchPoint
+						                              && m_dragPointPatch >= 0
+						                              && static_cast<std::size_t>( m_dragPointPatch ) < m_dragStartPatches.size()
+						                              && m_dragStartPatches[m_dragPointPatch] == patch.patch;
+						const auto pointState = [&]( std::size_t i, bool& active, bool& selected ){
+							active = activePointPatch && static_cast<int>( i ) == m_dragPointIndex;
+							selected = IsPointSelected( patch.patch, static_cast<int>( i ) );
+						};
+						// dark outline pass (selected/active points slightly larger)
+						gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.85f );
+						gl().glBegin( GL_QUADS );
+						for ( std::size_t i = 0; i < patch.controlPoints.size(); ++i ) {
+							bool active = false;
+							bool selected = false;
+							pointState( i, active, selected );
+							const Vector2& p = patch.controlPoints[i];
+							const float x = toScreenX( p.x() );
+							const float y = toScreenY( p.y() );
+							const float half = ( active ? 4.5f : selected ? 3.6f : 3.0f ) * s;
+							gl().glVertex2f( x - half, y - half );
+							gl().glVertex2f( x + half, y - half );
+							gl().glVertex2f( x + half, y + half );
+							gl().glVertex2f( x - half, y + half );
+						}
+						gl().glEnd();
+						// fill pass: yellow normal, cyan selected, pale active
+						for ( std::size_t i = 0; i < patch.controlPoints.size(); ++i ) {
+							bool active = false;
+							bool selected = false;
+							pointState( i, active, selected );
+							if ( active ) {
+								gl().glColor4f( 1.0f, 1.0f, 0.75f, 1.0f );
+							}
+							else if ( selected ) {
+								gl().glColor4f( 0.35f, 0.95f, 1.0f, 1.0f );
+							}
+							else {
+								gl().glColor4f( 1.0f, 0.95f, 0.35f, 1.0f );
+							}
+							const Vector2& p = patch.controlPoints[i];
+							const float x = toScreenX( p.x() );
+							const float y = toScreenY( p.y() );
+							const float half = ( active ? 3.2f : selected ? 2.6f : 2.0f ) * s;
+							gl().glBegin( GL_QUADS );
+							gl().glVertex2f( x - half, y - half );
+							gl().glVertex2f( x + half, y - half );
+							gl().glVertex2f( x + half, y + half );
+							gl().glVertex2f( x - half, y + half );
+							gl().glEnd();
+						}
+					}
+				}
+
 				// UV shape handles (screen-space sized): four edge squares for scaling
-				// in U or V about the origin, and a rotation knob above the top edge
+				// in U or V about the origin, and a rotation knob above the top edge.
+				// UV shape handles apply to the whole selected figure, brush faces and
+				// patches alike (whole-patch transforms in 4b)
 				OverlayBounds bounds;
-				if ( ComputeBounds( overlayPolygons, bounds ) ) {
+				if ( hasOverlay && ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
 					const float s = static_cast<float>( m_scale );
 					const auto drawQuad = [&]( const QPointF& center, float half ){
 						const float x = static_cast<float>( center.x() );
@@ -797,10 +1358,10 @@ protected:
 						}
 						gl().glEnd();
 					};
-					const QPointF left = TileToScreen( Vector2( bounds.minU, bounds.MidV() ) );
-					const QPointF right = TileToScreen( Vector2( bounds.maxU, bounds.MidV() ) );
-					const QPointF top = TileToScreen( Vector2( bounds.MidU(), bounds.minV ) );
-					const QPointF bottom = TileToScreen( Vector2( bounds.MidU(), bounds.maxV ) );
+					const QPointF left = ScaleHandleScreenPos( bounds, UVHandle::ScaleLeft, hasPatchOverlay );
+					const QPointF right = ScaleHandleScreenPos( bounds, UVHandle::ScaleRight, hasPatchOverlay );
+					const QPointF top = ScaleHandleScreenPos( bounds, UVHandle::ScaleTop, hasPatchOverlay );
+					const QPointF bottom = ScaleHandleScreenPos( bounds, UVHandle::ScaleBottom, hasPatchOverlay );
 					const QPointF origin = OriginScreenPos();
 					const QPointF knob = RotateHandlePos();
 					// rotation stem: dark underlay then yellow line from the pivot to the knob
@@ -898,14 +1459,16 @@ protected:
 				return;
 			}
 			OverlayBounds bounds;
+			std::vector<PatchUVOverlay> pointPatches;
+			const bool hasPatches = GetSelectedPatchUVs( pointPatches );
 			if ( m_scaleX > 0.0f && m_scaleY > 0.0f && GetOverlayBounds( bounds ) ) {
-				const UVHandle handle = HandleAt( position, bounds );
+				const UVHandle handle = HandleAt( position, bounds, hasPatches );
 				const Vector2 tile = TileAt( position );
 				if ( handle == UVHandle::Rotate ) {
 					CaptureDragStart();
 					m_uvDrag = UVDrag::Rotate;
 					m_dragOrigin = m_origin;
-					m_rotateLastAngle = std::atan2( tile.y() - m_dragOrigin.y(), tile.x() - m_dragOrigin.x() );
+					m_rotateLastAngle = RotationAngleAt( tile );
 					m_rotateAccum = 0.0f;
 					m_uvDragIdentity = true;
 					setCursor( Qt::ClosedHandCursor );
@@ -933,6 +1496,125 @@ protected:
 					m_dragGrab = Vector2( 0.0f, m_dragEdge - tile.y() );
 					m_uvDragIdentity = true;
 					setCursor( Qt::SizeVerCursor );
+					event->accept();
+					return;
+				}
+				int pointPatch = -1;
+				int pointIndex = -1;
+				if ( m_editMode != UVEditMode::Figure && hasPatches
+				     && PatchControlPointAt( pointPatches, position, pointPatch, pointIndex )
+				     && pointPatch >= 0 && pointIndex >= 0
+				     && static_cast<std::size_t>( pointPatch ) < pointPatches.size()
+				     && pointPatches[pointPatch].width > 0 && pointPatches[pointPatch].height > 0 ) {
+					CaptureDragStart();
+					Patch* pressedPatch = const_cast<Patch*>( pointPatches[pointPatch].patch );
+					const std::size_t patchWidth = pointPatches[pointPatch].width;
+					const std::size_t patchHeight = pointPatches[pointPatch].height;
+					const int row = static_cast<int>( pointIndex / static_cast<int>( patchWidth ) );
+					const int col = static_cast<int>( pointIndex % static_cast<int>( patchWidth ) );
+					std::vector<int> unit;
+					if ( m_editMode == UVEditMode::Rows ) {
+						for ( std::size_t cc = 0; cc < patchWidth; ++cc ) {
+							unit.push_back( static_cast<int>( row * static_cast<int>( patchWidth ) + static_cast<int>( cc ) ) );
+						}
+					}
+					else if ( m_editMode == UVEditMode::Columns ) {
+						for ( std::size_t rr = 0; rr < patchHeight; ++rr ) {
+							unit.push_back( static_cast<int>( rr * static_cast<int>( patchWidth ) + col ) );
+						}
+					}
+					else {
+						unit.push_back( pointIndex );
+					}
+					auto& selection = m_selectedPoints[pressedPatch];
+					m_selectedPointDims[pressedPatch] = { patchWidth, patchHeight };
+					bool deselectedOnly = false;
+					if ( event->modifiers() & Qt::ShiftModifier ) {
+						bool allSelected = true;
+						for ( int idx : unit ) {
+							if ( selection.count( idx ) == 0 ) {
+								allSelected = false;
+								break;
+							}
+						}
+						if ( allSelected ) {
+							for ( int idx : unit ) {
+								selection.erase( idx );
+							}
+							deselectedOnly = true;
+						}
+						else {
+							for ( int idx : unit ) {
+								selection.insert( idx );
+							}
+						}
+					}
+					else {
+						bool subset = true;
+						for ( int idx : unit ) {
+							if ( selection.count( idx ) == 0 ) {
+								subset = false;
+								break;
+							}
+						}
+						if ( !subset ) {
+							selection.clear();
+							for ( int idx : unit ) {
+								selection.insert( idx );
+							}
+						}
+					}
+					if ( selection.empty() ) {
+						m_selectedPoints.erase( pressedPatch );
+						m_selectedPointDims.erase( pressedPatch );
+					}
+					if ( deselectedOnly ) {
+						m_dragMovingPoints.clear();
+						update();
+						event->accept();
+						return;
+					}
+					// resolve the selection against the drag-start patches
+					m_dragMovingPoints.clear();
+					for ( const auto& entry : m_selectedPoints ) {
+						for ( std::size_t pi = 0; pi < m_dragStartPatches.size(); ++pi ) {
+							if ( m_dragStartPatches[pi] != entry.first ) {
+								continue;
+							}
+							for ( int idx : entry.second ) {
+								if ( pi < m_dragStartPatchUVs.size()
+								     && idx >= 0 && static_cast<std::size_t>( idx ) < m_dragStartPatchUVs[pi].size() ) {
+									m_dragMovingPoints.emplace_back( static_cast<int>( pi ), idx );
+								}
+							}
+						}
+					}
+					int pressedDragPatch = -1;
+					for ( std::size_t pi = 0; pi < m_dragStartPatches.size(); ++pi ) {
+						if ( m_dragStartPatches[pi] == pressedPatch ) {
+							pressedDragPatch = static_cast<int>( pi );
+							break;
+						}
+					}
+					if ( m_dragMovingPoints.empty() && pressedDragPatch >= 0 ) {
+						m_dragMovingPoints.emplace_back( pressedDragPatch, pointIndex );
+					}
+					if ( pressedDragPatch < 0 ) {
+						m_dragMovingPoints.clear();
+						update();
+						event->accept();
+						return;
+					}
+					m_uvDrag = UVDrag::PatchPoint;
+					m_dragPointPatch = pressedDragPatch;
+					m_dragPointIndex = pointIndex;
+					if ( static_cast<std::size_t>( pressedDragPatch ) < m_dragStartPatchUVs.size()
+					     && static_cast<std::size_t>( pointIndex ) < m_dragStartPatchUVs[pressedDragPatch].size() ) {
+						m_dragPointStartUV = m_dragStartPatchUVs[pressedDragPatch][pointIndex];
+					}
+					m_dragPointGrab = m_dragPointStartUV - tile;
+					m_uvDragIdentity = true;
+					setCursor( Qt::ClosedHandCursor );
 					event->accept();
 					return;
 				}
@@ -1020,7 +1702,7 @@ protected:
 				}
 			}
 			else if ( m_uvDrag == UVDrag::Rotate ) {
-				const float angle = std::atan2( tile.y() - m_dragOrigin.y(), tile.x() - m_dragOrigin.x() );
+				const float angle = RotationAngleAt( tile );
 				float delta = angle - m_rotateLastAngle;
 				while ( delta > static_cast<float>( c_pi ) ) {
 					delta -= static_cast<float>( c_2pi );
@@ -1035,10 +1717,23 @@ protected:
 					const float step = static_cast<float>( c_pi / 12.0 ); // 15 degrees
 					applied = std::round( applied / step ) * step;
 				}
-				Matrix4 transform = matrix4_translation_for_vec3( Vector3( m_dragOrigin.x(), m_dragOrigin.y(), 0.0f ) );
-				matrix4_multiply_by_matrix4( transform, matrix4_rotation_for_z( applied ) );
-				matrix4_translate_by_vec3( transform, Vector3( -m_dragOrigin.x(), -m_dragOrigin.y(), 0.0f ) );
-				ApplyUVTransform( transform );
+				ApplyUVTransform( BuildRotationTransform( applied ) );
+			}
+			else if ( m_uvDrag == UVDrag::PatchPoint ) {
+				Vector2 delta = ( tile + m_dragPointGrab ) - m_dragPointStartUV;
+				int lockedAxis = 0;
+				if ( event->modifiers() & Qt::ShiftModifier ) {
+					delta = ConstrainTranslateDelta( delta, lockedAxis );
+				}
+				Vector2 target = m_dragPointStartUV + delta;
+				target = SnapToGrid( target );
+				if ( lockedAxis == 1 ) {
+					target.y() = m_dragPointStartUV.y();
+				}
+				else if ( lockedAxis == 2 ) {
+					target.x() = m_dragPointStartUV.x();
+				}
+				ApplyPatchGroupDrag( target - m_dragPointStartUV );
 			}
 			event->accept();
 			return;
@@ -1060,9 +1755,11 @@ protected:
 			}
 			else {
 				OverlayBounds bounds;
+				std::vector<PatchUVOverlay> pointPatches;
+				const bool hasPatches = GetSelectedPatchUVs( pointPatches );
 				bool handled = false;
 				if ( m_scaleY > 0.0f && GetOverlayBounds( bounds ) ) {
-					const UVHandle handle = HandleAt( position, bounds );
+					const UVHandle handle = HandleAt( position, bounds, hasPatches );
 					if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
 						setCursor( Qt::SizeHorCursor );
 						handled = true;
@@ -1075,9 +1772,18 @@ protected:
 						setCursor( Qt::CrossCursor );
 						handled = true;
 					}
-					else if ( OverlayHit( position ) ) {
-						setCursor( Qt::SizeAllCursor );
-						handled = true;
+					else {
+						int pointPatch = -1;
+						int pointIndex = -1;
+						if ( m_editMode != UVEditMode::Figure && hasPatches
+						     && PatchControlPointAt( pointPatches, position, pointPatch, pointIndex ) ) {
+							setCursor( Qt::PointingHandCursor );
+							handled = true;
+						}
+						else if ( OverlayHit( position ) ) {
+							setCursor( Qt::SizeAllCursor );
+							handled = true;
+						}
 					}
 				}
 				if ( !handled ) {
@@ -1115,18 +1821,9 @@ protected:
 		// fit the view to the selected surface's UV projection; with no overlay,
 		// reset to one centered texture tile
 		const float oldZoom = m_zoom;
-		std::vector<std::vector<Vector2>> polygons;
-		if ( GetSelectedFacePolygons( polygons ) ) {
-			float minU = 1e30f, minV = 1e30f, maxU = -1e30f, maxV = -1e30f;
-			for ( const auto& polygon : polygons ) {
-				for ( const Vector2& p : polygon ) {
-					minU = std::min( minU, p.x() );
-					maxU = std::max( maxU, p.x() );
-					minV = std::min( minV, p.y() );
-					maxV = std::max( maxV, p.y() );
-				}
-			}
-			FitViewToBounds( minU, minV, maxU, maxV, m_textureWidth, m_textureHeight );
+		OverlayBounds bounds;
+		if ( GetOverlayBounds( bounds ) ) {
+			FitViewToBounds( bounds.minU, bounds.minV, bounds.maxU, bounds.maxV, m_textureWidth, m_textureHeight );
 		}
 		else {
 			m_center = Vector2( 0.5f, 0.5f );

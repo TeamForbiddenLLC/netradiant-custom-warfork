@@ -856,6 +856,9 @@ public:
 		ASSERT_MESSAGE( m_state != 0, "patch shader is not realised" );
 		return m_state;
 	}
+	const PatchTesselation& getTessellation() const {
+		return m_tess;
+	}
 
 	typedef PatchControl* iterator;
 	typedef const PatchControl* const_iterator;
