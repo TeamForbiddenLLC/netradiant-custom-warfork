@@ -475,12 +475,12 @@ void XmlTagBuilder::GetShaderTags( const char* shader, std::vector<CopiedString>
 	 */
 
 	const char* expression;
+	char buffer[256]; // as long as the expression
 
 	if ( shader == nullptr ) { // get all tags from all shaders
 		expression = "/root/*/*/tag";
 	}
 	else {
-		char buffer[256];
 		expression = GetTagsXpathExpression( buffer, shader, NodeTagType::TAG );
 	}
 
