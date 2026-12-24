@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs scripts/*.txt in the editor and collects the screenshots and maps they write.
+# Usage: WARFORK_DATA=/path/to/basewf run.sh <directory of the radiant executable> <output directory> [script name...]
+# Uses a temporary home, so your settings are neither read nor changed.
+set -eu
+editor=$(cd "$1" && pwd)
+mkdir -p "$2"; output=$(cd "$2" && pwd)
+shift 2
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# -gt 0 ] || set -- $(cd "$here/scripts" && ls | sed 's/\.txt$//')
+work=$(mktemp -d "${TMPDIR:-/tmp}/radiant-script.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/engine/basewf/maps" "$work/engine/basewf/scripts"
+for pk3 in "$WARFORK_DATA"/*.pk3; do ln -s "$pk3" "$work/engine/basewf/"; done
+cp "$here/reference.map" "$work/engine/basewf/maps/"
+echo common > "$work/engine/basewf/scripts/shaderlist.txt"
+pids=
+for name; do
+	mkdir -p "$output/$name" "$work/$name"
+	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" ./radiant \
+		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" \
+		-script "$here/scripts/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 ) &
+	pids="$pids $!:$name"
+done
+status=0
+for entry in $pids; do
+	if wait "${entry%%:*}"; then echo "ok ${entry#*:}"; else echo "FAILED ${entry#*:}, see $output/${entry#*:}/log.txt"; status=1; fi
+done
+exit $status

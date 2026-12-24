@@ -1,0 +1,45 @@
+window 1200 800
+view XY 0 0 0 1.2
+wait 300
+command SetGrid8
+drag -200 100 -120 180
+save brush.map
+command CloneSelection
+command SelectNudgeRight
+command RotateSelectionZ
+command MirrorSelectionX
+save transform.map
+command TexShiftRight
+command TexScaleUp
+command TexRotateClock
+command FitTexture
+save texture.map
+command UnSelectSelection
+drag 100 -200 200 -100
+command Brush6Sided
+command CSGroom
+save csg.map
+command Undo
+command Undo
+save undo.map
+command Redo
+save redo.map
+command UnSelectSelection
+drag -200 -200 -100 -100
+command PatchCylinder
+command InvertCurve
+command PatchInsertLastColumn
+save patch.map
+command UnSelectSelection
+click -32 -32 shift
+command ToggleClipper
+click -48 -80
+click -16 20
+command ClipperSplit
+command ToggleClipper
+save clip.map
+command Copy
+command DeleteSelection
+save delete.map
+command Paste
+save paste.map

@@ -1,0 +1,30 @@
+window 1200 800
+camera -300 -420 260 -25 50
+view XY 0 0 0 1.2
+wait 500
+grab main
+grab camera-textured camera
+grab xy xy
+command CameraModeNext
+grab camera-mode1 camera
+command CameraModeNext
+grab camera-mode2 camera
+command CameraModeNext
+grab camera-mode3 camera
+command CameraModeNext
+view XZ 0 0 64 1.2
+grab xz xy
+view YZ 0 0 64 1.2
+grab yz xy
+view XY 0 0 0 0.1
+grab xy-far xy
+view XY 0 0 0 12
+grab xy-near xy
+view XY 0 0 0 1.2
+command ShowSize2d
+command ToggleCrosshairs
+command ShowNames
+grab xy-overlays xy
+grab camera-names camera
+command ToggleGrid
+grab xy-nogrid xy

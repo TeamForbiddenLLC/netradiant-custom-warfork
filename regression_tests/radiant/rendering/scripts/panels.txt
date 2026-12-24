@@ -1,0 +1,58 @@
+window 1200 800
+camera -300 -420 260 -25 50
+wait 500
+click -32 -32 shift
+command ToggleEntityInspector
+grab entity Entities
+command ToggleModelBrowser
+grab models Models
+command TogglePrefabBrowser
+grab prefabs Prefabs
+command ToggleLayersBrowser
+grab layers Layers
+command ToggleIssueBrowser
+grab issues Issues
+command SurfaceInspector
+wait 300
+grab surface Surface Inspector
+close Surface Inspector
+command ToggleEntityList
+wait 300
+grab entity-list Entity List
+command FindBrush
+grab find-brush Entity/Brush
+close Entity/Brush
+command FindReplaceTextures
+wait 300
+grab find-textures Find
+close Find
+command MapInfo
+wait 300
+grab map-info Map Info
+close Map Info
+command Preferences
+wait 300
+grab preferences Preferences
+close Preferences
+command Shortcuts
+wait 300
+grab shortcuts Mapped
+close Mapped
+command BuildMenuCustomize
+wait 300
+grab build-menu Build
+close Build
+command ArbitraryRotation
+wait 300
+grab rotation rotation
+command ArbitraryScale
+wait 300
+grab scale scale
+command CSGTool
+wait 300
+grab csg-tool CSG
+close CSG
+command SimplePatchMesh
+wait 300
+grab patch-density Patch density
+close Patch density

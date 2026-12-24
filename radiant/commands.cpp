@@ -80,6 +80,11 @@ const Command& GlobalCommands_find( const char* command ){
 	return ( *i ).second;
 }
 
+const Command* GlobalCommands_tryFind( const char* command ){
+	const auto i = g_commands.find( command );
+	return i == g_commands.end() ? nullptr : &i->second;
+}
+
 typedef std::map<CopiedString, Toggle> Toggles;
 
 
@@ -93,6 +98,11 @@ const Toggle& GlobalToggles_find( const char* name ){
 	Toggles::iterator i = g_toggles.find( name );
 	ASSERT_MESSAGE( i != g_toggles.end(), "failed to lookup toggle " << Quoted( name ) );
 	return ( *i ).second;
+}
+
+const Toggle* GlobalToggles_tryFind( const char* name ){
+	const auto i = g_toggles.find( name );
+	return i == g_toggles.end() ? nullptr : &i->second;
 }
 
 typedef std::map<CopiedString, KeyEvent> KeyEvents;

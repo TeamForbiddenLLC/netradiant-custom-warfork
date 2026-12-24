@@ -30,9 +30,11 @@ void GlobalShortcuts_reportUnregistered();
 
 void GlobalCommands_insert( const char* name, const Callback<void()>& callback, const QKeySequence& accelerator = {} );
 const Command& GlobalCommands_find( const char* name );
+const Command* GlobalCommands_tryFind( const char* name ); // null if there is none
 
 void GlobalToggles_insert( const char* name, const Callback<void()>& callback, const BoolExportCallback& exportCallback, const QKeySequence& accelerator = {} );
 const Toggle& GlobalToggles_find( const char* name );
+const Toggle* GlobalToggles_tryFind( const char* name ); // null if there is none
 
 void GlobalKeyEvents_insert( const char* name, const Callback<void()>& keyDown, const Callback<void()>& keyUp, const QKeySequence& accelerator = {} );
 const KeyEvent& GlobalKeyEvents_find( const char* name );

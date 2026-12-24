@@ -80,6 +80,7 @@
 #include "texwindow.h"
 #include "map.h"
 #include "prefab_test.h"
+#include "script.h"
 #include "mainframe.h"
 #include "commands.h"
 #include "preferences.h"
@@ -413,9 +414,13 @@ int main( int argc, char* argv[] ){
 	QCoreApplication::setAttribute( Qt::AA_UseHighDpiPixmaps );
 
 	const char* prefabTestReport = nullptr;
+	const char* script = nullptr;
 	for ( int i = 1; i + 1 < argc; ++i ) {
 		if ( strcmp( argv[i], "-prefabtest" ) == 0 ) {
 			prefabTestReport = argv[i + 1];
+		}
+		else if ( strcmp( argv[i], "-script" ) == 0 ) {
+			script = argv[i + 1];
 		}
 	}
 
@@ -482,8 +487,15 @@ int main( int argc, char* argv[] ){
 
 	remove_local_pid();
 
-	if ( prefabTestReport == nullptr ) {
-		QApplication::exec();
+	if ( script != nullptr && !Script_start( script ) ) {
+		globalErrorStream() << "can't read script " << script << '\n';
+		exitCode = EXIT_FAILURE;
+	}
+	else if ( prefabTestReport == nullptr ) {
+		const int result = QApplication::exec();
+		if ( script != nullptr ) {
+			exitCode = result;
+		}
 	}
 
 	Map_Free();

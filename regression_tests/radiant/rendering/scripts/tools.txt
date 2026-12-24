@@ -1,0 +1,42 @@
+window 1200 800
+camera -300 -420 260 -25 50
+view XY 0 0 0 1.2
+wait 500
+click -32 -32 shift
+grab xy-selected xy
+grab camera-selected camera
+command DragVertices
+grab xy-vertices xy
+grab camera-vertices camera
+command DragVertices
+command DragEdges
+grab xy-edges xy
+command DragEdges
+command DragFaces
+grab camera-faces camera
+command DragFaces
+command MouseRotate
+grab xy-rotate xy
+grab camera-rotate camera
+command MouseScale
+grab xy-scale xy
+command MouseTransform
+grab camera-transform camera
+command MouseTranslate
+grab camera-translate camera
+command MouseUV
+grab camera-uv camera
+command ToggleClipper
+click -48 -80
+click -16 20
+grab xy-clipper xy
+grab camera-clipper camera
+command ToggleClipper
+command UnSelectSelection
+drag -200 100 -120 180
+command PatchCylinder
+grab xy-patch xy
+grab camera-patch camera
+command DragVertices
+grab xy-patch-vertices xy
+grab camera-patch-vertices camera
