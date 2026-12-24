@@ -24,6 +24,11 @@ Quake II Tools
 Background2D Plugin
 HydraToolz Plugin
 
+GPL version 3 or later:
+RI render interface ( libs/ri, from HPL2 by Frictional Games and Soma )
+Binaries that link it are distributed under GPL version 3.
+Its third party libraries in libs/ri/extern carry their own licenses.
+
 BSD:
 JPEG Library
 MD5 Library

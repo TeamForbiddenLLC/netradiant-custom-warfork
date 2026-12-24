@@ -652,6 +652,52 @@ libpicomodel.$(A): \
 	libs/picomodel/pm_obj.o \
 	libs/picomodel/pm_terrain.o \
 
+# RI render interface, not used by the editor yet: 'make ri-smoke' builds and runs its test
+SLANGC             ?= slangc
+CPPFLAGS_RI        := -Ilibs/ri/include -Ilibs/ri/compat -Ilibs/ri/extern/spirv_reflect -Ilibs/ri/extern/stb \
+	-Ilibs/ri/extern/vulkan-headers/include -Ilibs -Iinclude
+RI_SOURCES         := $(filter-out %/RIPogoBuffer.cpp %/RIProgramHelpers.cpp libs/ri/src/RID3D12% libs/ri/src/RIMTL%, $(wildcard libs/ri/src/*.cpp))
+ifeq ($(OS),Darwin)
+RI_SHADER_TARGET   := metal
+RI_SHADER_EXT      := metal
+CPPFLAGS_RI        += -DDEVICE_SUPPORT_MTL -Ilibs/ri/extern/metal-c/include
+LIBS_RI            := -framework Metal -framework QuartzCore -framework Foundation -lobjc
+RI_SOURCES         += libs/ri/src/RIMTL.cpp libs/ri/src/RIMTLAccelStructure.cpp libs/ri/src/RIMTLCommands.cpp libs/ri/src/RIMTLProgram.cpp
+RI_SOURCES_C       := $(wildcard libs/ri/extern/metal-c/src/*.c)
+else
+RI_SHADER_TARGET   := spirv
+RI_SHADER_EXT      := spv
+CPPFLAGS_RI        += -Ilibs/ri/extern/volk -Ilibs/ri/extern/vma
+RI_SOURCES_C       := libs/ri/extern/volk/volk.c
+ifeq ($(OS),Win32)
+CPPFLAGS_RI        += -DVK_USE_PLATFORM_WIN32_KHR
+LIBS_RI            :=
+else
+CPPFLAGS_RI        += -DVK_USE_PLATFORM_XLIB_KHR
+LIBS_RI            := $(LIBS_DL)
+endif
+endif
+RI_SOURCES_C       += libs/ri/src/RIFormat.c libs/ri/extern/spirv_reflect/graphics/spirv_reflect.c
+
+libri.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers -Wno-cast-qual
+libri.$(A): \
+	libs/ri/compat/compat.o \
+	$(RI_SOURCES:.cpp=.o) \
+	$(RI_SOURCES_C:.c=.o) \
+
+$(INSTALLDIR)/ri-smoke.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers -Wno-cast-qual
+$(INSTALLDIR)/ri-smoke.$(EXE): LIBS_EXTRA := $(LIBS_RI)
+$(INSTALLDIR)/ri-smoke.$(EXE): \
+	libs/ri/test/smoke.o \
+	libri.$(A) \
+
+$(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT): libs/ri/test/smoke.3d.slang libs/ri/compile-shader.sh
+	SLANGC="$(SLANGC)" $(SH) libs/ri/compile-shader.sh $(RI_SHADER_TARGET) $< $(basename $@) vertex:vsMain,fragment:psMain
+
+.PHONY: ri-smoke
+ri-smoke: $(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT)
+	$(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/
+
 $(INSTALLDIR)/libassimp_.$(DLL): LIBS_EXTRA := $(LIBS_ZLIB)
 $(INSTALLDIR)/libassimp_.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_ZLIB) \
 	-Ilibs/assimp/include -Ilibs/assimp/code -Ilibs/assimp/contrib/pugixml/src -Ilibs/assimp/contrib/unzip \
