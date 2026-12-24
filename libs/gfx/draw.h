@@ -202,7 +202,7 @@ public:
 	virtual void setLight( const Vector3& direction, const Colour& ambient, const Colour& diffuse ) = 0;
 	virtual void setProgramParameters( const ProgramParameters& parameters ) = 0;
 
-	/// \brief Draws text in the current colour. \p position is the left end of the baseline, transformed by the matrices.
+	/// \brief Draws text in the current colour. \p position is the bottom left of the line, transformed by the matrices. State is ignored.
 	/// The text keeps its size and is aligned to pixels. Nothing is drawn if the position is outside of the view,
 	/// as with glRasterPos().
 	virtual void drawText( const Vector3& position, const char* text ) = 0;
