@@ -1,0 +1,9 @@
+# long pages scroll, and the buttons stay visible
+window 500 300
+command Preferences
+type cam
+expect Camera View Preferences
+grab camera main
+expect OK
+press Cancel
+expect-not NetRadiant Preferences

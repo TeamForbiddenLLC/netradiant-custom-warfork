@@ -1,0 +1,21 @@
+window 1200 800
+command Preferences
+press Interface
+expect Input widgets font size
+press Input widgets font size
+wait 1500
+grab tooltip main
+press 0
+key Ctrl+A
+type 8
+key Return
+expect-not NetRadiant Preferences
+command Preferences
+grab large main
+press 8
+key Ctrl+A
+type 0
+key Return
+command Preferences
+grab normal main
+key Escape

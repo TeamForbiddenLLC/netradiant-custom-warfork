@@ -1,0 +1,23 @@
+window 1200 800
+view XY 0 0 0 1
+# an entity from the menu, then others with Ctrl, which keeps the menu open
+click 100 -100 right
+expect New Entity
+press New Entity
+press info
+expect info_player_deathmatch
+grab entities main
+press ctrl info_player_deathmatch
+expect New Entity
+expect-not Move to layer
+# right click changes the class of the selection
+press right info_player_intermission
+expect-not New Entity
+save changed.map
+command Undo
+save undone.map
+# Escape closes the menu
+command UnSelectSelection
+click 100 -200 right
+expect New Entity
+grab menu main

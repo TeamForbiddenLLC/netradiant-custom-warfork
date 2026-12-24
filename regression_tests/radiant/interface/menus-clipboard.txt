@@ -1,0 +1,12 @@
+window 1200 800
+view XY 0 0 0 1
+click -40 -40 shift
+command Copy
+command DeleteSelection
+save deleted.map
+command Paste
+save pasted.map
+command Copy
+command NewMap
+command Paste
+save other.map

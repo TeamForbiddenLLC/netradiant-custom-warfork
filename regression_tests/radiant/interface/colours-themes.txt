@@ -1,0 +1,57 @@
+window 1200 800
+press Misc
+press Theming
+press GUI Theme
+press Default
+command Preferences
+type cam
+grab Default main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press Fusion
+command Preferences
+type cam
+grab Fusion main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press Dark
+command Preferences
+type cam
+grab Dark main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press Darker
+command Preferences
+type cam
+grab Darker main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press GreyBlue2
+command Preferences
+type cam
+grab GreyBlue2 main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press BlenderDark
+command Preferences
+type cam
+grab BlenderDark main
+key Escape
+press Misc
+press Theming
+press GUI Theme
+press BlenderLight
+command Preferences
+type cam
+grab BlenderLight main
+key Escape

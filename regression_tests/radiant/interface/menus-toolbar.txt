@@ -1,0 +1,32 @@
+window 1200 800
+# the menu of the toolbars stays open while buttons are hidden and shown
+expect select_mousescale.png
+press right select_mousescale.png
+expect MirrorSelectionVertically
+press MouseScale
+expect MirrorSelectionVertically
+expect select_mousescale.png
+press MouseRotate
+expect MirrorSelectionVertically
+grab menu main
+key Escape
+expect-not MirrorSelectionVertically
+expect-not select_mousescale.png
+expect-not select_mouserotate.png
+press right select_mousetranslate.png
+press MouseScale
+press MouseRotate
+key Escape
+expect select_mousescale.png
+expect select_mouserotate.png
+# buttons without space are in a menu
+window 420 400
+expect-not select_mousescale.png
+grab narrow main
+press :right
+expect Transform (Q)
+grab rest main
+press Scale
+expect-not Transform (Q)
+window 1200 800
+grab scale main

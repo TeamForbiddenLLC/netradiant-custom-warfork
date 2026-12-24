@@ -3,6 +3,10 @@
 #include "ui/ui.h"
 #include "shell/shell.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+
 Action::Action() = default;
 Action::~Action() = default;
 
@@ -20,6 +24,12 @@ std::string mnemonic_strip( const char* mnemonic ){
 
 void Action::setText( const char* mnemonic ){
 	text = mnemonic_strip( mnemonic );
+	this->mnemonic = 0;
+	for ( const char* c = mnemonic; ( c = strchr( c, '&' ) ) != nullptr && c[1] != '\0'; c += 2 )
+		if ( c[1] != '&' ) {
+			this->mnemonic = char( toupper( static_cast<unsigned char>( c[1] ) ) );
+			break;
+		}
 }
 
 Menu::Menu( const char* mnemonic ) : title( mnemonic_strip( mnemonic ) ){
@@ -52,10 +62,82 @@ Action* create_menu_item_with_mnemonic( Menu* menu, const char* mnemonic, const 
 	return menu->addAction( mnemonic, [callback]{ callback(); } );
 }
 
+/// \brief Items chosen by the keyboard, for each level of open menus.
+static struct Highlight
+{
+	const Menu* menu;
+	int index;
+	int frame; ///< when the menu was built
+	bool shown;
+} g_highlights[16];
+static bool g_closeSubmenu; ///< asked for by the submenu that is being built
+
+/// \brief Selects items by the keyboard.
+/// \return item to activate, or -1
+static int Menu_handleKeys( ui::Ui& ui, const Menu& menu, int& highlighted, bool& close ){
+	const int count = int( menu.actions.size() );
+	const auto usable = [&menu]( int index ){
+		const Action& action = *menu.actions[index];
+		return action.visible && !action.separator && action.enabled;
+	};
+	int activate = -1;
+	for ( ui::Event& event : ui.events() )
+	{
+		const uint16_t code = event.key.code;
+		if ( event.type != ui::Event::KeyDown || event.consumed || code == ui::KeyEscape
+		  || code == ui::KeyShift || code == ui::KeyControl || code == ui::KeyAlt || code == ui::KeyMeta ) {
+			continue;
+		}
+		event.consumed = true; // no shortcuts while a menu is open
+		if ( code == ui::KeyDown || code == ui::KeyUp ) {
+			const int step = code == ui::KeyDown ? 1 : count - 1;
+			int index = highlighted < 0 ? ( code == ui::KeyDown ? count - 1 : 0 ) : highlighted;
+			for ( int i = 0; i < count; ++i )
+				if ( index = ( index + step ) % count; usable( index ) ) {
+					highlighted = index;
+					break;
+				}
+		}
+		else if ( code == ui::KeyLeft ) {
+			close = true;
+		}
+		else if ( highlighted >= 0 && highlighted < count && usable( highlighted )
+		       && ( code == ui::KeyReturn || code == ui::KeyEnter || ( code == ui::KeyRight && menu.actions[highlighted]->submenu ) ) ) {
+			activate = highlighted;
+		}
+		else if ( ( event.key.mods & ~ui::ModShift ) == 0 ) {
+			for ( int i = 0; i < count; ++i )
+				if ( usable( i ) && menu.actions[i]->mnemonic != 0 && static_cast<unsigned char>( menu.actions[i]->mnemonic ) == code ) {
+					activate = highlighted = i;
+					break;
+				}
+		}
+	}
+	return activate;
+}
+
 void Menu_build( ui::Ui& ui, Menu& menu ){
-	if ( menu.aboutToShow ) {
+	const int depth = std::min( ui.popupDepth(), int( std::size( g_highlights ) ) - 2 );
+	Highlight& highlight = g_highlights[depth];
+	if ( highlight.menu != &menu || highlight.frame < ui.mu().frame - 1 ) { // opened now
+		highlight = { &menu, -1 };
+	}
+	highlight.frame = ui.mu().frame;
+	if ( !std::exchange( highlight.shown, true ) && menu.aboutToShow ) {
 		menu.aboutToShow();
 	}
+	if ( std::ranges::any_of( ui.events(), []( const ui::Event& event ){ return event.type == ui::Event::MouseMove; } ) ) {
+		highlight.index = -1; // the mouse chooses again
+	}
+	bool submenuOpen = false; // it gets the keys
+	for ( size_t i = 0; i < menu.actions.size(); ++i )
+		if ( menu.actions[i]->submenu ) {
+			mu_push_id( &ui.mu(), &i, sizeof( i ) );
+			submenuOpen |= ui.isPopupOpen( ui.id( menu.actions[i]->text ) );
+			mu_pop_id( &ui.mu() );
+		}
+	bool close = false;
+	const int activate = submenuOpen ? -1 : Menu_handleKeys( ui, menu, highlight.index, close );
 	bool wanted = false; // a separator, as soon as there is something after it
 	bool any = false;
 	for ( size_t i = 0; i < menu.actions.size(); ++i )
@@ -73,10 +155,27 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 		}
 		any = true;
 		mu_push_id( &ui.mu(), &i, sizeof( i ) ); // texts may repeat
+		// place of the item, before it is built
+		const mu_Container& container = *mu_get_current_container( &ui.mu() );
+		const mu_Layout& layout = ui.mu().layout_stack.items[ui.mu().layout_stack.idx - 1];
+		const ui::Rect rect{ container.body.x, layout.body.y + layout.next_row, container.body.w, ui.rowHeight() };
+		if ( highlight.index == int( i ) ) {
+			ui.drawRect( rect, ui.theme().selection );
+		}
 		if ( action.submenu ) {
+			if ( activate == int( i ) ) {
+				ui.openPopup( ui.id( action.text ), rect, true );
+				const auto& items = action.submenu->actions;
+				const auto first = std::ranges::find_if( items, []( const auto& item ){ return item->visible && !item->separator && item->enabled; } );
+				g_highlights[depth + 1] = { action.submenu.get(), first == items.end() ? -1 : int( first - items.begin() ), ui.mu().frame };
+			}
 			if ( ui::beginMenu( ui, action.text ) ) {
+				g_closeSubmenu = false;
 				Menu_build( ui, *action.submenu );
 				ui::endMenu( ui );
+				if ( std::exchange( g_closeSubmenu, false ) ) {
+					ui.closeSubPopups();
+				}
 			}
 		}
 		else{
@@ -88,12 +187,15 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 			if ( action.accelerator != nullptr ) {
 				options.shortcut = *action.accelerator;
 			}
-			const bool special = action.triggeredRight || action.keepOpen;
-			const int width = special ? mu_get_current_container( &ui.mu() )->body.w : 0;
-			const int top = special ? ui.mu().layout_stack.items[ui.mu().layout_stack.idx - 1].next_row : 0;
-			if ( special && action.enabled ) { // before the item sees the click
-				const ui::Rect body = mu_get_current_container( &ui.mu() )->body;
-				const ui::Rect rect{ body.x, body.y + top - mu_get_current_container( &ui.mu() )->scroll.y, width, ui.rowHeight() };
+			if ( activate == int( i ) ) {
+				if ( action.triggered ) {
+					ui.post( action.triggered );
+				}
+				if ( !action.keepOpen || !action.keepOpen( 0 ) ) {
+					ui.closePopups();
+				}
+			}
+			if ( ( action.triggeredRight || action.keepOpen ) && action.enabled ) { // before the item sees the click
 				for ( ui::Event& event : ui.events() )
 				{
 					if ( event.type != ui::Event::MouseDown || event.consumed || !mu_mouse_over( &ui.mu(), rect ) ) {
@@ -118,26 +220,31 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 				ui.post( action.triggered ); // a copy, as it may change the menu
 			}
 			if ( action.colour != 0 ) {
-				const ui::Rect rect = ui.mu().last_rect;
 				const int size = rect.h - ui.px( 8 );
 				ui.drawRect( { rect.x + ui.px( 4 ), rect.y + ui.px( 4 ), size, size }, ui::rgb( action.colour >> 16 & 255, action.colour >> 8 & 255, action.colour & 255 ) );
+			}
+			if ( !action.tooltip.empty() && mu_mouse_over( &ui.mu(), rect ) ) {
+				ui.tooltip( action.tooltip );
 			}
 		}
 		mu_pop_id( &ui.mu() );
 	}
+	g_closeSubmenu = close;
 }
 
 static Menu* g_popup;
+
+static constexpr ui::Id c_popupMenu = 0x706d656e; // not Ui::id(), which depends on the window that is being built
 
 void Menu_popup( Menu& menu ){
 	ui::Ui& ui = shell::globalShell().ui();
 	g_popup = &menu;
 	ui.closePopups();
-	ui.openPopup( ui.id( "!popupMenu" ), { ui.mouseX(), ui.mouseY(), 0, 0 } );
+	ui.openPopup( c_popupMenu, { ui.mouseX(), ui.mouseY(), 0, 0 } );
 }
 
 void Menu_buildPopup( ui::Ui& ui ){
-	const ui::Id id = ui.id( "!popupMenu" );
+	const ui::Id id = c_popupMenu;
 	if ( g_popup == nullptr ) {
 		return;
 	}

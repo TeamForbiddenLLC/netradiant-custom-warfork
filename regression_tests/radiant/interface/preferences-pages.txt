@@ -1,0 +1,33 @@
+window 1200 800
+# the pages of the surface inspector and the browsers come with these panels
+command Preferences
+press Autosave
+expect Autosave Preferences
+press Brush
+expect Brush Settings
+press Camera
+expect Camera View Preferences
+press Clipper
+expect Clipper Tool Settings
+press Entities
+expect Entity Display Preferences
+press Grid
+expect Grid Settings
+press Paths
+expect Path Settings
+press Layout
+expect Layout Preferences
+press Patches
+expect Patch Display Preferences
+press Selection
+expect Selection System Settings
+press Textures
+expect Texture Settings
+press Undo
+expect Undo Queue Settings
+press Build
+expect Build Preferences
+press Orthographic
+expect Orthographic View Preferences
+grab last main
+press Cancel

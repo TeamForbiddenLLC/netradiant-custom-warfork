@@ -181,12 +181,12 @@ public:
 			ScopedLock lock( m_lock );
 #if defined _DEBUG
 			m_buffer << "Break into the debugger?\n";
-			bool handled = message_box( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error, eIDYES | eIDNO ) == eIDNO;
+			bool handled = message_box_native( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error, eIDYES | eIDNO ) == eIDNO;
 			m_buffer.clear();
 			return handled;
 #else
 			m_buffer << "Please report this error to the developers\n";
-			message_box( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error );
+			message_box_native( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error );
 			m_buffer.clear();
 #endif
 		}
@@ -379,6 +379,10 @@ int main( int argc, char* argv[] ){
 		}
 	}
 
+	// scripts and tests must not depend on the display, and not open windows
+	const bool offscreen = script != nullptr || prefabTestReport != nullptr;
+	message_box_allowNative( !offscreen );
+
 	setlocale( LC_NUMERIC, "C" );
 
 	GlobalDebugMessageHandler::instance().setHandler( GlobalPopupDebugMessageHandler::instance() );
@@ -394,8 +398,6 @@ int main( int argc, char* argv[] ){
 	Sys_LogFile( true );
 
 	shell::Shell& shell = shell::globalShell();
-	// scripts and tests must not depend on the display, and not open windows
-	const bool offscreen = script != nullptr || prefabTestReport != nullptr;
 	if ( offscreen ? !shell.initOffscreen( 1924, 960, 2, AppPath_get() ) : !shell.init( "NetRadiant", 1280, 800, AppPath_get() ) ) {
 		Error( "Could not initialise the graphics device" );
 	}

@@ -1,0 +1,32 @@
+window 1200 800
+press Misc
+press Theming
+press Grid Background...
+expect Choose Color
+expect #3a3a3a
+# exact values
+press #3a3a3a
+key Ctrl+A
+type #ff8000
+expect 128
+expect 255
+press 255
+key Ctrl+A
+type 64
+grab dialog main
+key Return
+expect-not Choose Color
+press Misc
+press Theming
+grab menu main
+press Grid Background...
+expect #408000
+press #408000
+type 1
+key Escape
+expect-not Choose Color
+# theme files
+press Misc
+press Theming
+press Viewports Theme
+grab themes main
