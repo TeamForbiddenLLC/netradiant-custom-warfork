@@ -81,12 +81,13 @@ public:
 	void setSize( int width, int height );
 	void toggleFullscreen();
 
-	/// \brief Hides the cursor and reports relative motion, for dragging without limits.
+	/// \brief Hides the cursor and reports relative motion, for dragging without limits. The motion is in units of the interface, not in pixels.
+	/// Other events report the place where the mouse was captured; it returns there at the end.
 	void captureMouse( bool capture );
 	bool mouseCaptured() const {
 		return m_mouseCaptured;
 	}
-	/// \brief Moves the cursor. The position is in pixels of the window.
+	/// \brief Moves the cursor, also offscreen. The position is in pixels of the window.
 	void warpMouse( int x, int y );
 	/// \brief Any button is pressed.
 	bool mouseDown() const;
@@ -96,6 +97,8 @@ public:
 		m_wantedCursor = cursor;
 	}
 	void setTitle( const std::string& title );
+	/// \brief Gives the window the keyboard, if another one has it.
+	void activate();
 
 	// system dialogs; must not be called from a build function. The result is empty if cancelled
 	std::vector<std::string> openFiles( const std::string& path, const std::vector<FileFilter>& filters, bool multiple = false );
@@ -154,6 +157,8 @@ private:
 	bool m_drawing{};
 	bool m_visible{ true };
 	bool m_mouseCaptured{};
+	int m_captureX{}, m_captureY{};
+	float m_motionX{}, m_motionY{}; // fractions that were not reported yet
 	Cursor m_cursor{}, m_wantedCursor{};
 	std::vector<SDL_Cursor*> m_cursors;
 };

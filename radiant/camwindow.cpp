@@ -1675,6 +1675,12 @@ protected:
 	void wheel( const WheelEvent& event ) override {
 		wheelmove_scroll( event, m_camwnd );
 	}
+	bool wheelSideways() const override {
+		return true;
+	}
+	void eventsHandled() override {
+		m_camwnd.getCamera().m_idleDraw.flush();
+	}
 };
 
 CamWnd::CamWnd() :

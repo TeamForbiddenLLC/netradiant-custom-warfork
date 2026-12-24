@@ -119,6 +119,8 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 		globalErrorStream() << "shell: " << what << ": " << SDL_GetError() << '\n';
 		return false;
 	};
+	SDL_SetHint( SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1" ); // accelerate the captured mouse like the cursor
+	SDL_SetHint( SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "1" ); // like Qt. This is the control key, not ModCtrl
 	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
 		return failed( "failed to initialize SDL" );
 	}
@@ -242,14 +244,32 @@ void Shell::setTitle( const std::string& title ){
 	}
 }
 
+void Shell::activate(){
+	if ( !m_offscreen && !( SDL_GetWindowFlags( m_window ) & SDL_WINDOW_INPUT_FOCUS ) ) {
+		SDL_RaiseWindow( m_window );
+	}
+}
+
 float Shell::scale() const {
 	return m_offscreen ? m_scale : SDL_GetWindowDisplayScale( m_window );
 }
 
 void Shell::captureMouse( bool capture ){
+	if ( m_mouseCaptured == capture ) {
+		return;
+	}
 	m_mouseCaptured = capture;
+	if ( capture ) {
+		m_captureX = m_ui.mouseX();
+		m_captureY = m_ui.mouseY();
+		m_motionX = m_motionY = 0;
+	}
 	if ( !m_offscreen ) {
 		SDL_SetWindowRelativeMouseMode( m_window, capture );
+		SDL_FlushEvent( SDL_EVENT_MOUSE_MOTION ); // of the other mode
+	}
+	if ( !capture ) {
+		warpMouse( m_captureX, m_captureY );
 	}
 }
 
@@ -258,6 +278,12 @@ void Shell::warpMouse( int x, int y ){
 		const float density = SDL_GetWindowPixelDensity( m_window );
 		SDL_WarpMouseInWindow( m_window, x / density, y / density );
 	}
+	ui::Event event; // the system may report it later or not at all
+	event.type = ui::Event::MouseMove;
+	event.x = x;
+	event.y = y;
+	event.key.mods = m_ui.modifiers();
+	m_ui.push( event );
 }
 
 void Shell::applyCursor(){
@@ -303,6 +329,10 @@ void Shell::handle( const SDL_Event& event ){
 	const float density = SDL_GetWindowPixelDensity( m_window );
 	ui::Event out;
 	out.key.mods = modifiers( SDL_GetModState() );
+	const auto place = [&]( float x, float y ){ // the system moves the position of a captured mouse on
+		out.x = m_mouseCaptured ? m_captureX : int( x * density );
+		out.y = m_mouseCaptured ? m_captureY : int( y * density );
+	};
 	switch ( event.type )
 	{
 	case SDL_EVENT_QUIT:
@@ -336,15 +366,26 @@ void Shell::handle( const SDL_Event& event ){
 		break;
 	case SDL_EVENT_MOUSE_MOTION:
 		out.type = ui::Event::MouseMove;
-		out.relative = SDL_GetWindowRelativeMouseMode( m_window );
-		out.x = int( ( out.relative ? event.motion.xrel : event.motion.x ) * density );
-		out.y = int( ( out.relative ? event.motion.yrel : event.motion.y ) * density );
+		out.relative = m_mouseCaptured;
+		if ( m_mouseCaptured ) {
+			m_motionX += event.motion.xrel * density / scale();
+			m_motionY += event.motion.yrel * density / scale();
+			out.x = int( m_motionX );
+			out.y = int( m_motionY );
+			m_motionX -= out.x;
+			m_motionY -= out.y;
+			if ( out.x == 0 && out.y == 0 ) {
+				return;
+			}
+		}
+		else{
+			place( event.motion.x, event.motion.y );
+		}
 		break;
 	case SDL_EVENT_MOUSE_BUTTON_DOWN:
 	case SDL_EVENT_MOUSE_BUTTON_UP:
 		out.type = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? ui::Event::MouseDown : ui::Event::MouseUp;
-		out.x = int( event.button.x * density );
-		out.y = int( event.button.y * density );
+		place( event.button.x, event.button.y );
 		out.button = mouseButton( event.button.button );
 		out.clicks = event.button.clicks;
 		if ( out.button == 0 ) {
@@ -354,8 +395,7 @@ void Shell::handle( const SDL_Event& event ){
 		break;
 	case SDL_EVENT_MOUSE_WHEEL: {
 		out.type = ui::Event::Wheel;
-		out.x = int( event.wheel.mouse_x * density );
-		out.y = int( event.wheel.mouse_y * density );
+		place( event.wheel.mouse_x, event.wheel.mouse_y );
 		out.wheel = event.wheel.y;
 		out.wheelX = event.wheel.x;
 		break;

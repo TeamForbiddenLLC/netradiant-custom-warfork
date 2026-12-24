@@ -54,6 +54,7 @@ public:
 	/// \brief Draws all visible views that have to be drawn. Called by the shell before it draws the interface.
 	static void renderAll( RICmd& cmd );
 	/// \brief Has to be called when the window has lost the focus.
+	/// A dialog, a popup, a text field and hiding the view also end what the frozen pointer does, as they take the focus from the view.
 	static void focusLost();
 
 protected:
@@ -78,12 +79,19 @@ protected:
 	virtual void mouseRelease( const MouseEvent& event ){}
 	virtual void mouseMove( const MouseEvent& event ){}
 	virtual void wheel( const WheelEvent& event ){}
+	/// \brief The handlers have got everything that has arrived. Handle deferred motion here, so that the next frame shows it.
+	virtual void eventsHandled(){}
+	/// \brief Sideways scrolling is as good as the wheel. Some systems scroll sideways while a modifier is pressed.
+	virtual bool wheelSideways() const {
+		return false;
+	}
 	virtual void focusIn(){}
 	/// \brief The mouse has left the view.
 	virtual void mouseLeave(){}
 
 private:
 	void dispatch( const ui::Event& event );
+	void releaseButtons();
 	void render( RICmd& cmd );
 
 	const std::string m_name;
