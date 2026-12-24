@@ -680,6 +680,27 @@ void Textures_constructPreferences( PreferencesPage& page ){
 		    IntExportCallback( TextureModeExportCaller( g_texture_mode ) )
 		);
 	}
+	{ // the drawing device exists before the dialog is constructed
+		const char* compression_none[] = { "None" };
+		const char* compression_opengl[] = { "None", "OpenGL ARB" };
+		const char* compression_s3tc[] = { "None", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
+		const char* compression_opengl_s3tc[] = { "None", "OpenGL ARB", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
+		const StringArrayRange compression(
+		    ( g_texture_globals.m_bOpenGLCompressionSupported )
+		    ? ( g_texture_globals.m_bS3CompressionSupported )
+		      ? StringArrayRange( compression_opengl_s3tc )
+		      : StringArrayRange( compression_opengl )
+		    : ( g_texture_globals.m_bS3CompressionSupported )
+		      ? StringArrayRange( compression_s3tc )
+		      : StringArrayRange( compression_none )
+		);
+		page.appendCombo(
+		    "Hardware Texture Compression",
+		    compression,
+		    TextureCompressionImportCaller( g_texture_globals.m_nTextureCompressionFormat ),
+		    IntExportCaller( reinterpret_cast<int&>( g_texture_globals.m_nTextureCompressionFormat ) )
+		);
+	}
 	page.appendCheckBox( "", "Anisotropy",
 	                     FreeCaller<void(bool), Textures_SetAnisotropy>(),
 	                     BoolExportCaller( g_TextureAnisotropy ) );

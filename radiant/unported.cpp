@@ -91,29 +91,7 @@ static void unportedToggle( const char* name, const Accelerator& accelerator = {
 	                      ConstMemberCaller<UnportedCommand, void(const BoolImportCallback&), &UnportedCommand::notActive>( g_unportedCommands.back() ), accelerator );
 }
 
-static void Unported_registerCommands(){
-	// texwindow.cpp
-	unportedCommand( "TagSearchUntagged" );
-	unportedCommand( "TagSearch" );
-	unportedCommand( "TagAdd" );
-	unportedCommand( "TagRename" );
-	unportedCommand( "TagDelete" );
-	unportedCommand( "TagCopy" );
-	unportedCommand( "TagPaste" );
-	unportedCommand( "RefreshShaders" );
-	unportedToggle( "ShowInUse", Accelerator( "U" ) );
-	unportedCommand( "ShowAllTextures", Accelerator( "Ctrl+A" ) );
-	unportedCommand( "ToggleTextures", Accelerator( "T" ) );
-	unportedToggle( "ToggleShowShaders" );
-	unportedToggle( "ToggleShowTextures" );
-	unportedToggle( "ToggleShowShaderlistOnly" );
-	unportedToggle( "FixedSize" );
-	unportedToggle( "FilterNotex" );
-	unportedToggle( "EnableAlpha" );
-	unportedToggle( "TagsToggleGui" );
-	unportedToggle( "SearchFromStart" );
-	// findtexturedialog.cpp
-	unportedCommand( "FindReplaceTextures" );
+void Unported_registerCommands(){
 	// layerswindow.cpp
 	unportedCommand( "ExpandSelectionToLayers", Accelerator( "Ctrl+Q" ) );
 	unportedCommand( "LayersMenu", Accelerator( "Shift+Q" ) );
@@ -150,71 +128,6 @@ void graph_tree_model_delete( GraphTreeModel* model ){
 void graph_tree_model_insert( GraphTreeModel* model, const scene::Instance& instance ){
 }
 void graph_tree_model_erase( GraphTreeModel* model, const scene::Instance& instance ){
-}
-
-// 3B: texture browser
-
-Panel* g_page_textures;
-
-static CopiedString g_selectedShader;
-static Vector3 g_textureBackground( .25f, .25f, .25f );
-static Signal0 g_activeShadersChanged;
-static Signal0 g_shadersRealised;
-
-void TextureClipboard_textureSelected( const char* shader );
-
-class UnportedShadersObserver : public ModuleObserver
-{
-public:
-	void realise() override {
-		g_shadersRealised();
-	}
-	void unrealise() override {
-	}
-};
-static UnportedShadersObserver g_shadersObserver;
-
-const char* TextureBrowser_GetSelectedShader(){
-	return g_selectedShader.c_str();
-}
-void TextureBrowser_SetSelectedShader( const char* shader ){
-	g_selectedShader = shader;
-}
-Panel* TextureBrowser_constructWindow(){
-	static UnportedPanel panel( "Texture browser" );
-	return &panel;
-}
-void TextureBrowser_destroyWindow(){
-}
-void TextureBrowser_show(){
-}
-void TextureBrowser_exportTitle( const StringImportCallback& importer ){
-	importer( "Textures" );
-}
-const Vector3& TextureBrowser_getBackgroundColour(){
-	return g_textureBackground;
-}
-void TextureBrowser_setBackgroundColour( const Vector3& colour ){
-	g_textureBackground = colour;
-}
-void TextureBrowser_addActiveShadersChangedCallback( const SignalHandler& handler ){
-	g_activeShadersChanged.connectLast( handler );
-}
-void TextureBrowser_addShadersRealiseCallback( const SignalHandler& handler ){
-	g_shadersRealised.connectLast( handler );
-}
-void TextureBrowser_Construct(){
-	g_selectedShader = texdef_name_default();
-	GlobalShaderSystem().attach( g_shadersObserver );
-	GlobalPreferenceSystem().registerPreference( "ColorTexBroBackground", Vector3ImportStringCaller( g_textureBackground ), Vector3ExportStringCaller( g_textureBackground ) );
-	Unported_registerCommands();
-}
-void TextureBrowser_Destroy(){
-	GlobalShaderSystem().detach( g_shadersObserver );
-}
-void FindTextureDialog_Construct(){
-}
-void FindTextureDialog_Destroy(){
 }
 
 // 3C: surface inspector

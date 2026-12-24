@@ -30,31 +30,12 @@
 #include "debugging/debugging.h"
 
 #include "ifilesystem.h"
-#include "draw_gl.h"
 #include "idraw.h"
 #include "iarchive.h"
 #include "moduleobserver.h"
 
 #include <set>
 #include <vector>
-
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QLineEdit>
-#include <QApplication>
-#include <QStyle>
-#include <QTreeView>
-#include <QHeaderView>
-#include <QStandardItemModel>
-#include <QListWidget>
-#include <QListWidgetItem>
-#include <QItemDelegate>
-#include <QMetaProperty>
-#include <QScrollBar>
-#include <QSplitter>
-#include <QOpenGLWidget>
-#include <QTabWidget>
-#include <QClipboard>
 
 #include "signal/signal.h"
 #include "math/vector.h"
@@ -66,17 +47,16 @@
 #include "stream/stringstream.h"
 #include "textures.h"
 
+#include "browserwidgets.h"
 #include "gtkutil/cursor.h"
-#include "gtkutil/widget.h"
-#include "gtkutil/glwidget.h"
 #include "gtkutil/messagebox.h"
-#include "gtkutil/toolbar.h"
-#include "gtkutil/image.h"
 #include "gtkutil/mousepresses.h"
-#include "gtkutil/guisettings.h"
+#include "gtkutil/toolbar.h"
+#include "gtkutil/widget.h"
+#include "panel.h"
+#include "viewwidget.h"
 
 #include "error.h"
-#include "qgl.h"
 #include "select.h"
 #include "plugin.h"
 #include "gtkdlgs.h"
@@ -151,6 +131,15 @@ enum StartupShaders
 };
 
 
+class TexWndWidget;
+
+/// \brief Row of the list of tags.
+struct TagItem
+{
+	std::string name;
+	bool checked{}, selected{};
+};
+
 class TextureBrowser
 {
 	int m_originy;
@@ -160,17 +149,15 @@ public:
 
 	CopiedString m_shader;    // current shader
 
-	QWidget* m_parent;
-	QOpenGLWidget* m_gl_widget;
-	QScrollBar* m_texture_scroll;
-	QTabWidget* m_tabs;
-	QTreeView* m_treeView;
-	QStandardItemModel* m_treeViewModel;
-	QListWidget* m_tagsListWidget;
-	QMenu* m_tagsMenu;
-	QLineEdit* m_filter_entry;
-	QAction* m_filter_action;
-	CopiedString m_filter_string;
+	std::unique_ptr<TexWndWidget> m_gl_widget;
+	std::unique_ptr<ToolBar> m_toolbar;
+	std::unique_ptr<Menu> m_viewMenu;
+	std::unique_ptr<Menu> m_tagsMenu;
+	DirectoryTree m_treeView;
+	int m_treeWidth{ 100 }; // in units of the interface
+	int m_tab{}; // 0: directories, 1: tags
+	std::vector<TagItem> m_tagsList; // sorted
+	std::string m_filter_string;
 
 	std::vector<CopiedString> m_recent_folders;
 
@@ -191,7 +178,6 @@ public:
 	bool m_heightChanged;
 	bool m_originInvalid;
 
-	DeferredAdjustment m_scrollAdjustment;
 	FreezePointer m_freezePointer;
 
 	Vector3 m_color_textureback;
@@ -219,7 +205,6 @@ public:
 	static bool wads;
 
 	TextureBrowser() :
-		m_texture_scroll( 0 ),
 		m_hideunused_item( BoolExportCaller( m_hideUnused ) ),
 		m_showshaders_item( BoolExportCaller( m_showShaders ) ),
 		m_showtextures_item( BoolExportCaller( m_showTextures ) ),
@@ -231,10 +216,6 @@ public:
 		m_filter_searchFromStart_item( BoolExportCaller( g_TextureBrowser_filter_searchFromStart ) ),
 		m_heightChanged( true ),
 		m_originInvalid( true ),
-		m_scrollAdjustment( [this]( int value ){
-			//globalOutputStream() << "vertical scroll\n";
-			setOriginY( -value );
-		} ),
 		m_color_textureback( 0.25f, 0.25f, 0.25f ),
 		m_mouseWheelScrollIncrement( 64 ),
 		m_textureScale( 50 ),
@@ -250,15 +231,12 @@ public:
 		m_uniformTextureMinSize( 48 ),
 		m_hideNonShadersInCommon( true ){
 	}
-	void queueDraw() const {
-		if ( m_gl_widget != nullptr )
-			widget_queue_draw( *m_gl_widget );
-	}
+	void queueDraw() const;
+	const void* viewWidget() const;
 	void draw( gfx::DrawContext& context );
 	void setOriginY( int originy ){
 		m_originy = originy;
 		clampOriginY();
-		updateScroll();
 		queueDraw();
 	}
 private:
@@ -267,35 +245,21 @@ private:
 		m_originy = std::clamp( m_originy, minOrigin, 0 );
 	}
 	void evaluateHeight();
+public:
 	int totalHeight(){
 		evaluateHeight();
 		return m_nTotalHeight;
 	}
-public:
 	int getOriginY(){
 		if ( m_originInvalid ) {
 			m_originInvalid = false;
 			clampOriginY();
-			updateScroll();
 		}
 		return m_originy;
 	}
 	void heightChanged(){
 		m_heightChanged = true;
-		updateScroll();
 		queueDraw();
-	}
-	void updateScroll(){
-		if ( m_showTextureScrollbar ) {
-			const int total_height = std::max( totalHeight(), m_height );
-
-			QScrollBar* s = m_texture_scroll;
-			s->setMinimum( 0 );
-			s->setMaximum( total_height - m_height );
-			s->setValue( - getOriginY() );
-			s->setPageStep( m_height );
-			s->setSingleStep( 20 );
-		}
 	}
 	// Return the display width of a texture in the texture browser
 	auto getTextureWH( const qtexture_t* tex ) const {
@@ -376,12 +340,13 @@ void TextureBrowser_SetSelectedShader( TextureBrowser& textureBrowser, const cha
 	textureBrowser.m_shader = shader;
 	TextureBrowser_SetStatus( shader );
 	TextureBrowser_Focus( textureBrowser, shader );
+	textureBrowser.queueDraw(); // also if the marked one goes away
 
 	if ( FindTextureDialog_isOpen() ) {
 		FindTextureDialog_selectTexture( shader );
 	}
 
-	if( textureBrowser.m_tabs->currentIndex() == 1 )
+	if( textureBrowser.m_tab == 1 )
 		TextureBrowser_tagsSetCheckboxesForShader( shader );
 }
 
@@ -411,6 +376,11 @@ struct TextureLayout
 	int current_y = -4;
 	int current_row = 0;
 
+	// never go less than 96, or the names get all crunched up
+	static int cellWidth( int textureWidth ){
+		return std::max( textureWidth, 96 );
+	}
+
 	auto nextPos( const TextureBrowser& textureBrowser, qtexture_t* current_texture ){
 		const auto [nWidth, nHeight] = textureBrowser.getTextureWH( current_texture );
 		if ( current_x + nWidth > textureBrowser.m_width - 8 && current_row ) { // go to the next row unless the texture is the first on the row
@@ -429,8 +399,7 @@ struct TextureLayout
 			current_row = nHeight;
 		}
 
-		// never go less than 96, or the names get all crunched up
-		current_x += std::max( nWidth, 96 ) + 8;
+		current_x += cellWidth( nWidth ) + 8;
 
 		return std::pair( x, y );
 	}
@@ -572,10 +541,7 @@ void TextureBrowser_activeShadersChanged( TextureBrowser& textureBrowser ){
 
 void TextureBrowser_importShowScrollbar( TextureBrowser& textureBrowser, bool value ){
 	textureBrowser.m_showTextureScrollbar = value;
-	if ( textureBrowser.m_texture_scroll != 0 ) {
-		textureBrowser.m_texture_scroll->setVisible( textureBrowser.m_showTextureScrollbar );
-		textureBrowser.updateScroll();
-	}
+	textureBrowser.queueDraw();
 }
 typedef ReferenceCaller<TextureBrowser, void(bool), TextureBrowser_importShowScrollbar> TextureBrowserImportShowScrollbarCaller;
 
@@ -627,7 +593,7 @@ public:
 
 void TextureBrowser_SetHideUnused( TextureBrowser& textureBrowser, bool hideUnused );
 
-QWidget* g_page_textures;
+Panel* g_page_textures;
 
 void TextureBrowser_toggleShow(){
 	GroupDialog_showPage( g_page_textures );
@@ -888,11 +854,11 @@ void TextureBrowser_Tracking_MouseDown( TextureBrowser& textureBrowser ){
 	TextureBrowser_Tracking_MouseUp( textureBrowser );
 	textureBrowser.m_move_started = true;
 	textureBrowser.m_move_amount = 0;
-	textureBrowser.m_freezePointer.freeze_pointer( textureBrowser.m_gl_widget,
-		[&textureBrowser]( int x, int y, const QMouseEvent *event ){
+	textureBrowser.m_freezePointer.freeze_pointer( textureBrowser.viewWidget(),
+		[&textureBrowser]( int x, int y, const MouseEvent& event ){
 			if ( y != 0 ) {
 				textureBrowser.m_move_amount += std::abs( y );
-				const int scale = event->modifiers().testFlag( Qt::KeyboardModifier::ShiftModifier )? 4 : 1;
+				const int scale = event.modifiers().testFlag( Modifiers::Shift )? 4 : 1;
 				const int originy = textureBrowser.getOriginY() + y * scale;
 				textureBrowser.setOriginY( originy );
 			}
@@ -902,14 +868,14 @@ void TextureBrowser_Tracking_MouseDown( TextureBrowser& textureBrowser ){
 		} );
 }
 
-void TextureBrowser_ViewShader( TextureBrowser& textureBrowser, Qt::KeyboardModifiers modifiers, int pointx, int pointy ){
+void TextureBrowser_ViewShader( TextureBrowser& textureBrowser, Modifiers modifiers, int pointx, int pointy ){
 	IShader* shader = Texture_At( textureBrowser, pointx, pointy );
 	if ( shader != 0 ) {
 		if ( shader->IsDefault() ) {
 			globalWarningStream() << shader->getName() << " is not a shader, it's a texture.\n";
 		}
 		else{
-			DoShaderView( shader->getShaderFileName(), shader->getName(), modifiers.testFlag( Qt::KeyboardModifier::ControlModifier ) );
+			DoShaderView( shader->getShaderFileName(), shader->getName(), modifiers.testFlag( Modifiers::Control ) );
 		}
 	}
 }
@@ -921,6 +887,17 @@ void TextureBrowser_ViewShader( TextureBrowser& textureBrowser, Qt::KeyboardModi
 
    ============================================================================
  */
+
+/// \brief Cuts what would cover the name of the next texture.
+static std::string text_shortened( const char* text, int width ){
+	std::string shortened( text );
+	if ( GlobalDraw().textWidth( text ) > width ) {
+		while ( !shortened.empty() && GlobalDraw().textWidth( ( shortened + "..." ).c_str() ) > width )
+			shortened.pop_back();
+		shortened += "...";
+	}
+	return shortened;
+}
 
 /*
    ============
@@ -936,7 +913,7 @@ void TextureBrowser::draw( gfx::DrawContext& context ){
 	const int originy = getOriginY();
 
 	const gfx::Colour background( m_color_textureback, 0 );
-	context.clear( &background, true );
+	context.clear( &background, false );
 
 	context.ortho( 0, m_width, originy - m_height, originy, -100, 100 );
 	context.modelview = g_matrix4_identity;
@@ -1045,7 +1022,7 @@ void TextureBrowser::draw( gfx::DrawContext& context ){
 			// draw the texture name
 
 			// don't draw the directory name
-			context.drawText( Vector3( x, y - fontHeight - fontDescent + 3, 0 ), path_get_filename_start( shader->getName() ) );
+			context.drawText( Vector3( x, y - fontHeight - fontDescent + 3, 0 ), text_shortened( path_get_filename_start( shader->getName() ), TextureLayout::cellWidth( nWidth ) ).c_str() );
 		}
 	}
 }
@@ -1085,9 +1062,7 @@ void TextureBrowser_ToggleHideUnused(){
 	TextureBrowser_SetHideUnused( g_TexBro, !g_TexBro.m_hideUnused );
 }
 
-void TextureGroups_constructTreeModel( TextureGroups groups, QStandardItemModel* model ){
-	auto *root = model->invisibleRootItem();
-
+void TextureGroups_constructTreeModel( TextureGroups groups, std::vector<DirectoryTree::Node>& root ){
 	TextureGroups::const_iterator i = groups.begin();
 	while ( i != groups.end() )
 	{
@@ -1099,31 +1074,25 @@ void TextureGroups_constructTreeModel( TextureGroups groups, QStandardItemModel*
 		if ( firstUnderscore != 0
 		  && next != groups.end()
 		  && string_equal_start( ( *next ).c_str(), dirRoot ) ) {
-			auto *subroot = new QStandardItem( CopiedString( StringRange( dirName, firstUnderscore ) ).c_str() );
-			root->appendRow( subroot );
+			auto& subroot = root.emplace_back();
+			subroot.text = std::string_view( dirName, firstUnderscore );
 
 			// keep going...
 			while ( i != groups.end() && string_equal_start( ( *i ).c_str(), dirRoot ) )
 			{
-				auto *item = new QStandardItem( ( *i ).c_str() );
-				item->setData( ( *i ).c_str(), Qt::ItemDataRole::ToolTipRole );
-				subroot->appendRow( item );
+				subroot.children.push_back( { ( *i ).c_str(), ( *i ).c_str() } );
 				++i;
 			}
 		}
 		else
 		{
-			auto *item = new QStandardItem( dirName );
-			item->setData( dirName, Qt::ItemDataRole::ToolTipRole );
-			root->appendRow( item );
+			root.push_back( { dirName, dirName } );
 			++i;
 		}
 	}
 }
 
-void TextureGroups_constructTreeModel_childless( TextureGroups groups, QStandardItemModel* model ){
-	auto *root = model->invisibleRootItem();
-
+void TextureGroups_constructTreeModel_childless( TextureGroups groups, std::vector<DirectoryTree::Node>& root ){
 	TextureGroups::const_iterator i = groups.begin();
 	while ( i != groups.end() )
 	{
@@ -1132,9 +1101,7 @@ void TextureGroups_constructTreeModel_childless( TextureGroups groups, QStandard
 		const char* pakNameEnd = strrchr( dirName, '.' );
 		ASSERT_MESSAGE( pakName != 0 && pakNameEnd != 0 && pakNameEnd > pakName, "interesting wad path" );
 		{
-			auto *item = new QStandardItem( CopiedString( StringRange( pakName + 1, pakNameEnd ) ).c_str() );
-			item->setData( dirName, Qt::ItemDataRole::ToolTipRole );
-			root->appendRow( item );
+			root.push_back( { std::string( pakName + 1, pakNameEnd ), dirName } );
 			++i;
 		}
 	}
@@ -1159,66 +1126,33 @@ void TextureBrowser_constructTreeStore(){
 	TextureGroups groups;
 	TextureGroups_constructTreeView( groups );
 
-	auto *model = new QStandardItemModel( g_TexBro.m_treeView ); //. ? delete old or clear() & reuse
+	std::vector<DirectoryTree::Node> model;
 
-	// store display name in column #0 and load path in data( Qt::ItemDataRole::ToolTipRole )
-	// tooltips are only wanted for TextureBrowser::wads, but well
+	// store display name in text and load path in path
 	if( !TextureBrowser::wads )
 		TextureGroups_constructTreeModel( groups, model );
 	else
 		TextureGroups_constructTreeModel_childless( groups, model );
 
-	g_TexBro.m_treeView->setModel( model );
+	g_TexBro.m_treeView.set( std::move( model ) );
+	shell::globalShell().ui().requestRedraw();
 }
 
-void TreeView_onRowActivated( const QModelIndex& index ){
-	auto dirName = index.data( Qt::ItemDataRole::ToolTipRole ).toByteArray();
-	if( !dirName.isEmpty() ){ // empty = directory group root
-		g_TexBro.m_searchedTags = false;
+void TreeView_onRowActivated( std::string dirName ){
+	g_TexBro.m_searchedTags = false;
 
-		if ( !TextureBrowser::wads ) {
-			dirName.append( '/' );
-		}
-
-		ScopeDisableScreenUpdates disableScreenUpdates( dirName, "Loading Textures" );
-		TextureBrowser_ShowDirectory( dirName.data() );
-		g_TexBro.queueDraw();
-		//deactivate, so SPACE and RETURN wont be broken for 2d
-		g_TexBro.m_treeView->clearFocus();
+	if ( !TextureBrowser::wads ) {
+		dirName += '/';
 	}
+
+	ScopeDisableScreenUpdates disableScreenUpdates( dirName.c_str(), "Loading Textures" );
+	TextureBrowser_ShowDirectory( dirName.c_str() );
+	g_TexBro.queueDraw();
 }
 
-class TexBro_QTreeView : public QTreeView
-{
-protected:
-	bool event( QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ){
-			event->accept();
-			return true;
-		}
-		return QTreeView::event( event );
-	}
-};
-
-void TextureBrowser_createTreeViewTree(){
-	g_TexBro.m_treeView = new TexBro_QTreeView;
-	g_TexBro.m_treeView->setHeaderHidden( true );
-	g_TexBro.m_treeView->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-	g_TexBro.m_treeView->setUniformRowHeights( true ); // optimization
-	g_TexBro.m_treeView->setFocusPolicy( Qt::FocusPolicy::ClickFocus );
-	g_TexBro.m_treeView->setExpandsOnDoubleClick( false );
-	g_TexBro.m_treeView->header()->setStretchLastSection( false ); // non greedy column sizing; + QHeaderView::ResizeMode::ResizeToContents = no text elision 🤷‍♀️
-	g_TexBro.m_treeView->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-
-	QObject::connect( g_TexBro.m_treeView, &QAbstractItemView::activated, TreeView_onRowActivated );
-
-	TextureBrowser_constructTreeStore();
-}
-
-static QMenu* TextureBrowser_constructViewMenu(){
-	auto *menu = new QMenu( "View" );
-
-	menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
+static std::unique_ptr<Menu> TextureBrowser_constructViewMenu(){
+	auto view = std::make_unique<Menu>( "View" );
+	Menu* menu = view.get();
 
 	create_check_menu_item_with_mnemonic( menu, "Hide Unused", "ShowInUse" );
 	create_menu_item_with_mnemonic( menu, "Show All", "ShowAllTextures" );
@@ -1250,7 +1184,7 @@ static QMenu* TextureBrowser_constructViewMenu(){
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Tags GUI", "TagsToggleGui" );
 
-	return menu;
+	return view;
 }
 
 
@@ -1258,10 +1192,9 @@ static QMenu* TextureBrowser_constructViewMenu(){
 XmlTagBuilder TagBuilder;
 
 
-static QMenu* TextureBrowser_constructTagsMenu(){
-	auto *menu = new QMenu( "Tags" );
-
-	menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
+static std::unique_ptr<Menu> TextureBrowser_constructTagsMenu(){
+	auto tags = std::make_unique<Menu>( "Tags" );
+	Menu* menu = tags.get();
 
 	create_menu_item_with_mnemonic( menu, "Add tag", "TagAdd" );
 	create_menu_item_with_mnemonic( menu, "Rename tag", "TagRename" );
@@ -1273,31 +1206,8 @@ static QMenu* TextureBrowser_constructTagsMenu(){
 	create_menu_item_with_mnemonic( menu, "Search tag", "TagSearch" );
 	create_menu_item_with_mnemonic( menu, "Search Untagged", "TagSearchUntagged" );
 
-	return menu;
+	return tags;
 }
-
-inline void TextureBrowser_tagsEnableGui( bool enable ){
-	if( enable )
-		g_TexBro.m_tabs->addTab( g_TexBro.m_tagsListWidget, "Tags" );
-	else
-		g_TexBro.m_tabs->removeTab( 1 );
-}
-
-class Tags_QListWidget : public QListWidget
-{
-	using QListWidget::QListWidget;
-protected:
-	bool event( QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ){
-			event->accept();
-			return true;
-		}
-		return QListWidget::event( event );
-	}
-	void contextMenuEvent( QContextMenuEvent *event ) override {
-		g_TexBro.m_tagsMenu->popup( event->globalPos() );
-	}
-};
 
 void TextureBrowser_tagsSetCheckboxesForShader( const char *shader ){
 	std::vector<CopiedString> assigned_tags;
@@ -1312,17 +1222,12 @@ void TextureBrowser_tagsSetCheckboxesForShader( const char *shader ){
 		return false;
 	};
 
-	for( int i = 0; i < g_TexBro.m_tagsListWidget->count(); ++i )
-	{
-		auto *item = g_TexBro.m_tagsListWidget->item( i );
-		item->setCheckState( contains( item->data( Qt::ItemDataRole::DisplayRole ).toByteArray() )? Qt::CheckState::Checked : Qt::CheckState::Unchecked );
-	}
+	for( TagItem& item : g_TexBro.m_tagsList )
+		item.checked = contains( item.name.c_str() );
+	shell::globalShell().ui().requestRedraw();
 }
 
-void TextureBrowser_tagAssignmentChanged( const QModelIndex &index ){
-	const bool assigned = Qt::CheckState::Checked == static_cast<Qt::CheckState>( index.data( Qt::ItemDataRole::CheckStateRole ).toInt() );
-	const auto tag = index.data( Qt::ItemDataRole::DisplayRole ).toByteArray();
-
+void TextureBrowser_tagAssignmentChanged( const char* tag, bool assigned ){
 	if( assigned ){
 		if ( !TagBuilder.CheckShaderTag( g_TexBro.m_shader.c_str() ) ) {
 			// create a custom shader/texture entry
@@ -1345,48 +1250,214 @@ void TextureBrowser_tagAssignmentChanged( const QModelIndex &index ){
 	}
 }
 
-class Tags_QItemDelegate : public QItemDelegate
-{
-	using QItemDelegate::QItemDelegate;
-protected:
-	/* track user edit of tag name */
-	void setModelData( QWidget *editor, QAbstractItemModel *model, const QModelIndex &index ) const override {
-		const QByteArray propname = editor->metaObject()->userProperty().name();
-		const auto newName = propname.isEmpty()? QByteArray() : editor->property( propname ).toByteArray();
-		if ( newName.isEmpty() ){
-			qt_MessageBox( g_TexBro.m_parent, "New tag name is empty :0", ":o", EMessageBoxType::Error );
+inline std::vector<std::string> TextureBrowser_selectedTags(){
+	std::vector<std::string> selected;
+	for( const TagItem& item : g_TexBro.m_tagsList )
+		if( item.selected )
+			selected.push_back( item.name );
+	return selected;
+}
+
+void TextureBrowser_insertTag( const char* tag ){
+	auto& tags = g_TexBro.m_tagsList;
+	tags.insert( std::ranges::upper_bound( tags, tag, []( const std::string& a, const std::string& b ){ return a < b; }, &TagItem::name ), { tag } );
+}
+
+/* track user edit of tag name */
+void TextureBrowser_tagNameChanged( const std::string& oldName, const std::string& newName ){
+	if ( newName.empty() ){
+		message_box( "New tag name is empty :0", ":o", EMessageBoxType::Error );
+	}
+	else if( oldName != newName ){ // is changed
+		if( g_TexBro.m_all_tags.contains( newName.c_str() ) ){	// found in existing names
+			message_box( "New tag name is already taken :0", newName.c_str(), EMessageBoxType::Error );
 		}
-		else if( const auto oldName = index.data( Qt::ItemDataRole::DisplayRole ).toByteArray(); oldName != newName ){ // is changed
-			if( g_TexBro.m_all_tags.contains( newName.constData() ) ){	// found in existing names
-				qt_MessageBox( g_TexBro.m_parent, "New tag name is already taken :0", newName.constData(), EMessageBoxType::Error );
+		else{
+			TagBuilder.RenameShaderTag( oldName.c_str(), newName.c_str() );
+
+			g_TexBro.m_all_tags.erase( oldName.c_str() );
+			g_TexBro.m_all_tags.insert( newName.c_str() );
+
+			for( TagItem& item : g_TexBro.m_tagsList )
+				if( item.name == oldName )
+					item.name = newName;
+			std::ranges::sort( g_TexBro.m_tagsList, {}, &TagItem::name );
+		}
+	}
+}
+
+void TextureBrowser_searchTags();
+
+/// \brief Tags with check boxes, which tell what the current shader has. Several can be selected, for searching and deleting.
+class TagsList
+{
+	int m_current{ -1 }, m_anchor{ -1 };
+	std::string m_editing, m_text; // tag being renamed, and its new name
+	bool m_startEditing{};
+	std::string m_clicked;
+	shell::CallbackTimer m_editTimer{ [this]{ edit( m_clicked ); }, 400 }; // unless a second click follows
+	TypeAhead m_typeAhead;
+
+	static std::vector<TagItem>& tags(){
+		return g_TexBro.m_tagsList;
+	}
+	void select( int first, int last ){
+		if( first > last )
+			std::swap( first, last );
+		for( int i = 0; i < int( tags().size() ); ++i )
+			tags()[i].selected = i >= first && i <= last;
+	}
+	void toggleChecked( ui::Ui& ui, TagItem& item ){
+		item.checked = !item.checked;
+		ui.post( [name = item.name, checked = item.checked]{ TextureBrowser_tagAssignmentChanged( name.c_str(), checked ); } );
+	}
+	void mouseClick( ui::Ui& ui, const ui::ListEvent& event ){
+		TagItem& item = tags()[event.clicked];
+		const uint8_t modifiers = ui.modifiers();
+		const bool wasSelected = item.selected;
+		m_editTimer.stop();
+		if( event.button == ui::MouseRight ){
+			if( !item.selected )
+				select( event.clicked, event.clicked );
+		}
+		else if( modifiers & ui::ModShift ){
+			select( std::clamp( m_anchor, 0, int( tags().size() ) - 1 ), event.clicked );
+			return;
+		}
+		else if( modifiers & ui::ModCtrl ){
+			item.selected = !item.selected;
+		}
+		else{
+			select( event.clicked, event.clicked );
+			if( event.x < ui.px( 20 ) ){
+				if( event.button == ui::MouseLeft )
+					toggleChecked( ui, item );
+			}
+			else if( event.clicks == 2 ){
+				activate( ui );
+			}
+			else if( wasSelected && event.clicks == 1 && event.button == ui::MouseLeft ){
+				m_clicked = item.name;
+				m_editTimer.start();
+			}
+		}
+		m_anchor = event.clicked;
+	}
+	void activate( ui::Ui& ui ){
+		ui.post( TextureBrowser_searchTags );
+		//deactivate, so SPACE and RETURN wont be broken for 2d
+		mu_set_focus( &ui.mu(), 0 );
+	}
+	void keyboard( ui::Ui& ui ){
+		ui.claimKeyboard(); // typing is not for shortcuts
+		const int count = int( tags().size() );
+		if( count == 0 )
+			return;
+		int target = m_current;
+		for( const auto& [ key, step ] : { std::pair( ui::KeyUp, -1 ), std::pair( ui::KeyDown, 1 ) } )
+			if( ui.keyPressed( { key, ui::ModShift } ) ){
+				target = std::clamp( m_current + step, 0, count - 1 );
+				select( std::clamp( m_anchor, 0, count - 1 ), target );
+			}
+		if( ui.keyPressed( { 'A', ui::ModCtrl } ) )
+			select( 0, count - 1 );
+		if( m_current >= 0 && ui.keyPressed( { ' ' } ) ){
+			for( ui::Event& event : ui.events() )
+				event.consumed |= event.type == ui::Event::Text && event.text == " ";
+			toggleChecked( ui, tags()[m_current] );
+		}
+		if( m_current >= 0 && ui.keyPressed( { ui::KeyF1 + 1 } ) )
+			edit( tags()[m_current].name );
+		const int found = m_typeAhead.find( ui, count, target, []( int i ){ return std::string_view( tags()[i].name ); } );
+		if( found != target ){
+			target = m_anchor = found;
+			select( target, target );
+		}
+		if( target != m_current ){
+			m_current = target;
+			ui::listScrollTo( ui, "!tags", target );
+		}
+	}
+public:
+	void edit( const std::string& name ){
+		if( g_TexBro.m_tags && g_TexBro.m_tab == 1 ){
+			m_editing = m_text = name;
+			m_startEditing = true;
+			shell::globalShell().ui().requestRedraw();
+		}
+	}
+	void build( ui::Ui& ui, const ui::Rect& rect ){
+		const int count = int( tags().size() );
+		m_current = std::min( m_current, count - 1 );
+		if( m_startEditing )
+			for( int i = 0; i < count; ++i )
+				if( tags()[i].name == m_editing )
+					ui::listScrollTo( ui, "!tags", i );
+		const FieldBackground background( ui );
+		int width = 0;
+		for( const TagItem& item : tags() )
+			width = std::max( width, ui.font().width( item.name ) + ui.px( 24 ) );
+		int edited = -1;
+		const int before = m_current;
+		const ui::ListEvent event = ui::list( ui, "!tags", rect, count, m_current, [&]( const ui::ListRow& row ){
+			const TagItem& item = tags()[row.index];
+			if( row.selected != item.selected ) // the list knows only one
+				ui.drawRect( row.rect, item.selected ? ui.theme().selection : ui.theme().field );
+			ui::Rect place = row.rect;
+			const ui::Rect box = ui::cutLeft( place, ui.px( 20 ) );
+			const int size = ui.px( 12 );
+			const ui::Rect check{ box.x + ( box.w - size ) / 2, box.y + ( box.h - size ) / 2, size, size };
+			ui.drawBox( check, ui.theme().text );
+			if( item.checked )
+				ui.drawIcon( check, ":check", size, ui.theme().accent );
+			if( !m_editing.empty() && item.name == m_editing ){
+				edited = row.index;
+				const ui::Id id = ui.id( "!rename" );
+				if( std::exchange( m_startEditing, false ) )
+					mu_set_focus( &ui.mu(), id );
+				if( ui::textFieldRaw( ui, id, place, m_text, {} ) & ui::Finished ){
+					ui.post( [oldName = m_editing, newName = m_text]{ TextureBrowser_tagNameChanged( oldName, newName ); } );
+					m_editing.clear();
+				}
 			}
 			else{
-				TagBuilder.RenameShaderTag( oldName, newName.constData() );
-
-				g_TexBro.m_all_tags.erase( oldName.constData() );
-				g_TexBro.m_all_tags.insert( newName.constData() );
-
-				QItemDelegate::setModelData( editor, model, index ); // normal processing
+				ui.drawText( place, item.name, ui.theme().text );
 			}
+		}, 0, width );
+
+		mu_Context& mu = ui.mu();
+		const bool onRow = event.clicked != -1;
+		if( onRow && event.button != 0 ){
+			if( event.clicked != edited )
+				mouseClick( ui, event );
 		}
+		else if( onRow ){ // Return
+			activate( ui );
+		}
+		else if( event.changed && m_current != before ){
+			m_anchor = m_current;
+			select( m_current, m_current );
+		}
+		else if( event.focused && mu.mouse_pressed != 0 && mu_mouse_over( &mu, rect ) && ( ui.modifiers() & ( ui::ModShift | ui::ModCtrl ) ) == 0 ){
+			for( TagItem& item : tags() )
+				item.selected = false;
+		}
+		if( mu.mouse_pressed == MU_MOUSE_RIGHT && mu_mouse_over( &mu, rect ) ){
+			ui.post( []{ Menu_popup( *g_TexBro.m_tagsMenu ); } );
+		}
+		if( event.focused && m_editing.empty() && mu.focus != 0 )
+			keyboard( ui );
 	}
-	bool editorEvent( QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index ) override {
-		/* let's do some infamous juggling to track user induced CheckState change */
-		if( event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::KeyPress ){
-			if( const QVariant value = index.data( Qt::ItemDataRole::CheckStateRole ); value.isValid() ){
-				const bool ret = QItemDelegate::editorEvent( event, model, option, index );
-				if( ret && value != index.data( Qt::ItemDataRole::CheckStateRole ) ){
-					TextureBrowser_tagAssignmentChanged( index );
-				}
-				return ret;
-			}
-		}
-		return QItemDelegate::editorEvent( event, model, option, index );
+	void clear(){
+		m_current = m_anchor = -1;
+		m_editing.clear();
+		m_startEditing = false;
 	}
 };
+static TagsList g_tagsList;
 
 void TextureBrowser_searchTags(){
-	const auto selected = g_TexBro.m_tagsListWidget->selectedItems();
+	const auto selected = TextureBrowser_selectedTags();
 
 	if ( !selected.empty() ) {
 		auto buffer = StringStream( "/root/*/*[tag='" );
@@ -1394,9 +1465,8 @@ void TextureBrowser_searchTags(){
 
 		for ( auto it = selected.begin(); it != selected.end(); ++it )
 		{
-			const auto tag = ( *it )->text().toLatin1();
-			buffer << tag.constData();
-			tags_searched << tag.constData();
+			buffer << it->c_str();
+			tags_searched << it->c_str();
 			if ( it + 1 != selected.end() ) {
 				buffer << "' and tag='";
 				tags_searched << ", ";
@@ -1424,16 +1494,13 @@ void TextureBrowser_searchTags(){
 		g_TexBro.heightChanged();
 		g_TexBro.m_originInvalid = true;
 		TextureBrowser_updateTitle();
-
-		//deactivate, so SPACE and RETURN wont be broken for 2d
-		g_TexBro.m_tagsListWidget->clearFocus();
 	}
 }
 
 void TextureBrowser_showUntagged(){
-	EMessageBoxReturn result = qt_MessageBox( g_TexBro.m_parent,
-		"WARNING! This function might need <b>a lot</b> of memory and time.<br>"
-		"It shows all textures & shaders indexed by ShaderPlug plugin, but having no tag.<br>"
+	EMessageBoxReturn result = message_box(
+		"WARNING! This function might need a lot of memory and time.\n"
+		"It shows all textures & shaders indexed by ShaderPlug plugin, but having no tag.\n"
 		"Are you sure you want to use it?",
 		"Show Untagged", EMessageBoxType::Warning, eIDYES | eIDNO );
 
@@ -1484,34 +1551,28 @@ void TextureBrowser_addTag(){
 	while( g_TexBro.m_all_tags.contains( tag.c_str() ) )
 		tag( "NewTag", ++index );
 
-	auto *item = new QListWidgetItem( tag.c_str() );
-	item->setFlags( Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemNeverHasChildren );
-	item->setCheckState( Qt::CheckState::Unchecked ); // is needed to see checkbox
-	g_TexBro.m_tagsListWidget->addItem( item );
-
+	TextureBrowser_insertTag( tag.c_str() );
 	g_TexBro.m_all_tags.insert( tag.c_str() );
 
-	g_TexBro.m_tagsListWidget->scrollToItem( item );
-	g_TexBro.m_tagsListWidget->editItem( item );
+	g_tagsList.edit( tag.c_str() );
 }
 
 void TextureBrowser_renameTag(){
-	const auto selected = g_TexBro.m_tagsListWidget->selectedItems();
+	const auto selected = TextureBrowser_selectedTags();
 
 	if ( !selected.empty() ) {
-		g_TexBro.m_tagsListWidget->editItem( selected.front() );
+		g_tagsList.edit( selected.front() );
 	}
 }
 
 void TextureBrowser_deleteTag(){
-	const auto selected = g_TexBro.m_tagsListWidget->selectedItems();
+	const auto selected = TextureBrowser_selectedTags();
 	if ( !selected.empty() ) {
-		if ( eIDYES == qt_MessageBox( g_TexBro.m_parent, "Are you sure you want to delete the selected tags?", "Delete Tag", EMessageBoxType::Question ) ) {
-			for( auto *item : selected ){
-				auto tag = item->text().toLatin1();
-				delete item;
-				TagBuilder.DeleteTag( tag.constData() );
-				g_TexBro.m_all_tags.erase( tag.constData() );
+		if ( eIDYES == message_box( "Are you sure you want to delete the selected tags?", "Delete Tag", EMessageBoxType::Question ) ) {
+			for( const std::string& tag : selected ){
+				std::erase_if( g_TexBro.m_tagsList, [&]( const TagItem& item ){ return item.name == tag; } );
+				TagBuilder.DeleteTag( tag.c_str() );
+				g_TexBro.m_all_tags.erase( tag.c_str() );
 			}
 		}
 	}
@@ -1558,71 +1619,75 @@ void TextureBrowser_pasteTag(){
 }
 
 
-void TextureBrowser_ContextMenu( TextureBrowser& texBro, qreal deviceScale ){
-	// find click pos this way, because mouse release event occurs in the widget center due to freezepointer
-	const QPoint cursorPos = QCursor::pos();
-	const QPoint clickPos = texBro.m_gl_widget->mapFromGlobal( cursorPos ) * deviceScale;
+void TextureBrowser_ContextMenu( TextureBrowser& texBro, int x, int y ){
 	// get either clicked or active shader
-	IShader* shader = Texture_At( texBro, clickPos.x(), clickPos.y() );
+	IShader* shader = Texture_At( texBro, x, y );
 	if( shader != nullptr )
 		shader->IncRef();
 	else
 		shader = QERApp_Shader_ForName( texBro.m_shader.c_str() );
-
-	auto *menu = new QMenu( texBro.m_parent );
-	menu->setAttribute( Qt::WA_DeleteOnClose );
-	// copyable shader name
-	menu->addAction( new_local_icon( "copy.png" ), shader->getName(), [&](){
-		QApplication::clipboard()->setText( shader->getName() );
-	} );
-
-	menu->addSeparator();
-
-	menu->addAction( "Open Shader", [&](){
-		DoShaderView( shader->getShaderFileName(), shader->getName(), false );
-	} )->setDisabled( shader->IsDefault() );
-
-	menu->addAction( "Open Shader Externally", [&](){
-		DoShaderView( shader->getShaderFileName(), shader->getName(), true );
-	} )->setDisabled( shader->IsDefault() );
-
-	menu->addAction( "Shader Info", [&](){
-		DoShaderInfoDlg( shader->getName(), shader->getShaderFileName(), "Shader Info" );
-	} )->setDisabled( shader->IsDefault() );
-
-	menu->addSeparator();
-
-	menu->addAction( "Select Textured Objects", [&](){
-		Scene_BrushPatchSelectByShader( shader->getName() );
-	} );
-	menu->addAction( "Select Textured Surfaces", [&](){
-		Select_FacesAndPatchesByShader( shader->getName() );
-	} );
-
-	menu->addSeparator();
-
-	auto *subMenu = menu->addMenu( "-> Recent" );
-	for( const auto& folder : texBro.m_recent_folders ){
-		subMenu->addAction( folder.c_str(), [&texBro, folder = folder.c_str()](){
-			ScopeDisableScreenUpdates disableScreenUpdates( folder, "Loading Textures" );
-			TextureBrowser_ShowDirectory( folder );
-			texBro.queueDraw();
-		} );
-	}
-	subMenu->setDisabled( texBro.m_recent_folders.empty() ); // click empty submenu, then normal = qt warning
-
-	menu->addAction( "-> Shader's Folder", [&](){
-		TextureBrowser_ShowDirectoryOfShader( texBro, shader->getName() );
-	} )->setDisabled( TextureBrowser::wads );
-	// -> common/
-	menu->addAction( QString( "-> " ) + TextureBrowser_getCommonShadersDir(), [&](){
-		ScopeDisableScreenUpdates disableScreenUpdates( TextureBrowser_getCommonShadersDir(), "Loading Textures" );
-		TextureBrowser_ShowDirectory( TextureBrowser_getCommonShadersDir() );
-		texBro.queueDraw();
-	} );
-
-	menu->exec( cursorPos ); // ->popup() kills *&shader
+	const std::string name = shader->getName();
+	const bool isShader = !shader->IsDefault();
+	const std::string fileName = isShader ? shader->getShaderFileName() : "";
 	shader->DecRef();
+
+	static std::unique_ptr<Menu> menu;
+	menu = std::make_unique<Menu>();
+	// copyable shader name
+	Action* copy = menu->addAction( "", [name]{
+		shell::globalShell().ui().clipboard.set( name );
+	} );
+	copy->text = name;
+	copy->icon = "copy.png";
+
+	menu->addSeparator();
+
+	menu->addAction( "Open Shader", [name, fileName]{
+		DoShaderView( fileName.c_str(), name.c_str(), false );
+	} )->enabled = isShader;
+
+	menu->addAction( "Open Shader Externally", [name, fileName]{
+		DoShaderView( fileName.c_str(), name.c_str(), true );
+	} )->enabled = isShader;
+
+	menu->addAction( "Shader Info", [name, fileName]{
+		DoShaderInfoDlg( name.c_str(), fileName.c_str(), "Shader Info" );
+	} )->enabled = isShader;
+
+	menu->addSeparator();
+
+	menu->addAction( "Select Textured Objects", [name]{
+		Scene_BrushPatchSelectByShader( name.c_str() );
+	} );
+	menu->addAction( "Select Textured Surfaces", [name]{
+		Select_FacesAndPatchesByShader( name.c_str() );
+	} );
+
+	menu->addSeparator();
+
+	const auto showDirectory = [&texBro]( const std::string& folder ){
+		ScopeDisableScreenUpdates disableScreenUpdates( folder.c_str(), "Loading Textures" );
+		TextureBrowser_ShowDirectory( folder.c_str() );
+		texBro.queueDraw();
+	};
+	if( texBro.m_recent_folders.empty() ){
+		menu->addAction( "-> Recent" )->enabled = false;
+	}
+	else{
+		Menu* subMenu = menu->addMenu( "-> Recent" );
+		for( const auto& folder : texBro.m_recent_folders )
+			subMenu->addAction( "", [showDirectory, folder = std::string( folder.c_str() )]{ showDirectory( folder ); } )->text = folder.c_str();
+	}
+
+	menu->addAction( "-> Shader's Folder", [&texBro, name]{
+		TextureBrowser_ShowDirectoryOfShader( texBro, name.c_str() );
+	} )->enabled = !TextureBrowser::wads;
+	// -> common/
+	menu->addAction( "", [showDirectory]{
+		showDirectory( TextureBrowser_getCommonShadersDir() );
+	} )->text = std::string( "-> " ) + TextureBrowser_getCommonShadersDir();
+
+	Menu_popup( *menu );
 }
 
 
@@ -1632,71 +1697,25 @@ void TextureBrowser_SetNotex(){
 }
 
 
-class Filter_QLineEdit : public QLineEdit
-{
-protected:
-	void enterEvent( QEvent *event ) override {
-		setFocus();
-	}
-	void leaveEvent( QEvent *event ) override {
-		clearFocus();
-	}
-	bool event( QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ){
-			auto *keyEvent = static_cast<QKeyEvent*>( event );
-			if( keyEvent->key() == Qt::Key_Escape ){
-				clear();
-				event->accept();
-			}
-		}
-		return QLineEdit::event( event );
-	}
-};
-
-void TextureBrowser_filterSetModeIcon( QAction *action ){
-	action->setIcon( new_local_icon(
-		g_TextureBrowser_filter_searchFromStart
-		? "search_from_start.png"
-		: "search.png" ) );
-}
-
-
-class TexWndGLWidget : public QOpenGLWidget
+class TexWndWidget final : public ViewWidget
 {
 	TextureBrowser& m_texBro;
-	qreal m_scale;
 	MousePresses m_mouse;
 public:
-	TexWndGLWidget( TextureBrowser& textureBrowser ) : QOpenGLWidget(), m_texBro( textureBrowser )
-	{
-	}
-
-	~TexWndGLWidget() override {
-		glwidget_context_destroyed();
+	TexWndWidget( TextureBrowser& textureBrowser ) : ViewWidget( "!textures", false ), m_texBro( textureBrowser ){
 	}
 protected:
-	void initializeGL() override
-	{
-		glwidget_context_created( *this );
-		// show definitely after gl init, otherwise crash
-		TextureBrowser_ShowStartupShaders();
-	}
-	void resizeGL( int w, int h ) override
-	{
-		m_scale = devicePixelRatioF();
-		m_texBro.m_width = float_to_integer( w * m_scale );
-		m_texBro.m_height = float_to_integer( h * m_scale );
+	void resized( int width, int height ) override {
+		m_texBro.m_width = width;
+		m_texBro.m_height = height;
 		m_texBro.heightChanged();
 		m_texBro.m_originInvalid = true;
 	}
-	void paintGL() override
-	{
-		GLDrawContext context( m_texBro.m_width, m_texBro.m_height );
+	void paint( gfx::DrawContext& context ) override {
 		m_texBro.draw( context );
 	}
 
-	void mousePressEvent( QMouseEvent *event ) override {
-		setFocus();
+	void mousePress( const MouseEvent& event ) override {
 		const auto press = m_mouse.press( event );
 		if( press == MousePresses::Left2x || press == MousePresses::Right2x ){
 			mouseDoubleClick( press );
@@ -1705,170 +1724,201 @@ protected:
 			TextureBrowser_Tracking_MouseDown( m_texBro );
 		}
 		else if ( press == MousePresses::Left || press == MousePresses::Middle ) {
-			if ( !event->modifiers().testFlag( Qt::KeyboardModifier::ShiftModifier ) )
-				SelectTexture( m_texBro, event->x() * m_scale, event->y() * m_scale, press == MousePresses::Middle );
+			if ( !event.modifiers().testFlag( Modifiers::Shift ) )
+				SelectTexture( m_texBro, event.x(), event.y(), press == MousePresses::Middle );
 		}
 	}
 	void mouseDoubleClick( MousePresses::Result press ){
 		/* load directory, containing active shader + focus on it */
 		if ( press == MousePresses::Left2x && !TextureBrowser::wads ) {
-			TextureBrowser_ShowDirectoryOfShader( m_texBro, m_texBro.m_shader.c_str() );
-		}
-		else if ( press == MousePresses::Right2x ) {
+			TextureBrowser_ShowDirectoryOfShader( m_texBro, std::string( m_texBro.m_shader.c_str() ).c_str() );
 		}
 	}
-	void mouseReleaseEvent( QMouseEvent *event ) override {
+	void mouseRelease( const MouseEvent& event ) override {
 		const auto release = m_mouse.release( event );
 		if ( release == MousePresses::Right ) {
+			const bool started = m_texBro.m_move_started; // not after losing the focus
 			TextureBrowser_Tracking_MouseUp( m_texBro );
-			if( m_texBro.m_move_amount < 16 )
-				TextureBrowser_ContextMenu( m_texBro, m_scale );
+			if( started && m_texBro.m_move_amount < 16 )
+				TextureBrowser_ContextMenu( m_texBro, event.x(), event.y() );
 		}
-		else if ( release == MousePresses::Left && event->modifiers().testFlag( Qt::KeyboardModifier::ShiftModifier ) ) {
-			TextureBrowser_ViewShader( m_texBro, event->modifiers(), event->x() * m_scale, event->y() * m_scale );
+		else if ( release == MousePresses::Left && event.modifiers().testFlag( Modifiers::Shift ) ) {
+			TextureBrowser_ViewShader( m_texBro, event.modifiers(), event.x(), event.y() );
 		}
 	}
-	void wheelEvent( QWheelEvent *event ) override {
-		setFocus();
+	void wheel( const WheelEvent& event ) override {
+		// a whole step for each notch, less for the fractions that trackpads give
+		m_texBro.setOriginY( m_texBro.getOriginY() + int( std::lround( m_texBro.m_mouseWheelScrollIncrement * event.delta() ) ) );
+	}
+};
 
-		if( !m_texBro.m_parent->isActiveWindow() ){
-			m_texBro.m_parent->activateWindow();
-			m_texBro.m_parent->raise();
+void TextureBrowser::queueDraw() const {
+	if ( m_gl_widget != nullptr )
+		m_gl_widget->queueDraw();
+}
+const void* TextureBrowser::viewWidget() const {
+	return static_cast<const ViewWidget*>( m_gl_widget.get() );
+}
+
+
+class TextureBrowserPanel final : public Panel
+{
+	bool m_built{};
+	bool m_filterHovered{};
+
+	void buildFilter( ui::Ui& ui, ui::Rect rect ){
+		TextureBrowser& texBro = g_TexBro;
+		mu_Context& mu = ui.mu();
+		const ui::Id id = ui.id( "!filter" );
+		const bool hovered = mu_mouse_over( &mu, rect ) && !ui.popupOpen();
+		bool entered = false;
+		if( mu.mouse_down == 0 && hovered != m_filterHovered ){ // has the keyboard while the mouse is over it
+			m_filterHovered = entered = hovered;
+			if( hovered )
+				mu_set_focus( &mu, id );
+			else if( mu.focus == id )
+				mu_set_focus( &mu, 0 );
 		}
+		ui.drawRect( rect, ui.theme().field );
+		mu_layout_set_next( &mu, ui::cutLeft( rect, rect.h ), 0 );
+		if( ui::iconButton( ui, g_TextureBrowser_filter_searchFromStart ? "search_from_start.png" : "search.png", "toggle match mode ( start / any position )" ) )
+			ui.post( []{ GlobalToggles_find( "SearchFromStart" ).m_command.m_callback(); } );
+		bool changed = false;
+		if( !texBro.m_filter_string.empty() ){
+			mu_layout_set_next( &mu, ui::cutRight( rect, rect.h ), 0 );
+			if( ui::iconButton( ui, ":close", "Clear" ) ){
+				texBro.m_filter_string.clear();
+				changed = true;
+			}
+		}
+		if( mu.focus == id && ui.keyPressed( { ui::KeyEscape } ) ){
+			ui.claimKeyboard();
+			changed |= !texBro.m_filter_string.empty();
+			texBro.m_filter_string.clear();
+		}
+		changed |= ( ui::textFieldRaw( ui, id, rect, texBro.m_filter_string, {} ) & ui::Changed ) != 0;
+		if( entered && ui.field.id == id )
+			ui.field.edit.setCursor( texBro.m_filter_string.size() );
+		if( changed ){
+			texBro.heightChanged();
+			texBro.m_originInvalid = true;
+		}
+	}
 
-		const int originy = m_texBro.getOriginY() + std::copysign( m_texBro.m_mouseWheelScrollIncrement, event->angleDelta().y() );
-		m_texBro.setOriginY( originy );
+	void buildLeft( ui::Ui& ui, ui::Rect rect ){
+		TextureBrowser& texBro = g_TexBro;
+		if( texBro.m_toolbar->visible )
+			ToolBar_build( ui, "!toolbar", *texBro.m_toolbar, ui::cutTop( rect, ToolBar_size( ui ) ) );
+		buildFilter( ui, ui::cutTop( rect, ui.rowHeight() ) );
+		if( texBro.m_tags ){
+			mu_layout_set_next( &ui.mu(), ui::cutTop( rect, ui.rowHeight() ), 0 );
+			constexpr const char* labels[] = { "Textures", "Tags" };
+			const int before = texBro.m_tab;
+			if( ui::tabs( ui, "!tabs", labels, texBro.m_tab ) != before && texBro.m_tab == 1 )
+				ui.post( []{ TextureBrowser_tagsSetCheckboxesForShader( g_TexBro.m_shader.c_str() ); } );
+		}
+		if( texBro.m_tab == 1 ){
+			g_tagsList.build( ui, rect );
+		}
+		else if( std::string directory = texBro.m_treeView.build( ui, "!directories", rect ); !directory.empty() ){
+			ui.post( [directory]{ TreeView_onRowActivated( directory ); } );
+		}
+	}
+
+	/// \brief For scripts: the thumbnails can be found by the name of their shader.
+	static void reportShown( ui::Ui& ui, const ui::Rect& rect ){
+		TextureLayout layout;
+		const int originy = g_TexBro.getOriginY();
+		for ( QERApp_ActiveShaders_IteratorBegin(); !QERApp_ActiveShaders_IteratorAtEnd(); QERApp_ActiveShaders_IteratorIncrement() )
+		{
+			IShader* shader = QERApp_ActiveShaders_IteratorCurrent();
+			if ( !Texture_IsShown( shader, g_TexBro ) ) {
+				continue;
+			}
+			const auto [ x, y ] = layout.nextPos( g_TexBro, shader->getTexture() );
+			const auto [ width, height ] = g_TexBro.getTextureWH( shader->getTexture() );
+			const int top = std::max( rect.y, rect.y + originy - y + TextureBrowser_fontHeight() );
+			const int bottom = std::min( rect.y + rect.h, rect.y + originy - y + TextureBrowser_fontHeight() + height );
+			if ( top < bottom ) {
+				ui.onShown( shader->getName(), { rect.x + x, top, width, bottom - top } );
+			}
+		}
+	}
+public:
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		TextureBrowser& texBro = g_TexBro;
+		if( !std::exchange( m_built, true ) )
+			ui.post( TextureBrowser_ShowStartupShaders );
+
+		// the left side keeps its width when the panel is resized
+		const float pixel = shell::globalShell().scale();
+		const int size = std::max( 1, rect.w - ui.px( 5 ) );
+		const float ratio = texBro.m_treeWidth * pixel / size;
+		float newRatio = ratio;
+		ui::Split split = ui::splitter( ui, "!split", rect, true, newRatio );
+		if( newRatio != ratio )
+			texBro.m_treeWidth = int( std::lround( newRatio * size / pixel ) );
+		buildLeft( ui, split.first );
+
+		if( texBro.m_showTextureScrollbar ){
+			const ui::Rect bar = ui::cutRight( split.second, ScrollBar_size( ui ) );
+			int value = -texBro.getOriginY();
+			if( ScrollBar_build( ui, "!scrollbar", bar, value, texBro.totalHeight(), texBro.m_height ) )
+				texBro.setOriginY( -value );
+		}
+		texBro.m_gl_widget->build( ui, split.second );
+		if( texBro.m_gl_widget->hovered() && !texBro.m_move_started ){
+			if( IShader* shader = Texture_At( texBro, texBro.m_gl_widget->mouseX(), texBro.m_gl_widget->mouseY() ) ){
+				const qtexture_t* texture = shader->getTexture();
+				ui.tooltip( StringStream<64>( shader->getName(), '\n', texture->width, " x ", texture->height ).c_str() );
+			}
+		}
+		if( ui.onShown )
+			reportShown( ui, split.second );
 	}
 };
 
 
-QWidget* TextureBrowser_constructWindow( QWidget* toplevel ){
+Panel* TextureBrowser_constructWindow(){
 	TextureBrowser_checkTagFile();
 	TextureBrowser_SetNotex();
 
 	GlobalShaderSystem().setActiveShadersChangedNotify( ReferenceCaller<TextureBrowser, void(), TextureBrowser_activeShadersChanged>( g_TexBro ) );
 
-	g_TexBro.m_parent = toplevel;
-
-	auto *splitter = new QSplitter;
-	auto *containerWidgetLeft = new QWidget; // Adding a QLayout to a QSplitter is not supported, use proxy widget
-	auto *containerWidgetRight = new QWidget; // Adding a QLayout to a QSplitter is not supported, use proxy widget
-	splitter->addWidget( containerWidgetLeft );
-	splitter->addWidget( containerWidgetRight );
-	auto *vbox = new QVBoxLayout( containerWidgetLeft );
-	auto *hbox = new QHBoxLayout( containerWidgetRight );
-
-	hbox->setContentsMargins( 0, 0, 0, 0 );
-	vbox->setContentsMargins( 0, 0, 0, 0 );
-	hbox->setSpacing( 0 );
-	vbox->setSpacing( 0 );
-
-
 	{	// menu bar
-		auto *toolbar = new QToolBar;
-		vbox->addWidget( toolbar );
-		const int iconSize = toolbar->style()->pixelMetric( QStyle::PixelMetric::PM_SmallIconSize );
-		toolbar->setIconSize( QSize( iconSize, iconSize ) );
+		g_TexBro.m_viewMenu = TextureBrowser_constructViewMenu();
 
-		QMenu* menu_view = TextureBrowser_constructViewMenu();
-
-		//show detached menu over floating tex bro and main wnd...
-		menu_view->setParent( toolbar, menu_view->windowFlags() ); //don't reset windowFlags
-
+		g_TexBro.m_toolbar = std::make_unique<ToolBar>( "Texture Browser Toolbar" );
+		ToolBar* toolbar = g_TexBro.m_toolbar.get();
 		//view menu button
-		toolbar_append_button( toolbar, "View", "texbro_view.png", PointerCaller<QMenu, void(), +[]( QMenu *menu ){ menu->popup( QCursor::pos() ); }>( menu_view ) );
+		toolbar->addAction( "texbro_view.png", "View", []{ Menu_popup( *g_TexBro.m_viewMenu ); } );
 
 		toolbar_append_button( toolbar, "Find / Replace...", "texbro_find-replace.png", "FindReplaceTextures" );
 
 		toolbar_append_button( toolbar, "Flush & Reload Shaders", "texbro_refresh.png", "RefreshShaders" );
 	}
-	{	// filter entry
-		QLineEdit *entry = g_TexBro.m_filter_entry = new Filter_QLineEdit;
-		vbox->addWidget( entry );
-		entry->setClearButtonEnabled( true );
-		entry->setFocusPolicy( Qt::FocusPolicy::ClickFocus );
+	// Texture TreeView
+	TextureBrowser_constructTreeStore();
 
-		QAction *action = g_TexBro.m_filter_action = entry->addAction( QIcon(), QLineEdit::LeadingPosition );
-		TextureBrowser_filterSetModeIcon( action );
-		action->setToolTip( "toggle match mode ( start / any position )" );
-
-		QObject::connect( entry, &QLineEdit::textChanged, []( const QString& text ){
-			g_TexBro.m_filter_string = text.toLatin1().constData();
-			g_TexBro.heightChanged();
-			g_TexBro.m_originInvalid = true;
-		} );
-		QObject::connect( action, &QAction::triggered, GlobalToggles_find( "SearchFromStart" ).m_command.m_callback );
-	}
-	{	// Texture TreeView
-		TextureBrowser_createTreeViewTree();
-	}
-	{	// gl_widget
-		g_TexBro.m_gl_widget = new TexWndGLWidget( g_TexBro );
-
-		hbox->addWidget( g_TexBro.m_gl_widget );
-	}
-	{	// gl_widget scrollbar
-		auto *scroll = g_TexBro.m_texture_scroll = new QScrollBar;
-		hbox->addWidget( scroll );
-
-		QObject::connect( scroll, &QAbstractSlider::valueChanged, []( int value ){
-			g_TexBro.m_scrollAdjustment.value_changed( value );
-		} );
-
-		scroll->setVisible( g_TexBro.m_showTextureScrollbar );
-	}
+	g_TexBro.m_gl_widget = std::make_unique<TexWndWidget>( g_TexBro );
 
 	{ // tag stuff
-		g_TexBro.m_tagsListWidget = new Tags_QListWidget;
-		g_TexBro.m_tagsListWidget->setSortingEnabled( true );
-		g_TexBro.m_tagsListWidget->setSelectionMode( QAbstractItemView::SelectionMode::ExtendedSelection );
-		g_TexBro.m_tagsListWidget->setEditTriggers( QAbstractItemView::EditTrigger::SelectedClicked | QAbstractItemView::EditTrigger::EditKeyPressed );
-		g_TexBro.m_tagsListWidget->setUniformItemSizes( true ); // optimization
-		g_TexBro.m_tagsListWidget->setFocusPolicy( Qt::FocusPolicy::ClickFocus );
-
-		g_TexBro.m_tagsListWidget->setItemDelegate( new Tags_QItemDelegate( g_TexBro.m_tagsListWidget ) );
-
-		QObject::connect( g_TexBro.m_tagsListWidget, &QListWidget::activated, TextureBrowser_searchTags );
-
 		TagBuilder.GetAllTags( g_TexBro.m_all_tags );
-		for ( const CopiedString& tag : g_TexBro.m_all_tags ){
-			auto *item = new QListWidgetItem( tag.c_str() );
-			item->setFlags( Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemNeverHasChildren );
-			item->setCheckState( Qt::CheckState::Unchecked ); // is needed to see checkbox
-			g_TexBro.m_tagsListWidget->addItem( item );
-		}
-	}
-	{	// tag context menu
+		g_TexBro.m_tagsList.clear();
+		g_tagsList.clear();
+		for ( const CopiedString& tag : g_TexBro.m_all_tags )
+			TextureBrowser_insertTag( tag.c_str() );
+
 		g_TexBro.m_tagsMenu = TextureBrowser_constructTagsMenu();
-
-		//show detached menu over floating tex bro and main wnd...
-		g_TexBro.m_tagsMenu->setParent( g_TexBro.m_tagsListWidget, g_TexBro.m_tagsMenu->windowFlags() ); //don't reset windowFlags
 	}
-
-	{	// Texture/Tag notebook
-		g_TexBro.m_tabs = new QTabWidget;
-		g_TexBro.m_tabs->setFocusPolicy( Qt::FocusPolicy::ClickFocus );
-		g_TexBro.m_tabs->setDocumentMode( true );
-		g_TexBro.m_tabs->setTabBarAutoHide( true );
-		g_TexBro.m_tabs->addTab( g_TexBro.m_treeView, "Textures" );
-		static_cast<QObject*>( g_TexBro.m_tagsListWidget )->setParent( g_TexBro.m_tabs );
-		TextureBrowser_tagsEnableGui( g_TexBro.m_tags );
-		vbox->addWidget( g_TexBro.m_tabs );
-
-		QObject::connect( g_TexBro.m_tabs, &QTabWidget::currentChanged, []( int index ){
-			if( index == 1 )
-				TextureBrowser_tagsSetCheckboxesForShader( g_TexBro.m_shader.c_str() );
-		} );
-	}
-
-	splitter->setStretchFactor( 0, 0 ); // consistent treeview side sizing on resizes
-	splitter->setStretchFactor( 1, 1 );
-	g_guiSettings.addSplitter( splitter, "TextureBrowser/splitter", { 100, 800 } );
-	return splitter;
+	static TextureBrowserPanel panel;
+	return &panel;
 }
 
 void TextureBrowser_destroyWindow(){
 	GlobalShaderSystem().setActiveShadersChangedNotify( Callback<void()>() );
+	g_TexBro.m_gl_widget.reset();
+	g_TexBro.m_toolbar.reset();
 }
 
 const Vector3& TextureBrowser_getBackgroundColour(){
@@ -1949,14 +1999,13 @@ void TextureBrowser_EnableAlpha(){
 void TextureBrowser_tagsToggleGui(){
 	g_TexBro.m_tags ^= 1;
 	g_TexBro.m_tags_item.update();
-	TextureBrowser_tagsEnableGui( g_TexBro.m_tags );
+	g_TexBro.m_tab = 0;
 }
 
 void TextureBrowser_filter_searchFromStart(){
 	g_TextureBrowser_filter_searchFromStart ^= 1;
 	g_TexBro.m_filter_searchFromStart_item.update();
 	TextureBrowser_activeShadersChanged( g_TexBro );
-	TextureBrowser_filterSetModeIcon( g_TexBro.m_filter_action );
 }
 
 
@@ -2072,6 +2121,8 @@ typedef ReferenceCaller<TextureBrowser, void(std::size_t), TextureBrowser_setSca
 
 void TextureClipboard_textureSelected( const char* shader );
 
+void Unported_registerCommands(); // goes away with the last of them
+
 void TextureBrowser_Construct(){
 	GlobalCommands_insert( "TagSearchUntagged", makeCallbackF( TextureBrowser_showUntagged ) );
 	GlobalCommands_insert( "TagSearch", makeCallbackF( TextureBrowser_searchTags ) );
@@ -2118,6 +2169,7 @@ void TextureBrowser_Construct(){
 	GlobalPreferenceSystem().registerPreference( "LoadShaders", IntImportStringCaller( reinterpret_cast<int&>( g_TexBro.m_startupShaders ) ), IntExportStringCaller( reinterpret_cast<int&>( g_TexBro.m_startupShaders ) ) );
 	GlobalPreferenceSystem().registerPreference( "WheelMouseInc", IntImportStringCaller( g_TexBro.m_mouseWheelScrollIncrement ), IntExportStringCaller( g_TexBro.m_mouseWheelScrollIncrement ) );
 	GlobalPreferenceSystem().registerPreference( "ColorTexBroBackground", Vector3ImportStringCaller( g_TexBro.m_color_textureback ), Vector3ExportStringCaller( g_TexBro.m_color_textureback ) );
+	GlobalPreferenceSystem().registerPreference( "TextureBrowserSplit", IntImportStringCaller( g_TexBro.m_treeWidth ), IntExportStringCaller( g_TexBro.m_treeWidth ) );
 	GlobalPreferenceSystem().registerPreference( "HideNonShadersInCommon", BoolImportStringCaller( g_TexBro.m_hideNonShadersInCommon ), BoolExportStringCaller( g_TexBro.m_hideNonShadersInCommon ) );
 
 	g_TexBro.m_shader = texdef_name_default();
@@ -2131,6 +2183,8 @@ void TextureBrowser_Construct(){
 	GlobalShaderSystem().attach( g_ShadersObserver );
 
 	TextureBrowser_textureSelected = TextureClipboard_textureSelected;
+
+	Unported_registerCommands();
 }
 void TextureBrowser_Destroy(){
 	TagBuilder.SaveXmlDoc();

@@ -1015,6 +1015,7 @@ $(INSTALLDIR)/radiant.$(EXE): LIBS_EXTRA := $(LIBS_DL) $(LIBS_XML) $(LIBS_GLIB) 
 $(INSTALLDIR)/radiant.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_DL) $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) $(CPPFLAGS_SDL) -Wno-missing-field-initializers
 $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/autosave.o \
+	radiant/browserwidgets.o \
 	radiant/brushmanip.o \
 	radiant/brushmodule.o \
 	radiant/brushnode.o \
@@ -1041,6 +1042,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/filetypes.o \
 	radiant/filterbar.o \
 	radiant/filters.o \
+	radiant/findtexturedialog.o \
 	radiant/grid.o \
 	radiant/groupdialog.o \
 	radiant/gtkmisc.o \
@@ -1086,6 +1088,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/texmanip.o \
 	radiant/textures.o \
 	radiant/texturetools.o \
+	radiant/texwindow.o \
 	radiant/theme.o \
 	radiant/tools.o \
 	radiant/undo.o \
