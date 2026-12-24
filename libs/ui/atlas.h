@@ -83,6 +83,10 @@ public:
 	int height() const {
 		return m_height;
 	}
+	/// \brief Distance between the top of the line and the baseline.
+	int ascent() const {
+		return m_baseline;
+	}
 	/// \brief Width in pixels.
 	int width( std::string_view text );
 	/// \brief Byte index of the character boundary closest to \p x.

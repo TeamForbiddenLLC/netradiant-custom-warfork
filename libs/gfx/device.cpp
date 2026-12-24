@@ -99,7 +99,7 @@ bool Device::resize( uint32_t width, uint32_t height ){
 }
 
 void Device::release( std::function<void()> release ){
-	m_releases.push_back( { m_timeline.pending(), std::move( release ) } );
+	m_releases.push_back( { m_timeline.pending() + ( m_recording ? 1 : 0 ), std::move( release ) } );
 }
 
 void Device::runReleases( bool all ){
@@ -125,12 +125,14 @@ RICmd& Device::beginFrame(){
 	runReleases( false );
 	frame.pool.reset( &m_device );
 	frame.cmd.begin( &m_device );
+	m_recording = true;
 	return frame.cmd;
 }
 
 void Device::endFrame(){
 	Frame& frame = m_frames[frameSlot()];
 	frame.cmd.end( &m_device );
+	m_recording = false;
 	frame.value = m_timeline.next();
 	RICmd* const cmds[] = { &frame.cmd };
 	const RITimelineOp signal{ &m_timeline, frame.value, 0 };
@@ -159,6 +161,31 @@ bool Device::present( const std::function<void( RICmd&, const Target& )>& record
 	return RISwapchainPresent( &m_device, &m_swapchain ) != RI_SWAPCHAIN_STATUS_OUT_OF_DATE;
 }
 
+RIBuffer Device::copyToBuffer( RICmd& cmd, RITexture& texture, uint32_t width, uint32_t height ){
+	const uint32_t rowTexels = ( width + 63 ) & ~63u;
+	RIBuffer buffer = RIBuffer::create( &m_device, { uint64_t( rowTexels ) * 4 * height, RI_BUFFER_USAGE_TRANSFER_DST, RI_MEMORY_HOST_READBACK, 0 } );
+	RIBufferTextureCopyDesc copy{};
+	copy.bufferRowLength = rowTexels;
+	copy.bufferImageHeight = height;
+	copy.bytesPerRow = rowTexels * 4;
+	copy.bytesPerImage = copy.bytesPerRow * height;
+	copy.width = width;
+	copy.height = height;
+	copy.depth = 1;
+	cmd.copyTextureToBuffer( &m_device, &texture, &buffer, copy );
+	return buffer;
+}
+
+std::vector<uint8_t> Device::takePixels( RIBuffer& buffer, uint32_t width, uint32_t height ){
+	buffer.invalidateMappedRange( &m_device, 0, 0 );
+	std::vector<uint8_t> pixels( size_t( width ) * height * 4 );
+	const size_t pitch = size_t( ( width + 63 ) & ~63u ) * 4;
+	for ( uint32_t y = 0; y < height; ++y )
+		memcpy( &pixels[size_t( y ) * width * 4], static_cast<const uint8_t*>( buffer.mappedAddress ) + y * pitch, size_t( width ) * 4 );
+	buffer.dispose( &m_device );
+	return pixels;
+}
+
 std::vector<uint8_t> Device::capture( uint32_t width, uint32_t height, const std::function<void( RICmd&, const Target& )>& record ){
 	RITextureDesc textureDesc{};
 	textureDesc.type = RI_TEXTURE_2D;
@@ -172,34 +199,46 @@ std::vector<uint8_t> Device::capture( uint32_t width, uint32_t height, const std
 	viewDesc.format = textureDesc.format;
 	viewDesc.mipNum = viewDesc.layerNum = 1;
 	RITextureView view = RITextureView::create( &m_device, &texture, viewDesc );
-	const uint32_t rowTexels = ( width + 63 ) & ~63u;
-	RIBuffer readback = RIBuffer::create( &m_device, { uint64_t( rowTexels ) * 4 * height, RI_BUFFER_USAGE_TRANSFER_DST, RI_MEMORY_HOST_READBACK, 0 } );
 
 	RICmd& cmd = beginFrame();
 	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_UNDEFINED, RI_RESOURCE_STATE_RENDER_TARGET } );
 	record( cmd, { &texture, &view, width, height, RI_FORMAT_RGBA8_UNORM } );
 	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_RENDER_TARGET, RI_RESOURCE_STATE_COPY_SRC } );
-	RIBufferTextureCopyDesc copy{};
-	copy.bufferRowLength = rowTexels;
-	copy.bufferImageHeight = height;
-	copy.bytesPerRow = rowTexels * 4;
-	copy.bytesPerImage = copy.bytesPerRow * height;
-	copy.width = width;
-	copy.height = height;
-	copy.depth = 1;
-	cmd.copyTextureToBuffer( &m_device, &texture, &readback, copy );
+	RIBuffer buffer = copyToBuffer( cmd, texture, width, height );
 	endFrame();
 	waitIdle();
 
-	readback.invalidateMappedRange( &m_device, 0, 0 );
-	std::vector<uint8_t> pixels( size_t( width ) * height * 4 );
-	for ( uint32_t y = 0; y < height; ++y )
-		memcpy( &pixels[size_t( y ) * width * 4], static_cast<const uint8_t*>( readback.mappedAddress ) + size_t( y ) * copy.bytesPerRow, size_t( width ) * 4 );
-
-	readback.dispose( &m_device );
+	std::vector<uint8_t> pixels = takePixels( buffer, width, height );
 	view.dispose( &m_device );
 	texture.dispose( &m_device );
 	return pixels;
+}
+
+std::vector<uint8_t> Device::read( uint32_t width, uint32_t height, const std::function<RITexture&( RICmd& )>& record, double* gpuMilliseconds ){
+	RICmd& cmd = beginFrame();
+	RITexture& texture = record( cmd );
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_SHADER_RESOURCE, RI_RESOURCE_STATE_COPY_SRC } );
+	RIBuffer buffer = copyToBuffer( cmd, texture, width, height );
+	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_COPY_SRC, RI_RESOURCE_STATE_SHADER_RESOURCE } );
+	if ( gpuMilliseconds != nullptr ) {
+		*gpuMilliseconds = 0;
+	}
+#if ( DEVICE_IMPL_MTL )
+	const bool timed = gpuMilliseconds != nullptr && RIIsTargetSelected( RI_DEVICE_API_MTL );
+	const mtlc_command_buffer commands = cmd.mtl.cmdBuffer;
+	if ( timed ) {
+		mtlc_command_buffer_retain( commands );
+	}
+#endif
+	endFrame();
+	waitIdle();
+#if ( DEVICE_IMPL_MTL )
+	if ( timed ) {
+		*gpuMilliseconds = ( mtlc_command_buffer_gpu_end_time( commands ) - mtlc_command_buffer_gpu_start_time( commands ) ) * 1000;
+		mtlc_command_buffer_release( commands );
+	}
+#endif
+	return takePixels( buffer, width, height );
 }
 
 void renderPass( RIDevice& device, RICmd& cmd, const Target& target, const float ( &clearColour )[4], const std::function<void()>& draw ){
@@ -227,30 +266,46 @@ void renderPass( RIDevice& device, RICmd& cmd, const Target& target, const float
 	cmd.vk_d3d12_endRendering( &device );
 }
 
-RISampler createSampler( RIDevice& device, bool linear, bool repeat ){
+RISampler createSampler( RIDevice& device, const SamplerDesc& desc ){
 	RISampler sampler;
 	sampler.cookie = hash_random();
+	constexpr uint32_t c_anisotropy = 16;
 #if ( DEVICE_IMPL_MTL )
 	if ( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		const auto address = repeat ? MTLC_SAMPLER_ADDRESS_MODE_REPEAT : MTLC_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-		const auto filter = linear ? MTLC_SAMPLER_MIN_MAG_FILTER_LINEAR : MTLC_SAMPLER_MIN_MAG_FILTER_NEAREST;
-		mtlc_sampler_descriptor desc = mtlc_sampler_descriptor_init();
-		mtlc_sampler_descriptor_set_address_mode_s( desc, address );
-		mtlc_sampler_descriptor_set_address_mode_t( desc, address );
-		mtlc_sampler_descriptor_set_min_filter( desc, filter );
-		mtlc_sampler_descriptor_set_mag_filter( desc, filter );
-		sampler.mtl.sampler = mtlc_device_new_sampler_state( device.mtl.device, desc );
-		mtlc_sampler_descriptor_release( desc );
+		const auto address = desc.repeat ? MTLC_SAMPLER_ADDRESS_MODE_REPEAT : MTLC_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		const auto filter = desc.linear ? MTLC_SAMPLER_MIN_MAG_FILTER_LINEAR : MTLC_SAMPLER_MIN_MAG_FILTER_NEAREST;
+		mtlc_sampler_descriptor info = mtlc_sampler_descriptor_init();
+		mtlc_sampler_descriptor_set_address_mode_s( info, address );
+		mtlc_sampler_descriptor_set_address_mode_t( info, address );
+		mtlc_sampler_descriptor_set_address_mode_r( info, address );
+		mtlc_sampler_descriptor_set_min_filter( info, filter );
+		mtlc_sampler_descriptor_set_mag_filter( info, filter );
+		mtlc_sampler_descriptor_set_mip_filter( info, desc.mipmaps == SamplerDesc::NoMipmaps ? MTLC_SAMPLER_MIP_FILTER_NOT_MIPMAPPED
+		                                              : desc.mipmaps == SamplerDesc::NearestMipmap ? MTLC_SAMPLER_MIP_FILTER_NEAREST : MTLC_SAMPLER_MIP_FILTER_LINEAR );
+		mtlc_sampler_descriptor_set_max_anisotropy( info, desc.anisotropic ? c_anisotropy : 1 );
+		sampler.mtl.sampler = mtlc_device_new_sampler_state( device.mtl.device, info );
+		mtlc_sampler_descriptor_release( info );
 	}
 #endif
 #if ( DEVICE_IMPL_VULKAN )
 	if ( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-		info.magFilter = info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-		info.addressModeU = info.addressModeV = info.addressModeW = repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		info.magFilter = info.minFilter = desc.linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+		info.mipmapMode = desc.mipmaps == SamplerDesc::LinearMipmaps ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+		info.maxLod = desc.mipmaps == SamplerDesc::NoMipmaps ? 0 : VK_LOD_CLAMP_NONE;
+		info.anisotropyEnable = desc.anisotropic && device.physicalAdapter.samplerAnisotropyMax > 1;
+		info.maxAnisotropy = std::min( float( c_anisotropy ), device.physicalAdapter.samplerAnisotropyMax );
+		info.addressModeU = info.addressModeV = info.addressModeW = desc.repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		vkCreateSampler( device.vk.device, &info, nullptr, &sampler.vk.sampler );
 	}
 #endif
 	return sampler;
+}
+
+RISampler createSampler( RIDevice& device, bool linear, bool repeat ){
+	SamplerDesc desc;
+	desc.linear = linear;
+	desc.repeat = repeat;
+	return createSampler( device, desc );
 }
 }

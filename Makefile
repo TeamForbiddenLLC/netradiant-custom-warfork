@@ -737,6 +737,36 @@ $(INSTALLDIR)/ui-demo.$(EXE): \
 	libui.$(A) \
 	libri.$(A) \
 
+# drawing interface of the editor on RI: 'make gfx-test' runs its tests, GFX_TEST_OUTPUT is a directory for images
+libgfx.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers
+libgfx.$(A): \
+	libs/gfx/draw_ri.o \
+
+GFX_SHADERS        := draw draw_occlusion draw_occlusion_ms draw_program draw_copy draw_copy_ms
+$(INSTALLDIR)/shaders/draw.3d.$(RI_SHADER_EXT): \
+	SHADER_ENTRIES := vertex:vsTriangle,vertex:vsLine,vertex:vsPoint,fragment:psTriangle,fragment:psTriangleDiscard,fragment:psLine,fragment:psLineDiscard,fragment:psPoint
+$(INSTALLDIR)/shaders/draw_occlusion%: SHADER_ENTRIES := vertex:vsOcclusionPoint,fragment:psPoint
+$(INSTALLDIR)/shaders/draw_program%: SHADER_ENTRIES := vertex:vsDepthFill,vertex:vsBump,vertex:vsSkybox,fragment:psDepthFill,fragment:psBump,fragment:psSkybox
+$(INSTALLDIR)/shaders/draw_copy%: SHADER_ENTRIES := vertex:vsMain,fragment:psMain
+$(INSTALLDIR)/shaders/%.3d.$(RI_SHADER_EXT): libs/gfx/shaders/%.3d.slang $(wildcard libs/gfx/shaders/draw*.slang) libs/ri/compile-shader.sh
+	SLANGC="$(SLANGC)" $(SH) libs/ri/compile-shader.sh $(RI_SHADER_TARGET) $< $(basename $@) $(SHADER_ENTRIES)
+
+.PHONY: gfx-data
+gfx-data: $(GFX_SHADERS:%=$(INSTALLDIR)/shaders/%.3d.$(RI_SHADER_EXT))
+	$(CP_R) setup/data/tools/fonts $(INSTALLDIR)/
+
+$(INSTALLDIR)/gfx-test.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_RI) -Wno-missing-field-initializers
+$(INSTALLDIR)/gfx-test.$(EXE): LIBS_EXTRA := $(LIBS_RI)
+$(INSTALLDIR)/gfx-test.$(EXE): \
+	libs/gfx/test/test.o \
+	libgfx.$(A) \
+	libui.$(A) \
+	libri.$(A) \
+
+.PHONY: gfx-test
+gfx-test: $(INSTALLDIR)/gfx-test.$(EXE) gfx-data
+	$(INSTALLDIR)/gfx-test.$(EXE) $(INSTALLDIR)/ $(GFX_TEST_OUTPUT)
+
 .PHONY: ui-test ui-demo
 ui-test: $(INSTALLDIR)/ui-test.$(EXE) ui-data
 	$(INSTALLDIR)/ui-test.$(EXE) $(INSTALLDIR)/ $(UI_TEST_OUTPUT)
