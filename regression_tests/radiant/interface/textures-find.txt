@@ -1,0 +1,41 @@
+# find and replace: a clicked texture goes to the active field. Needs WARFORK_DATA
+window 1600 1000
+press double billboard
+command UnSelectSelection
+press texbro_find-replace.png
+expect Find / Replace Texture(s)
+# completion, in the field for replacing and in the one for finding
+press Empty = search mode
+type bigbill4
+expect billboard/bigbill4
+grab completion main
+press billboard/bigbill4
+press billboard/bigbill4
+key Shift+Tab
+type wall_2b
+expect blx_grey/blx_grey_wall_2b
+press blx_grey/blx_grey_wall_2b
+press Apply
+save replaced.map
+command ShowInUse
+expect textures/billboard/bigbill4
+expect-not textures/billboard/bigbill1
+command Undo
+expect-not textures/billboard/bigbill4
+command Redo
+command ShowInUse
+save redone.map
+# clicks replace the text that is being edited, which is not the shader in the status bar
+press blx_grey/blx_grey_wall_2b
+wait 600
+press textures/billboard/bigbill1
+expect billboard/bigbill1
+grab filled main
+expect-not blx_grey/blx_grey_wall_2b
+press Within selected brushes only
+key Escape
+expect-not Within selected brushes only
+command FindReplaceTextures
+expect Within selected brushes only
+press Close
+expect-not Within selected brushes only

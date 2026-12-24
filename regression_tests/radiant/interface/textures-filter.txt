@@ -1,0 +1,31 @@
+# name filter, which has the keyboard while the mouse is over it. Needs WARFORK_DATA
+window 1600 1000
+press double billboard
+press search.png
+expect search_from_start.png
+press search_from_start.png
+expect search.png
+type ver
+expect textures/billboard/ver1
+expect textures/billboard/bigver1
+expect-not textures/billboard/bigbill1
+grab filtered main
+press search.png
+expect textures/billboard/ver1
+expect-not textures/billboard/bigver1
+# Escape clears it
+key Escape
+expect textures/billboard/bigbill1
+type big
+expect-not textures/billboard/ver1
+press :close
+expect textures/billboard/ver1
+# shortcuts work again when the mouse is elsewhere
+type big
+cam move .5 .5
+key U
+expect-not textures/billboard/bigbill1
+key U
+expect textures/billboard/bigbill1
+key U
+expect-not textures/billboard/bigbill1

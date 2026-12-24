@@ -1,0 +1,67 @@
+# tags are given to the selected texture. Needs WARFORK_DATA
+window 1600 1000
+press double billboard
+expect-not Tags
+press texbro_view.png
+press Tags GUI
+press Tags
+command TagAdd
+type apple
+key Return
+expect apple
+expect-not NewTag
+# a name that is taken is refused
+command TagAdd
+type apple
+key Return
+expect NewTag
+# rename by the menu
+press right NewTag
+press Rename tag
+type pear
+key Escape
+expect NewTag
+press right NewTag
+press Rename tag
+type pear
+key Return
+expect-not NewTag
+# assign with the check box of the current row
+press textures/billboard/bigbill1
+expect-not :check
+press pear
+key Space
+expect :check
+wait 600
+press textures/billboard/bigbill2
+expect-not :check
+press apple
+key Space
+expect :check
+command TagCopy
+wait 600
+press textures/billboard/bigbill1
+command TagPaste
+grab assigned main
+# search
+wait 600
+press double apple
+expect textures/billboard/bigbill1
+expect textures/billboard/bigbill2
+expect-not textures/billboard/bigbill4
+press apple
+press ctrl pear
+command TagSearch
+expect textures/billboard/bigbill1
+expect-not textures/billboard/bigbill2
+grab search main
+# scripts answer the question of deletion with no
+press pear
+command TagDelete
+expect pear
+wait 600
+press double apple
+expect textures/billboard/bigbill2
+command TagsToggleGui
+expect-not Tags
+expect billboard

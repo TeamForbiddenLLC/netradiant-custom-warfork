@@ -1,0 +1,25 @@
+# the texture browser. For something to be seen: RADIANT_ARGS="-warfork.game-LoadShaders 1", which loads the common textures
+window 1600 1000
+wait 1000
+grab common main
+command FixedSize
+grab original main
+command FixedSize
+command EnableAlpha
+grab alpha main
+command EnableAlpha
+command ToggleShowShaders
+grab no-shaders main
+command ToggleShowShaders
+command ShowInUse
+grab in-use main
+command ShowInUse
+command FilterNotex
+grab no-notex main
+command FilterNotex
+command ShowAllTextures
+grab all main
+command ShowAllTextures
+grab all2 main
+command TagsToggleGui
+grab tags main

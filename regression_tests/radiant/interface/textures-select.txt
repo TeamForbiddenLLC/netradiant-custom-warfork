@@ -1,0 +1,25 @@
+# a picked texture scrolls into place, a double click shows its directory. Needs WARFORK_DATA
+window 1200 800
+camera -300 -420 260 -25 50
+# the textures of the map are shown at first
+press double textures/blx_grey/blx_grey_wall_2b
+wait 600
+cam move .5 1.3
+cam wheel 0 20
+expect-not textures/blx_grey/blx_grey_wall_2b
+camclick .4 .6 middle
+expect blx_grey/blx_grey_wall_2b W:
+expect textures/blx_grey/blx_grey_wall_2b
+grab picked main
+press right textures/blx_grey/blx_grey_wall_2b
+press -> common/
+expect-not textures/blx_grey/blx_grey_wall_2b
+command ShowAllTextures
+expect textures/blx_grey/blx_grey_wall_2b
+wait 600
+press double textures/blx_grey/blx_grey_wall_2b
+wait 100
+expect-not textures/common/caulk
+expect textures/blx_grey/blx_grey_wall_2b
+command RefreshShaders
+expect textures/blx_grey/blx_grey_wall_2b

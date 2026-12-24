@@ -888,14 +888,15 @@ void TextureBrowser_ViewShader( TextureBrowser& textureBrowser, Modifiers modifi
    ============================================================================
  */
 
-/// \brief Cuts what would cover the name of the next texture.
+/// \brief Cuts what would cover the name of the next texture. The end is kept, as names in a directory often begin alike.
 static std::string text_shortened( const char* text, int width ){
-	std::string shortened( text );
-	if ( GlobalDraw().textWidth( text ) > width ) {
-		while ( !shortened.empty() && GlobalDraw().textWidth( ( shortened + "..." ).c_str() ) > width )
-			shortened.pop_back();
-		shortened += "...";
+	if ( GlobalDraw().textWidth( text ) <= width ) {
+		return text;
 	}
+	std::string shortened;
+	do {
+		shortened = std::string( "..." ) + ++text;
+	} while ( *text != '\0' && GlobalDraw().textWidth( shortened.c_str() ) > width );
 	return shortened;
 }
 
@@ -1779,6 +1780,10 @@ class TextureBrowserPanel final : public Panel
 			else if( mu.focus == id )
 				mu_set_focus( &mu, 0 );
 		}
+		else if( hovered && mu.mouse_down == 0 && mu.focus == 0 ){ // again after a click on its buttons
+			entered = true;
+			mu_set_focus( &mu, id );
+		}
 		ui.drawRect( rect, ui.theme().field );
 		mu_layout_set_next( &mu, ui::cutLeft( rect, rect.h ), 0 );
 		if( ui::iconButton( ui, g_TextureBrowser_filter_searchFromStart ? "search_from_start.png" : "search.png", "toggle match mode ( start / any position )" ) )
@@ -1789,6 +1794,8 @@ class TextureBrowserPanel final : public Panel
 			if( ui::iconButton( ui, ":close", "Clear" ) ){
 				texBro.m_filter_string.clear();
 				changed = true;
+				if( ui.field.id == id ) // it would write its text back
+					ui.field.id = 0;
 			}
 		}
 		if( mu.focus == id && ui.keyPressed( { ui::KeyEscape } ) ){

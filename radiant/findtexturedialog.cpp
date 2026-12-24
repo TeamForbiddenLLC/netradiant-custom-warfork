@@ -29,6 +29,7 @@
 
 #include "debugging/debugging.h"
 
+#include "shell/shell.h"
 #include "stream/stringstream.h"
 #include "os/path.h"
 
@@ -44,6 +45,7 @@ class FindTextureDialog final : public ToolWindow
 {
 	void build( ui::Ui& ui, const ui::Rect& rect ) override;
 	void apply();
+	ui::Id m_editing{}; // field that has the keyboard
 public:
 	bool m_bSelectedOnly{};
 	std::string m_strFind;
@@ -81,8 +83,10 @@ void FindTextureDialog::build( ui::Ui& ui, const ui::Rect& rect ){
 		ui::textField( ui, name, value, options );
 		if ( ui.field.id == ui.id( name ) ) {
 			g_bFindActive = findActive;
+			m_editing = ui.field.id;
 		}
 	};
+	m_editing = 0;
 	entry( "Find:", m_strFind, "", true );
 	entry( "Replace:", m_strReplace, "Empty = search mode", false );
 	ui::Rect row = ui::cutTop( form, ui.rowHeight() );
@@ -103,6 +107,10 @@ void FindTextureDialog::build( ui::Ui& ui, const ui::Rect& rect ){
 
 void FindTextureDialog::updateTextures( const char* name ){
 	if ( shown() ) {
+		ui::Ui& ui = shell::globalShell().ui();
+		if ( m_editing != 0 && ui.field.id == m_editing ) { // it would write its text back
+			ui.field.id = 0;
+		}
 		( g_bFindActive ? m_strFind : m_strReplace ) = name + strlen( "textures/" );
 	}
 }

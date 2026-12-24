@@ -1,0 +1,22 @@
+# pages of the textures. Needs WARFORK_DATA
+window 1200 800
+press double textures/blx_grey/blx_grey_wall_2b
+command Preferences
+press Texture Browser
+expect Texture Thumbnail Scale
+expect Thumbnails Min Size
+expect Hide nonShaders in common/ folder
+grab browser main
+press 160
+key Ctrl+A
+type 480
+press OK
+# three times larger ones do not fit
+expect-not textures/blx_grey/blx_grey_wall_1a
+command Preferences
+press Texture Browser
+expect 480
+press Textures
+expect Hardware Texture Compression
+grab textures main
+press Cancel
