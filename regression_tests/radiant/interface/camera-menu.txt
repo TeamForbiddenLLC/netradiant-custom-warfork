@@ -1,0 +1,23 @@
+window 1200 800
+wait 100
+# a held click opens the context menu
+expect-not New Entity
+cam move 0.3 0.4
+cam down 0.3 0.4 right
+wait 400
+cam up 0.3 0.4 right
+wait 20
+expect New Entity
+key Escape
+expect-not New Entity
+# also from freelook, which it ends
+camclick 0.3 0.4 right
+cam down 0.3 0.4 right
+wait 400
+cam up 0.3 0.4 right
+wait 20
+expect New Entity
+key Escape
+camera 0 0 100 0 90
+key Up
+cam expect 0 32 100 0 90

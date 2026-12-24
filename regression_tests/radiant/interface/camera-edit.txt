@@ -1,0 +1,52 @@
+window 1200 800
+views 1388 920 926 1398
+camera -300 -420 260 -25 50
+view XY 0 0 0 1.2
+wait 300
+# select the wall, and stretch its texture
+cam move 0.25 0.35
+camclick 0.25 0.35 shift
+grab wall camera
+command FitTexture
+command TexScaleUp
+save fitted.map
+command UnSelectSelection
+# copy the texture, and paint it over the floor and the box
+camclick 0.25 0.35 middle
+cam move 0.25 0.6 ctrl
+cam down 0.25 0.6 middle ctrl
+cam move 0.35 0.6 ctrl
+cam move 0.45 0.55 ctrl
+cam move 0.48 0.5 ctrl
+cam up 0.48 0.5 middle ctrl
+grab painted camera
+save painted.map
+command Undo
+save unpainted.map
+# rectangle with the right button and shift
+cam move 0.05 0.05 shift
+cam down 0.05 0.05 right shift
+cam move 0.4 0.4 shift
+cam move 0.6 0.62 shift
+grab rectangle camera
+cam up 0.6 0.62 right shift
+grab rectangle-selected camera
+command UnSelectSelection
+# drag a box with the manipulator
+camclick 0.465 0.49 shift
+grab box camera
+cam move 0.465 0.49
+cam down 0.465 0.49
+cam move 0.5 0.5
+cam move 0.55 0.5
+cam up 0.55 0.5
+grab dragged camera
+save dragged.map
+# freelook selects what is in the center
+command UnSelectSelection
+camera -300 -420 260 -25 50
+camclick 0.5 0.5 right
+cam down 0 0 shift
+cam up 0 0 shift
+grab freelook-selected camera
+save freelook-selected.map

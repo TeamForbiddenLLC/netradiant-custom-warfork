@@ -1,0 +1,79 @@
+window 1200 800
+wait 100
+camera 0 0 100 0 90
+# a click starts and ends it
+cam expect 0 0 100 0 90
+camclick 0.3 0.4 right
+cam look 10 0
+cam expect 0 0 100 0 89
+cam look 0 20
+cam look 20 -40
+cam expect 0 0 100 2 87
+grab frozen main
+# strafing with modifiers, mode "Both"
+camera 0 0 100 0 90
+cam look 10 0 ctrl
+cam expect 10 0 100 0 90
+cam look 0 10 ctrl
+cam expect 10 0 90 0 90
+cam look 0 10 shift
+cam expect 10 -10 90 0 90
+cam look 5 5 shift
+cam expect 15 -15 90 0 90
+# the wheel moves along the view, also if the system scrolls sideways
+cam wheel 0 1
+cam expect 15 85 90 0 90
+cam wheel 0 -0.1
+cam expect 15 -15 90 0 90
+cam wheel -1 0 shift
+cam expect 15 85 90 0 90
+cam wheel 1 0 shift
+cam expect 15 -15 90 0 90
+# keys move only until they are released
+cam keydown W
+wait 200
+cam keyup W
+cam expect-moved 15 -15 90 60 50
+camera 0 0 100 0 90
+wait 100
+cam expect 0 0 100 0 90
+# Escape does what its shortcut says, and freelook stays
+key Escape
+cam look 10 0
+cam expect 0 0 100 0 89
+camclick 0.5 0.5 right
+wait 20
+cam expect-idle 300
+# discrete movement is back
+camera 0 0 100 0 90
+key Up
+cam expect 0 32 100 0 90
+key D
+cam expect 32 32 100 0 90
+key Left
+cam expect 32 32 100 0 112.5
+
+# holding the button: freelook ends with the release
+camera 0 0 100 0 90
+cam move 0.3 0.4
+cam down 0.3 0.4 right
+cam move 0.31 0.4 right
+# with the right button it strafes
+cam look 10 0
+cam expect 10 0 100 0 90
+wait 350
+cam up 0.3 0.4 right
+wait 20
+key Up
+cam expect 10 32 100 0 90
+
+# orbit around the point below the mouse
+camera 0 -200 100 0 90
+cam move 0.5 0.5
+cam down 0.5 0.5 right alt
+cam move 0.52 0.5 alt
+cam look 100 0 alt
+grab orbit camera
+cam wheel 0 1 alt
+cam up 0.5 0.5 right alt
+grab orbit-end camera

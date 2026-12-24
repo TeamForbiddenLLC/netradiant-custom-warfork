@@ -1,5 +1,6 @@
 #include "viewwidget.h"
 
+#include "gtkutil/accelerator.h"
 #include "gtkutil/cursor.h"
 #include "mainframe.h"
 #include "windowobservers.h"
@@ -108,6 +109,13 @@ void ViewWidget::build( ui::Ui& ui, const ui::Rect& rect ){
 		} );
 	};
 	const ui::ViewInput input = ui::viewport( ui, m_name, rect, m_texture );
+	const auto handled = [&]{
+		ui.post( [this, alive = m_alive]{
+			if ( *alive ) {
+				eventsHandled();
+			}
+		} );
+	};
 	const bool wasHovered = std::exchange( m_hovered, input.hovered && ( frozen == nullptr || frozen->view() == this ) );
 	if ( frozen != nullptr ) {
 		if ( frozen->view() == this ) { // gets everything, wherever the mouse is
@@ -121,11 +129,28 @@ void ViewWidget::build( ui::Ui& ui, const ui::Rect& rect ){
 						handle( event );
 					}
 				}
+			if ( !input.events.empty() || !ui.events().empty() ) {
+				handled();
+			}
+			const mu_Id focus = ui.mu().focus;
+			if ( ui.popupOpen() || ( focus != 0 && !input.captured && ui.keyboardClaimed() ) ) {
+				ui.post( focusLost );
+			}
 		}
 		return;
 	}
 	for ( const ui::Event& event : input.events )
 		handle( event );
+	if ( !input.events.empty() ) {
+		handled();
+	}
+	if ( m_buttons != 0 && !input.captured && !ui.modal() ) { // a dialog or another window has got the release
+		ui.post( [this, alive = m_alive]{
+			if ( *alive && FreezePointer::active() == nullptr ) {
+				releaseButtons();
+			}
+		} );
+	}
 	if ( wasHovered && !m_hovered ) {
 		ui.post( [this, alive = m_alive]{
 			if ( *alive ) {
@@ -170,11 +195,21 @@ void ViewWidget::dispatch( const ui::Event& event ){
 		break;
 	case ui::Event::Wheel:
 		setFocus();
-		wheel( WheelEvent( event.x, event.y, m_buttons, modifiers, event.wheel ) );
+		shell::globalShell().activate();
+		wheel( WheelEvent( event.x, event.y, m_buttons, modifiers,
+		                   wheelSideways() && std::abs( event.wheelX ) >= std::abs( event.wheel ) ? -event.wheelX : event.wheel ) );
 		break;
 	default:
 		break;
 	}
+}
+
+void ViewWidget::releaseButtons(){
+	for ( const MouseButton button : { MouseButton::Left, MouseButton::Right, MouseButton::Middle } )
+		if ( m_buttons & uint8_t( button ) ) {
+			m_buttons &= ~uint8_t( button );
+			mouseRelease( MouseEvent( mouseX(), mouseY(), button, m_buttons, modifiers_for_event( shell::globalShell().ui().modifiers() ) ) );
+		}
 }
 
 void ViewWidget::render( RICmd& cmd ){
@@ -194,6 +229,17 @@ void ViewWidget::renderAll( RICmd& cmd ){
 			if ( view->m_builtFrame == g_frame && view->m_view && ( view->m_paint || view->m_overlay ) ) {
 				view->render( cmd );
 			}
+	}
+	ui::Ui& ui = shell::globalShell().ui();
+	static size_t s_modalDepth;
+	if ( std::exchange( s_modalDepth, ui.modalDepth() ) < ui.modalDepth() ) { // the dialog gets the releases of keys
+		ui.post( []{
+			GlobalPressedKeys_releaseAll();
+			focusLost();
+		} );
+	}
+	else if ( const FreezePointer* frozen = FreezePointer::active(); frozen != nullptr && static_cast<const ViewWidget*>( frozen->view() )->m_builtFrame != g_frame ) {
+		ui.post( focusLost );
 	}
 	++g_frame;
 }

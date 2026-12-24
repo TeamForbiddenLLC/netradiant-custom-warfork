@@ -1,0 +1,19 @@
+# the 2D view is right of the camera view, so its places are more than 1 here
+window 1200 800
+views 1388 920 926 1398
+view XY 0 0 0 1.2
+wait 100
+cam move 1.05 0.3
+cam down 1.05 0.3
+cam move 1.1 0.35
+cam move 1.15 0.4
+cam focus-lost
+wait 20
+cam move 1.3 0.6
+cam move 1.4 0.7
+cam up 1.4 0.7
+command UnSelectSelection
+save focus-lost.map
+# the next drag works
+drag -200 100 -120 180
+save next.map

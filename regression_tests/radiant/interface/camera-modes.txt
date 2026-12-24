@@ -1,0 +1,29 @@
+window 1200 800
+views 1388 920 926 1398
+camera -300 -420 260 -25 50
+wait 300
+command ToggleCubicClip
+command CubicClipZoomIn
+command CubicClipZoomIn
+command CubicClipZoomIn
+grab clipped camera
+command ToggleCubicClip
+command ShowStats
+grab stats camera
+command ShowStats
+click -32 -32 shift
+command ShowWorkzone3d
+grab no-workzone camera
+command ShowSize3d
+grab no-size camera
+command ShowWorkzone3d
+command ShowSize3d
+command UnSelectSelection
+# an unusual size, and back
+views 921 333 926 1398
+grab small camera
+views 1388 920 926 1398
+grab textured camera
+# the layout with everything
+grab main
+cam expect-idle 1000
