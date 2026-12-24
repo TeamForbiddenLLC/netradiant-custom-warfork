@@ -1022,6 +1022,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/brush_primit.o \
 	radiant/brushtokens.o \
 	radiant/brushxml.o \
+	radiant/build.o \
 	radiant/camwindow.o \
 	radiant/clippertool.o \
 	radiant/colors.o \
@@ -1043,6 +1044,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/filters.o \
 	radiant/grid.o \
 	radiant/groupdialog.o \
+	radiant/gtkdlgs.o \
 	radiant/gtkmisc.o \
 	radiant/help.o \
 	radiant/image.o \

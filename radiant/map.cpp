@@ -21,7 +21,6 @@
 
 #include "map.h"
 
-#include "unported.h"
 
 #include "debugging/debugging.h"
 
@@ -972,8 +971,69 @@ void Scene_CountStuff( int& ents_ingame, int& groupents, int& groupents_ingame )
 	GlobalSceneGraph().traverse( CountStuffWalker( ents_ingame, groupents, groupents_ingame ) );
 }
 
+#include "dialog.h"
+#include "gtkdlgs.h"
+
 void DoMapInfo(){
-	Unported_show( "Map Info" );
+	std::vector<std::pair<CopiedString, std::size_t>> breakdown;
+	{
+		EntityBreakdown entitymap;
+		Scene_EntityBreakdown( entitymap );
+		breakdown.assign( entitymap.begin(), entitymap.end() );
+	}
+
+	int n_ents_ingame = 0;
+	int n_groupents = 0;
+	int n_groupents_ingame = 0;
+	Scene_CountStuff( n_ents_ingame, n_groupents, n_groupents_ingame );
+
+	ui::Column columns[] = { { "Entity", 250 }, { "Count", 90 } };
+	int sorted = 0, selected = -1;
+	bool descending = false;
+	const auto sort = [&]{
+		const auto less = [&]( const auto& a, const auto& b ){
+			return sorted == 0 ? string_less( a.first.c_str(), b.first.c_str() ) : a.second < b.second;
+		};
+		std::ranges::stable_sort( breakdown, [&]( const auto& a, const auto& b ){ return descending ? less( b, a ) : less( a, b ); } );
+	};
+	sort();
+
+	ButtonDialog_run( "Map Info", 380, 13, c_buttonsClose, [&]( ui::Ui& ui ){
+		const auto count = [&ui]( const char* name, std::size_t number ){
+			ui::label( ui, name );
+			ui.drawText( ui::next( ui ), std::to_string( number ), ui.theme().accent );
+		};
+		ui::row( ui, { ui.px( 106 ), ui.px( 54 ), ui.px( 146 ), -1 } );
+		count( "Total Brushes:", g_brushCount.get() );
+		count( "Ingame Entities:", n_ents_ingame );
+		count( "Total Patches:", g_patchCount.get() );
+		count( "Group Entities:", n_groupents );
+		count( "Total Entities:", g_entityCount.get() );
+		count( "Ingame Group Entities:", n_groupents_ingame );
+		ui::row( ui, { -1 } );
+		ui::label( ui, "*** Entity breakdown ***", MU_OPT_ALIGNCENTER );
+		ui::row( ui, { -1 }, -1 );
+		const ui::Rect rect = ui::next( ui );
+		// a click on the title of the sorted column turns the order around
+		if( ui.mu().mouse_pressed == ui::MouseLeft && ui.mouseY() >= rect.y && ui.mouseY() < rect.y + ui.rowHeight() ){
+			const int border = rect.x + ui.px( columns[0].width );
+			const int grip = ui.px( 5 ); // changes the width
+			const int x = ui.mouseX();
+			if( sorted == 0 ? x >= rect.x && x < border - grip : x > border + grip && x < border + ui.px( columns[1].width ) - grip ){
+				descending = !descending;
+				sort();
+			}
+		}
+		const int before = sorted;
+		ui::table( ui, "!entities", rect, columns, int( breakdown.size() ), selected, [&]( int row, int column ){
+			return column == 0 ? std::string( breakdown[row].first.c_str() ) : std::to_string( breakdown[row].second );
+		}, &sorted );
+		if( sorted != before ){
+			descending = false;
+			sort();
+			ui.requestRedraw();
+		}
+	} );
 }
 
 
@@ -2896,7 +2956,18 @@ static void GetSelectionIndex( int *ent, int *brush ){
 }
 
 void DoFind(){
-	Unported_show( "Find Entity/Brush" );
+	int ent, br;
+	GetSelectionIndex( &ent, &br );
+	double entity = ent, brush = br;
+
+	const bool accepted = ButtonDialog_run( "Find Entity/Brush", 280, 2, c_buttonsFindClose, [&]( ui::Ui& ui ){
+		DialogSpinner_build( ui, "Entity number", entity, { .min = 0, .max = 999999, .step = 1 } );
+		DialogSpinner_build( ui, "Brush number", brush, { .min = 0, .max = 999999, .step = 1 } );
+	} ) == 0;
+
+	if ( accepted ) {
+		SelectBrush( int( entity ), int( brush ) );
+	}
 }
 
 

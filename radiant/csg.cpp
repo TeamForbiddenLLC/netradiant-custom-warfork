@@ -21,8 +21,6 @@
 
 #include "csg.h"
 
-#include "unported.h"
-
 #include "debugging/debugging.h"
 
 #include <list>
@@ -1358,6 +1356,8 @@ void CSG_DeleteComponents(){
 #include "mainframe.h"
 #include "xywindow.h"
 #include "camwindow.h"
+#include "dialog.h"
+#include "panel.h"
 
 
 class BrushFaceOffset {
@@ -1394,8 +1394,148 @@ void CSG_MakeRoom(){
 	SceneChangeNotify();
 }
 
+class CSGToolDialog final : public ToolWindow
+{
+	double m_thickness{ 16 }, m_step{ 16 };
+	enum { MinusFaces, PlusFaces, Projection, Camera };
+	int m_exclude{ MinusFaces };
+	bool m_caulk{ true }, m_removeInner{ true };
+	double m_pressedThickness{};
+	bool m_labelPressed{};
+
+	HollowSettings getSettings() const {
+		HollowSettings settings;
+
+		settings.m_offset = m_thickness;
+		if( m_exclude == Projection ){
+			settings.m_excludeByAxis = true;
+			settings.m_exclusionAxis = g_vector3_axes[GlobalXYWnd_getCurrentViewType()];
+		}
+		else if( m_exclude == Camera ){
+			settings.m_excludeByAxis = true;
+			settings.m_exclusionAxis = Camera_getViewVector( *g_pParentWnd->GetCamWnd() );
+		}
+		else{ // either + or - faces
+			settings.m_excludeByAxis = false;
+			settings.m_excludeSelectedFaces = m_exclude == MinusFaces;
+		}
+		settings.m_caulk = m_caulk;
+		settings.m_removeInner = m_removeInner;
+
+		return settings;
+	}
+
+	void hollow( EHollowType type, const char* undoString ) const {
+		HollowSettings settings = getSettings();
+		settings.m_hollowType = type;
+		UndoableCommand undo( undoString );
+		GlobalSceneGraph().traverse( BrushHollowSelectedWalker( settings ) );
+		if( settings.m_removeInner ){
+			GlobalSceneGraph().traverse( BrushDeleteSelected() );
+		}
+		SceneChangeNotify();
+	}
+
+	void shrink() const {
+		HollowSettings settings = getSettings();
+		settings.m_offset *= -1;
+		UndoableCommand undo( "Shrink brush" );
+	//	Scene_forEachSelectedBrush( BrushFaceOffset( settings ) );
+		Scene_forEachVisibleBrush( GlobalSceneGraph(), BrushFaceOffset( settings ) );
+		SceneChangeNotify();
+	}
+
+	void expand() const {
+		HollowSettings settings = getSettings();
+		UndoableCommand undo( "Expand brush" );
+	//	Scene_forEachSelectedBrush( BrushFaceOffset( settings ) );
+		Scene_forEachVisibleBrush( GlobalSceneGraph(), BrushFaceOffset( settings ) );
+		SceneChangeNotify();
+	}
+
+	/// \brief A click on the label without dragging takes the grid size.
+	void buildThickness( ui::Ui& ui ){
+		ui::label( ui, "Grid->" );
+		const ui::Rect label = ui.mu().last_rect;
+		if( ui.mu().mouse_pressed == ui::MouseLeft && mu_mouse_over( &ui.mu(), label ) ){
+			m_labelPressed = true;
+			m_pressedThickness = m_thickness;
+		}
+		Spinner_build( ui, "Thickness", m_thickness, { .min = 0, .max = 9999, .decimals = 3, .step = m_step }, label );
+		if( mu_mouse_over( &ui.mu(), ui.mu().last_rect ) ){
+			ui.tooltip( "Thickness" );
+		}
+		if( m_labelPressed && ui.mu().mouse_down == 0 ){
+			m_labelPressed = false;
+			if( m_thickness == m_pressedThickness ){
+				m_thickness = m_step = GetGridSize();
+				if( ui.field.id == ui.id( "Thickness" ) ){ // still being edited
+					ui.field.edit.reset( std::to_string( m_thickness ) );
+				}
+				ui.requestRedraw();
+			}
+		}
+	}
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		ui::beginRegion( ui, "!content", rect, false );
+		ui::row( ui, { ui.px( 42 ), ui.px( 86 ), ui.px( 70 ), ui.px( 70 ), ui.px( 60 ), ui.px( 60 ), ui.px( 28 ), ui.px( 28 ) }, ui.px( 28 ) );
+		buildThickness( ui );
+		constexpr struct { const char *text, *tooltip; } c_radios[] = {
+			{ "-faces", "Exclude selected faces" },
+			{ "+faces", "Only process selected faces" },
+			{ "-proj", "Exclude faces, most orthogonal to active projection" },
+			{ "-cam", "Exclude faces, most orthogonal to camera view" },
+		};
+		for( int i = 0; i < int( std::size( c_radios ) ); ++i ){
+			ui::radio( ui, c_radios[i].text, m_exclude, i );
+			if( mu_mouse_over( &ui.mu(), ui.mu().last_rect ) ){
+				ui.tooltip( c_radios[i].tooltip );
+			}
+		}
+		if( ui::iconButton( ui, "csgtool_caulk.png", "Caulk some faces", m_caulk ) ){
+			m_caulk = !m_caulk;
+		}
+		if( ui::iconButton( ui, "csgtool_removeinner.png", "Remove inner brush", m_removeInner ) ){
+			m_removeInner = !m_removeInner;
+		}
+		ui::menuSeparator( ui );
+		// below the widgets of the first line
+		ui::row( ui, { ui.px( 42 ), ui.px( 86 ), ui.px( 70 ), ui.px( 70 ), ui.px( 60 ), ui.px( 60 ), ui.px( 42 ) }, ui.px( 42 ) );
+		const auto button = [&ui]( const char *icon, const char *tooltip ){
+			ui::Rect place = ui::next( ui );
+			place.w = place.h;
+			mu_layout_set_next( &ui.mu(), place, 0 );
+			return ui::iconButton( ui, icon, tooltip );
+		};
+		if( button( "csgtool_shrink.png", "Shrink brush" ) ){
+			ui.post( [this]{ shrink(); } );
+		}
+		if( button( "csgtool_expand.png", "Expand brush" ) ){
+			ui.post( [this]{ expand(); } );
+		}
+		ui::next( ui );
+		if( button( "csgtool_diagonal.png", "Hollow::diagonal joints" ) ){
+			ui.post( [this]{ hollow( eDiag, "brushHollow::Diag" ); } );
+		}
+		if( button( "csgtool_wrap.png", "Hollow::wrap" ) ){
+			ui.post( [this]{ hollow( eWrap, "brushHollow::Wrap" ); } );
+		}
+		if( button( "csgtool_extrude.png", "Hollow::extrude faces" ) ){
+			ui.post( [this]{ hollow( eExtrude, "brushHollow::Extrude" ); } );
+		}
+		if( button( "csgtool_pull.png", "Hollow::pull faces" ) ){
+			ui.post( [this]{ hollow( ePull, "brushHollow::Pull" ); } );
+		}
+		ui::endRegion( ui );
+	}
+public:
+	CSGToolDialog() : ToolWindow( "!csgTool", "CSG Tool", { 300, 200, 500, 124 } ){
+	}
+}
+g_csgtool_dialog;
+
 void CSG_Tool(){
-	Unported_show( "CSG Tool" );
+	g_csgtool_dialog.show();
 }
 
 #include "commands.h"

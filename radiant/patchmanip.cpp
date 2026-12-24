@@ -21,7 +21,6 @@
 
 #include "patchmanip.h"
 
-#include "unported.h"
 
 #include "debugging/debugging.h"
 
@@ -835,24 +834,110 @@ void Patch_constructMenu( Menu* menu ){
 }
 
 
+#include "dialog.h"
+#include "gtkdlgs.h"
+
 void DoNewPatchDlg( EPatchPrefab prefab, int minrows, int mincols, int defrows, int defcols, int maxrows, int maxcols ){
-	Unported_show( "Patch density" );
+	const auto sizes = []( int min, int max ){
+		std::vector<std::string> names;
+		for( int i = min; i <= 31 && ( !max || i <= max ); i += 2 ) // MAX_PATCH_SIZE is 32, so we should be able to do 31...
+			names.push_back( std::to_string( i ) );
+		return names;
+	};
+	const std::vector<std::string> widths = sizes( mincols, maxcols ), heights = sizes( minrows, maxrows );
+	int width = ( defcols - mincols ) / 2;
+	int height = ( defrows - minrows ) / 2;
+	bool redisperse = false;
+
+	const bool accepted = ButtonDialog_run( "Patch density", 250, prefab == EPatchPrefab::Plane ? 2 : 3, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		ui::row( ui, { ui.px( 60 ), -1 } );
+		ui::label( ui, "Width:" );
+		ui::combo( ui, "!width", width, widths );
+		ui::label( ui, "Height:" );
+		ui::combo( ui, "!height", height, heights );
+		if( prefab != EPatchPrefab::Plane ){
+			ui::label( ui, "" );
+			ui::checkbox( ui, "Square", redisperse );
+			if( mu_mouse_over( &ui.mu(), ui.mu().last_rect ) ){
+				ui.tooltip( "Redisperse columns & rows" );
+			}
+		}
+	} ) == 0;
+
+	if ( accepted ) {
+		const int w = width * 2 + mincols;
+		const int h = height * 2 + minrows;
+		Scene_PatchConstructPrefab( GlobalSceneGraph(), PatchCreator_getBounds(), TextureBrowser_GetSelectedShader(), prefab, GlobalXYWnd_getCurrentViewType(), w, h, redisperse );
+	}
+}
+
+/// \brief Radio buttons side by side, below the fields.
+static void buildAxes( ui::Ui& ui, std::initializer_list<const char*> names, int& axis ){
+	std::vector<int> widths( 1, ui.px( c_dialogLabelWidth ) );
+	for( const char *name : names )
+		widths.push_back( ui.font().width( name ) + ui.px( 28 ) );
+	mu_layout_row( &ui.mu(), int( widths.size() ), widths.data(), 0 );
+	ui::label( ui, "" );
+	int i = 0;
+	for( const char *name : names )
+		ui::radio( ui, name, axis, i++ );
 }
 
 void DoPatchDeformDlg(){
-	Unported_show( "Patch deform" );
+	double deform = 64;
+	int axis = 2;
+
+	const bool accepted = ButtonDialog_run( "Patch deform", 260, 2, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		DialogSpinner_build( ui, "Max deform:", deform, { .min = -9999, .max = 9999, .step = 1 } );
+		buildAxes( ui, { "X", "Y", "Z" }, axis );
+	} ) == 0;
+
+	if ( accepted ) {
+		Scene_PatchDeform( GlobalSceneGraph(), int( deform ), axis );
+	}
 }
 
 void DoCapDlg(){
-	Unported_show( "Cap" );
+	int type = 0;
+
+	const bool accepted = ButtonDialog_run( "Cap", 220, 7, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		constexpr struct { const char *icon, *label; } c_types[] = {
+			{ "cap_bevel.png", "Bevel" },
+			{ "cap_endcap.png", "Endcap" },
+			{ "cap_ibevel.png", "Inverted Bevel" },
+			{ "cap_iendcap.png", "Inverted Endcap" },
+			{ "cap_cylinder.png", "Cylinder" },
+		};
+		ui::row( ui, { ui.px( 36 ), -1 }, ui.px( 34 ) );
+		for( int i = 0; i < int( std::size( c_types ) ); ++i ){
+			ui.drawIcon( ui::next( ui ), c_types[i].icon, ui.px( 32 ) );
+			ui::radio( ui, c_types[i].label, type, i );
+		}
+	} ) == 0;
+
+	if( accepted ){
+		Scene_PatchDoCap_Selected( GlobalSceneGraph(), TextureBrowser_GetSelectedShader(), static_cast<EPatchCap>( type ) );
+	}
 }
 
 void DoPatchThickenDlg(){
-	Unported_show( "Patch thicken" );
+	const int grid = std::max( GetGridSize(), 1.f );
+	double thickness = grid;
+	int axis = 3; // 3 == Extrude along normals
+	bool seams = true;
+
+	const bool accepted = ButtonDialog_run( "Patch thicken", 330, 3, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		DialogSpinner_build( ui, "Thickness:", thickness, { .min = -9999, .max = 9999, .step = double( grid ) } );
+		buildAxes( ui, { "X", "Y", "Z", "Normal" }, axis );
+		ui::row( ui, { ui.px( c_dialogLabelWidth ), -1 } );
+		ui::label( ui, "" );
+		ui::checkbox( ui, "Side walls", seams );
+	} ) == 0;
+
+	if ( accepted ) {
+		Scene_PatchThicken( GlobalSceneGraph(), int( thickness ), seams, axis );
+	}
 }
-
-
-
 
 
 class PatchTexdefConstructor

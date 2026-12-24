@@ -1,0 +1,44 @@
+# patch dialogs: density, deform, cap, thicken; Escape and Cancel change nothing
+window 1200 800
+view XY 0 0 0 1
+click -32 -32 shift
+command SimplePatchMesh
+expect Patch density
+press Cancel
+save cancelled.map
+expect-file cancelled.map 0 patchDef2
+command SimplePatchMesh
+# the lists take Escape for themselves
+press 3
+expect 15
+key Escape
+expect Patch density
+press 3
+press 15
+key Return
+expect-not Patch density
+save patch.map
+expect-file patch.map 1 patchDef2
+expect-file patch.map 1 ( 3 15 0 0 0 )
+command Undo
+command SimplePatchMesh
+key Return
+command PatchDeform
+grab deform Patch deform
+type 20
+key Return
+save deformed.map
+command PatchThicken
+type 8
+press Z
+press OK
+save thick.map
+expect-file thick.map 6 patchDef2
+command CapCurrentCurve
+expect Inverted Endcap
+grab cap Cap
+press Cylinder
+key Escape
+expect-not Cylinder
+save same.map
+expect-file same.map 6 patchDef2
