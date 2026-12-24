@@ -419,7 +419,6 @@ binaries: \
 .PHONY: binaries-radiant-all
 binaries-radiant: \
 	binaries-radiant-modules \
-	binaries-radiant-plugins \
 	binaries-radiant-core \
 
 .PHONY: binaries-radiant-modules
@@ -438,6 +437,7 @@ binaries-radiant-modules: \
 	$(INSTALLDIR)/modules/shaders.$(DLL) \
 	$(INSTALLDIR)/modules/vfspk3.$(DLL) \
 
+# not a part of binaries-radiant until they are ported from Qt, see docs/qt-removal
 .PHONY: binaries-radiant-plugins
 binaries-radiant-plugins: \
 	$(INSTALLDIR)/plugins/bobtoolz.$(DLL) \
@@ -453,6 +453,13 @@ binaries-radiant-plugins: \
 binaries-radiant-core: \
 	$(INSTALLDIR)/radiant.$(EXE) \
 	$(INSTALLDIR)/radiant \
+	ui-data \
+	gfx-data \
+
+# runs the interface tests in the editor, without a window; EDITOR_TEST_OUTPUT gets logs and images
+.PHONY: editor-test
+editor-test: binaries-radiant
+	SCRIPTS=regression_tests/radiant/interface $(SH) regression_tests/radiant/rendering/run.sh $(INSTALLDIR) $(or $(EDITOR_TEST_OUTPUT),$(INSTALLDIR)/../editor-test-output)
 
 .PHONY: binaries-tools
 binaries-tools: \
@@ -1004,8 +1011,8 @@ libwebplib.$(A): \
 	libs/webplib/webplib.o \
 
 $(INSTALLDIR)/radiant.$(EXE): LDFLAGS_EXTRA := $(MWINDOWS)
-$(INSTALLDIR)/radiant.$(EXE): LIBS_EXTRA := $(LIBS_GL) $(LIBS_DL) $(LIBS_XML) $(LIBS_GLIB) $(LIBS_QTWIDGETS) $(LIBS_QTSVG) $(LIBS_ZLIB)
-$(INSTALLDIR)/radiant.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_GL) $(CPPFLAGS_DL) $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) $(CPPFLAGS_QTSVG) -Ilibs -Iinclude
+$(INSTALLDIR)/radiant.$(EXE): LIBS_EXTRA := $(LIBS_DL) $(LIBS_XML) $(LIBS_GLIB) $(LIBS_RI) $(LIBS_SDL) $(LIBS_ZLIB)
+$(INSTALLDIR)/radiant.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_DL) $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) $(CPPFLAGS_SDL) -Wno-missing-field-initializers
 $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/autosave.o \
 	radiant/brushmanip.o \
@@ -1015,7 +1022,6 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/brush_primit.o \
 	radiant/brushtokens.o \
 	radiant/brushxml.o \
-	radiant/build.o \
 	radiant/camwindow.o \
 	radiant/clippertool.o \
 	radiant/colors.o \
@@ -1023,14 +1029,11 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/console.o \
 	radiant/csg.o \
 	radiant/dialog.o \
-	radiant/draw_gl.o \
 	radiant/eclass_def.o \
 	radiant/eclass_doom3.o \
 	radiant/eclass_fgd.o \
 	radiant/eclass.o \
 	radiant/eclass_xml.o \
-	radiant/entityinspector.o \
-	radiant/entitylist.o \
 	radiant/entity.o \
 	radiant/environment.o \
 	radiant/error.o \
@@ -1038,25 +1041,17 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/filetypes.o \
 	radiant/filterbar.o \
 	radiant/filters.o \
-	radiant/findtexturedialog.o \
-	radiant/glwidget.o \
 	radiant/grid.o \
 	radiant/groupdialog.o \
-	radiant/gtkdlgs.o \
 	radiant/gtkmisc.o \
 	radiant/help.o \
 	radiant/image.o \
-	radiant/issuebrowser.o \
-	radiant/layerswindow.o \
 	radiant/mainframe.o \
 	radiant/main.o \
 	radiant/map.o \
-	radiant/modelwindow.o \
-	radiant/prefabwindow.o \
 	radiant/mru.o \
 	radiant/nullmodel.o \
 	radiant/parse.o \
-	radiant/patchdialog.o \
 	radiant/patchmanip.o \
 	radiant/patchmodule.o \
 	radiant/patch.o \
@@ -1071,7 +1066,6 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/preferencedictionary.o \
 	radiant/preferences.o \
 	radiant/qe3.o \
-	radiant/qgl.o \
 	radiant/referencecache.o \
 	radiant/renderer.o \
 	radiant/renderstate.o \
@@ -1089,23 +1083,27 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/server.o \
 	radiant/sockets.o \
 	radiant/stacktrace.o \
-	radiant/surfacedialog.o \
 	radiant/texmanip.o \
 	radiant/textures.o \
-	radiant/texwindow.o \
+	radiant/texturetools.o \
 	radiant/theme.o \
 	radiant/tools.o \
-	radiant/treemodel.o \
 	radiant/undo.o \
+	radiant/unported.o \
 	radiant/url.o \
 	radiant/view.o \
+	radiant/viewwidget.o \
 	radiant/watchbsp.o \
 	radiant/winding.o \
 	radiant/windowobservers.o \
 	radiant/xmlstuff.o \
 	radiant/xywindow.o \
+	libs/shell/shell.o \
 	libcommandlib.$(A) \
 	libgtkutil.$(A) \
+	libgfx.$(A) \
+	libui.$(A) \
+	libri.$(A) \
 	libl_net.$(A) \
 	libquickhull.$(A) \
 	libxmllib.$(A) \
@@ -1119,23 +1117,14 @@ libcommandlib.$(A): CPPFLAGS_EXTRA := -Ilibs
 libcommandlib.$(A): \
 	libs/commandlib.o \
 
-libgtkutil.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+libgtkutil.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) $(CPPFLAGS_SDL) -Wno-missing-field-initializers
 libgtkutil.$(A): \
 	libs/gtkutil/accelerator.o \
 	libs/gtkutil/clipboard.o \
-	libs/gtkutil/dialog.o \
-	libs/gtkutil/entry.o \
 	libs/gtkutil/filechooser.o \
-	libs/gtkutil/glfont.o \
-	libs/gtkutil/glwidget.o \
-	libs/gtkutil/guisettings.o \
-	libs/gtkutil/idledraw.o \
-	libs/gtkutil/image.o \
 	libs/gtkutil/menu.o \
 	libs/gtkutil/messagebox.o \
-	libs/gtkutil/nonmodal.o \
 	libs/gtkutil/toolbar.o \
-	libs/gtkutil/widget.o \
 	libs/gtkutil/xorrectangle.o \
 
 libxmllib.$(A): CPPFLAGS_EXTRA := $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) -Ilibs -Iinclude
@@ -1170,7 +1159,7 @@ $(INSTALLDIR)/modules/archivepak.$(DLL): \
 	plugins/archivepak/pak.o \
 	plugins/archivepak/plugin.o \
 
-$(INSTALLDIR)/modules/entity.$(DLL): CPPFLAGS_EXTRA := -Ilibs -Iinclude $(CPPFLAGS_QTGUI)
+$(INSTALLDIR)/modules/entity.$(DLL): CPPFLAGS_EXTRA := -Ilibs -Iinclude
 $(INSTALLDIR)/modules/entity.$(DLL): \
 	plugins/entity/angle.o \
 	plugins/entity/angles.o \
@@ -1248,7 +1237,7 @@ $(INSTALLDIR)/modules/assmodel.$(DLL): LDFLAGS_EXTRA := -Wl,-rpath '-Wl,$$ORIGIN
 endif
 endif
 $(INSTALLDIR)/modules/assmodel.$(DLL): LIBS_EXTRA := $(LIBS_ASSIMP)
-$(INSTALLDIR)/modules/assmodel.$(DLL): CPPFLAGS_EXTRA := -Ilibs -Iinclude $(CPPFLAGS_ASSIMP) $(CPPFLAGS_QTGUI)
+$(INSTALLDIR)/modules/assmodel.$(DLL): CPPFLAGS_EXTRA := -Ilibs -Iinclude $(CPPFLAGS_ASSIMP)
 $(INSTALLDIR)/modules/assmodel.$(DLL): \
 	plugins/assmodel/mdlimage.o \
 	plugins/assmodel/model.o \

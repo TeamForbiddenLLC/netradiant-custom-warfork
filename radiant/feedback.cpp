@@ -31,12 +31,10 @@
 
 #include "iselection.h"
 
-#include <QTreeWidget>
-#include <QHeaderView>
-#include <QVBoxLayout>
 
 #include "map.h"
 #include "mainframe.h"
+#include "unported.h"
 
 
 CDbgDlg g_DbgDlg;
@@ -219,15 +217,6 @@ void CWindingMsg::Draw2D( gfx::DrawContext& context, VIEWTYPE vt ){
 	context.state.blend = false;
 }
 
-// triggered when the user selects an entry in the feedback box
-void CDbgDlg::feedback_selection_changed( QTreeWidgetItem *current ){
-	DropHighlight();
-
-	if( current != nullptr ){
-		SetHighlight( m_clist->indexOfTopLevelItem( current ) );
-	}
-}
-
 void CDbgDlg::DropHighlight(){
 	if ( m_pHighlight != 0 ) {
 		m_pHighlight->DropHighlight();
@@ -250,45 +239,11 @@ void CDbgDlg::Init(){
 	for( auto *e : m_feedbackElements )
 		e->Release();
 	m_feedbackElements.clear();
-
-	if ( m_clist != nullptr ) {
-		m_clist->clear();
-	}
 }
 
 void CDbgDlg::Push( ISAXHandler *pHandler ){
 	// push in the list
 	m_feedbackElements.push_back( pHandler );
 
-	if ( GetWidget() == 0 ) {
-		Create( MainFrame_getWindow() );
-	}
-
-	// put stuff in the list
-	m_clist->clear();
-	for ( auto *element : m_feedbackElements )
-	{
-		auto *item = new QTreeWidgetItem( m_clist );
-		item->setText( 0, element->getName() );
-	}
-
-	ShowDlg();
-}
-
-void CDbgDlg::BuildDialog(){
-	GetWidget()->setWindowTitle( "Q3Map debug window" );
-
-	auto *tree = m_clist = new QTreeWidget;
-	( new QVBoxLayout( GetWidget() ) )->addWidget( tree );
-	tree->setColumnCount( 1 );
-	tree->setUniformRowHeights( true ); // optimization
-	tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-	tree->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents ); // scroll area will inherit column size
-	tree->header()->setStretchLastSection( false ); // non greedy column sizing
-	tree->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents ); // no text elision
-	tree->setHeaderHidden( true );
-	tree->setRootIsDecorated( false );
-	tree->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-
-	QObject::connect( tree, &QTreeWidget::currentItemChanged, [this]( QTreeWidgetItem *current ){ feedback_selection_changed( current ); } );
+	Unported_show( "Q3Map debug window" );
 }

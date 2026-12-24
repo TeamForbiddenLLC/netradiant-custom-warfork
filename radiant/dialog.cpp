@@ -28,502 +28,304 @@
 
 #include "dialog.h"
 
-#include "debugging/debugging.h"
+#include "gtkutil/filechooser.h"
+#include "os/path.h"
+#include "shell/shell.h"
 
+#include <cmath>
 
-#include "mainframe.h"
+/// \brief Calls an export callback, and passes the value to \p function.
+template<typename Value, typename Function>
+static void export_to( const Callback<void(const Callback<void(Value)>&)>& exportCallback, const Function& function ){
+	exportCallback( ConstMemberCaller<Function, void(Value), &Function::operator()>( function ) );
+}
 
-#include <cstdlib>
+void DialogForm::importData(){
+	for ( const auto& item : items )
+		item->importData( *item );
+}
 
-#include "stream/stringstream.h"
-#include "gtkutil/dialog.h"
-#include "gtkutil/image.h"
-#include "gtkutil/spinbox.h"
+void DialogForm::exportData() const {
+	for ( const auto& item : items )
+		item->exportData( *item );
+}
 
-#include "gtkmisc.h"
-
-#include <QCheckBox>
-#include "gtkutil/combobox.h"
-#include <QSlider>
-#include <QRadioButton>
-#include <QButtonGroup>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QLineEdit>
-#include <QString>
-
-
-struct DialogSliderRow
-{
-	QSlider *m_slider;
-	QHBoxLayout *m_layout;
-	DialogSliderRow( int lower, int upper, int step_increment, int page_increment ){
-		m_slider = new QSlider( Qt::Orientation::Horizontal );
-		m_slider->setRange( lower, upper );
-		m_slider->setSingleStep( step_increment );
-		m_slider->setPageStep( page_increment );
-
-		auto *label = new QLabel;
-		label->setMinimumWidth( label->fontMetrics().horizontalAdvance( QString::number( upper ) ) );
-		QObject::connect( m_slider, &QSlider::valueChanged,
-			[label]( int value ){
-				label->setText( QString::number( value ) );
+static void DialogItem_build( ui::Ui& ui, DialogItem& item ){
+	const bool enabled = item.enabled();
+	// widgets without an own disabled state work on a copy, so they show the value and don't change it
+	DialogItem copy;
+	if ( !enabled ) {
+		copy = item;
+	}
+	DialogItem& value = enabled ? item : copy;
+	const int labelWidth = ui.px( 190 );
+	const auto field = [&]( std::initializer_list<int> widths, int height = 0 ){
+		std::vector<int> all{ labelWidth };
+		all.insert( all.end(), widths );
+		mu_layout_row( &ui.mu(), int( all.size() ), all.data(), height );
+		if ( enabled ) {
+			ui::label( ui, item.name, MU_OPT_ALIGNRIGHT );
+		}
+		else{
+			ui.drawText( ui::next( ui ), item.name, ui.theme().textDisabled, MU_OPT_ALIGNRIGHT );
+		}
+	};
+	switch ( item.type )
+	{
+	case DialogItem::CheckBox:
+		field( { -1 } );
+		ui::checkbox( ui, item.text, value.checked );
+		break;
+	case DialogItem::Combo:
+		field( { -1 } );
+		ui::combo( ui, "!value", value.index, item.options );
+		break;
+	case DialogItem::Slider: {
+		field( { -1 } );
+		float number = value.number;
+		if ( ui::slider( ui, "!value", number, item.min, item.max, item.decimals == 0 ? "%.0f" : "%.1f" ) ) {
+			value.number = std::round( number / item.step ) * item.step;
+		}
+		break;
+	}
+	case DialogItem::Radio: {
+		std::vector<int> widths;
+		for ( const std::string& option : item.options )
+			widths.push_back( ui.font().width( option ) + ui.px( 34 ) );
+		widths.insert( widths.begin(), labelWidth );
+		mu_layout_row( &ui.mu(), int( widths.size() ), widths.data(), 0 );
+		ui::label( ui, item.name, MU_OPT_ALIGNRIGHT );
+		for ( size_t i = 0; i < item.options.size(); ++i )
+			ui::radio( ui, item.options[i], value.index, int( i ) );
+		break;
+	}
+	case DialogItem::RadioIcons: {
+		std::vector<int> widths( item.options.size() + 1, ui.px( 70 ) );
+		widths[0] = labelWidth;
+		mu_layout_row( &ui.mu(), int( widths.size() ), widths.data(), ui.px( 56 ) );
+		ui::label( ui, item.name, MU_OPT_ALIGNRIGHT );
+		for ( size_t i = 0; i < item.options.size(); ++i )
+		{
+			const ui::Rect rect = ui::next( ui );
+			const ui::Id id = ui.id( item.options[i] );
+			mu_update_control( &ui.mu(), id, rect, 0 );
+			if ( ui.pressed( id ) ) {
+				value.index = int( i );
+			}
+			ui.drawIcon( rect, item.options[i], ui.px( 48 ) );
+			ui.drawBox( rect, value.index == int( i ) ? ui.theme().accent : ui.theme().border );
+		}
+		break;
+	}
+	case DialogItem::Text:
+		field( { -1 } );
+		ui::textField( ui, "!value", value.string, { .enabled = enabled } );
+		break;
+	case DialogItem::Path:
+		field( { ui.px( -90 ), -1 } );
+		ui::textField( ui, "!value", value.string, { .enabled = enabled } );
+		if ( ui::button( ui, "Browse...", enabled ) ) {
+			ui.post( [&item]{
+				const std::string start = path_is_absolute( item.string.c_str() ) ? item.string : std::string();
+				if ( item.directory ) {
+					if ( const std::string folder = dir_dialog( start ); !folder.empty() ) {
+						item.string = folder;
+					}
+				}
+				else if ( const char* file = file_dialog( true, "Choose File", start.c_str() ) ) {
+					item.string = file;
+				}
 			} );
-
-		m_layout = new QHBoxLayout;
-		m_layout->addWidget( label );
-		m_layout->addWidget( m_slider );
+		}
+		break;
+	case DialogItem::Spinner:
+		field( { ui.px( 120 ) } );
+		ui::spinBox( ui, "!value", value.number, { .min = item.min, .max = item.max, .step = item.step, .decimals = item.decimals } );
+		break;
 	}
+}
 
-	DialogSliderRow( double lower, double upper, double step_increment, double page_increment ){
-		m_slider = new QSlider( Qt::Orientation::Horizontal );
-		m_slider->setRange( lower * 10, upper * 10 );
-		m_slider->setSingleStep( step_increment * 10 );
-		m_slider->setPageStep( page_increment * 10 );
-
-		auto *label = new QLabel;
-		label->setMinimumWidth( label->fontMetrics().horizontalAdvance( QString::number( upper, 'f', 1 ) ) );
-		QObject::connect( m_slider, &QSlider::valueChanged,
-			[label]( int value ){
-				label->setText( QString::number( value / 10.0, 'f', 1 ) );
-			} );
-
-		m_layout = new QHBoxLayout;
-		m_layout->addWidget( label );
-		m_layout->addWidget( m_slider );
+void DialogForm::build( ui::Ui& ui ){
+	for ( const auto& item : items )
+	{
+		const DialogItem* key = item.get(); // names may be empty or repeat
+		mu_push_id( &ui.mu(), &key, sizeof( key ) );
+		DialogItem_build( ui, *item );
+		mu_pop_id( &ui.mu() );
 	}
-};
-
-
-template<
-    typename Type_,
-    typename Other_,
-    void( *Import ) ( Type_&, Other_ ),
-    void( *Export ) ( Type_&, const Callback<void(Other_)>& )
-    >
-class ImportExport
-{
-public:
-	typedef Type_ Type;
-	typedef Other_ Other;
-
-	typedef ReferenceCaller<Type, void(Other), Import> ImportCaller;
-	typedef ReferenceCaller<Type, void(const Callback<void(Other)>&), Export> ExportCaller;
-};
-
-typedef ImportExport<bool, bool, BoolImport, BoolExport> BoolImportExport;
-typedef ImportExport<int, int, IntImport, IntExport> IntImportExport;
-typedef ImportExport<std::size_t, std::size_t, SizeImport, SizeExport> SizeImportExport;
-typedef ImportExport<float, float, FloatImport, FloatExport> FloatImportExport;
-typedef ImportExport<CopiedString, const char*, StringImport, StringExport> StringImportExport;
-
-
-
-void BoolToggleImport( QCheckBox& widget, bool value ){
-	widget.setChecked( value );
 }
-void BoolToggleExport( QCheckBox& widget, const BoolImportCallback& importCallback ){
-	importCallback( widget.isChecked() );
-}
-typedef ImportExport<QCheckBox, bool, BoolToggleImport, BoolToggleExport> BoolToggleImportExport;
-
-
-void IntRadioImport( QButtonGroup& widget, int index ){
-	widget.button( index )->setChecked( true );
-}
-void IntRadioExport( QButtonGroup& widget, const IntImportCallback& importCallback ){
-	importCallback( widget.checkedId() );
-}
-typedef ImportExport<QButtonGroup, int, IntRadioImport, IntRadioExport> IntRadioImportExport;
-
-
-void TextEntryImport( QLineEdit& widget, const char* text ){
-	widget.setText( text );
-}
-void TextEntryExport( QLineEdit& widget, const StringImportCallback& importCallback ){
-	importCallback( widget.text().toLatin1().constData() );
-}
-typedef ImportExport<QLineEdit, const char*, TextEntryImport, TextEntryExport> TextEntryImportExport;
-
-
-void FloatSpinnerImport( QDoubleSpinBox& widget, float value ){
-	widget.setValue( value );
-}
-void FloatSpinnerExport( QDoubleSpinBox& widget, const FloatImportCallback& importCallback ){
-	importCallback( widget.value() );
-}
-typedef ImportExport<QDoubleSpinBox, float, FloatSpinnerImport, FloatSpinnerExport> FloatSpinnerImportExport;
-
-
-void IntSpinnerImport( QSpinBox& widget, int value ){
-	widget.setValue( value );
-}
-void IntSpinnerExport( QSpinBox& widget, const IntImportCallback& importCallback ){
-	importCallback( widget.value() );
-}
-typedef ImportExport<QSpinBox, int, IntSpinnerImport, IntSpinnerExport> IntSpinnerImportExport;
-
-
-void IntSliderImport( QSlider& widget, int value ){
-	widget.setValue( value );
-}
-void IntSliderExport( QSlider& widget, const IntImportCallback& importCallback ){
-	importCallback( widget.value() );
-}
-typedef ImportExport<QSlider, int, IntSliderImport, IntSliderExport> IntSliderImportExport;
-
-// QSlider operates on int values only, so using 10x range for floats
-void FloatSliderImport( QSlider& widget, float value ){
-	widget.setValue( value * 10.0 );
-}
-void FloatSliderExport( QSlider& widget, const FloatImportCallback& importCallback ){
-	importCallback( widget.value() / 10.0 );
-}
-typedef ImportExport<QSlider, float, FloatSliderImport, FloatSliderExport> FloatSliderImportExport;
-
-
-void IntComboImport( QComboBox& widget, int value ){
-	widget.setCurrentIndex( value );
-}
-void IntComboExport( QComboBox& widget, const IntImportCallback& importCallback ){
-	importCallback( widget.currentIndex() );
-}
-typedef ImportExport<QComboBox, int, IntComboImport, IntComboExport> IntComboImportExport;
-
-
-template<typename FirstArgument>
-class CallbackDialogData final : public DLG_DATA
-{
-public:
-	typedef Callback<void(FirstArgument)> ImportCallback;
-	typedef Callback<void(const ImportCallback&)> ExportCallback;
-
-private:
-	ImportCallback m_importWidget;
-	ExportCallback m_exportWidget;
-	ImportCallback m_importViewer;
-	ExportCallback m_exportViewer;
-
-public:
-	CallbackDialogData( const ImportCallback& importWidget, const ExportCallback& exportWidget, const ImportCallback& importViewer, const ExportCallback& exportViewer )
-		: m_importWidget( importWidget ), m_exportWidget( exportWidget ), m_importViewer( importViewer ), m_exportViewer( exportViewer ){
-	}
-	void release() override{
-		delete this;
-	}
-	void importData() const override {
-		m_exportViewer( m_importWidget );
-	}
-	void exportData() const override {
-		m_exportWidget( m_importViewer );
-	}
-};
-
-template<typename Widget, typename Viewer>
-class AddData
-{
-	DialogDataList& m_data;
-public:
-	AddData( DialogDataList& data ) : m_data( data ){
-	}
-	void apply( typename Widget::Type& widget, typename Viewer::Type& viewer ) const {
-		m_data.push_back(
-		    new CallbackDialogData<typename Widget::Other>(
-		        typename Widget::ImportCaller( widget ),
-		        typename Widget::ExportCaller( widget ),
-		        typename Viewer::ImportCaller( viewer ),
-		        typename Viewer::ExportCaller( viewer )
-		    )
-		);
-	}
-};
-
-template<typename Widget>
-class AddCustomData
-{
-	DialogDataList& m_data;
-public:
-	AddCustomData( DialogDataList& data ) : m_data( data ){
-	}
-	void apply(
-	    typename Widget::Type& widget,
-	    const Callback<void(typename Widget::Other)>& importViewer,
-	    const Callback<void(const Callback<void(typename Widget::Other)>&)>& exportViewer
-	) const {
-		m_data.push_back(
-		    new CallbackDialogData<typename Widget::Other>(
-		        typename Widget::ImportCaller( widget ),
-		        typename Widget::ExportCaller( widget ),
-		        importViewer,
-		        exportViewer
-		    )
-		);
-	}
-};
 
 // =============================================================================
 // Dialog class
 
-Dialog::~Dialog(){
-	for ( auto *data : m_data )
+DialogForm* Dialog::addForm( const char* title ){
+	auto& form = m_forms.emplace_back( std::make_unique<DialogForm>() );
+	form->title = title;
+	return form.get();
+}
+
+void Dialog::build( ui::Ui& ui ){
+	for ( const auto& form : m_forms )
 	{
-		data->release();
+		ui::heading( ui, form->title );
+		form->build( ui );
 	}
-
-	ASSERT_MESSAGE( m_window == 0, "dialog window not destroyed" );
-}
-
-void Dialog::ShowDlg(){
-	ASSERT_MESSAGE( m_window != 0, "dialog was not constructed" );
-	importData();
-	m_window->show();
-	m_window->raise();
-	m_window->activateWindow();
-}
-
-void Dialog::HideDlg(){
-	ASSERT_MESSAGE( m_window != 0, "dialog was not constructed" );
-	exportData();
-	m_window->hide();
-}
-
-void Dialog::Create( QWidget *parent ){
-	ASSERT_MESSAGE( m_window == 0, "dialog cannot be constructed" );
-
-	m_window = new QDialog( parent, Qt::Dialog | Qt::WindowCloseButtonHint );
-	BuildDialog();
-}
-
-void Dialog::Destroy(){
-	ASSERT_MESSAGE( m_window != 0, "dialog cannot be destroyed" );
-
-	delete m_window;
-	m_window = 0;
-}
-
-
-void Dialog::AddBoolToggleData( QCheckBox& widget, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback ){
-	AddCustomData<BoolToggleImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddIntRadioData( QButtonGroup& widget, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	AddCustomData<IntRadioImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddTextEntryData( QLineEdit& widget, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
-	AddCustomData<TextEntryImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddFloatSpinnerData( QDoubleSpinBox& widget, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback ){
-	AddCustomData<FloatSpinnerImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddIntSpinnerData( QSpinBox& widget, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	AddCustomData<IntSpinnerImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddIntSliderData( QSlider& widget, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	AddCustomData<IntSliderImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddFloatSliderData( QSlider& widget, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback ){
-	AddCustomData<FloatSliderImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-void Dialog::AddIntComboData( QComboBox& widget, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	AddCustomData<IntComboImportExport>( m_data ).apply( widget, importCallback, exportCallback );
-}
-
-
-void Dialog::AddDialogData( QCheckBox& widget, bool& data ){
-	AddData<BoolToggleImportExport, BoolImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QButtonGroup& widget, int& data ){
-	AddData<IntRadioImportExport, IntImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QLineEdit& widget, CopiedString& data ){
-	AddData<TextEntryImportExport, StringImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QDoubleSpinBox& widget, float& data ){
-	AddData<FloatSpinnerImportExport, FloatImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QSpinBox& widget, int& data ){
-	AddData<IntSpinnerImportExport, IntImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QSlider& widget, int& data ){
-	AddData<IntSliderImportExport, IntImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QSlider& widget, float& data ){
-	AddData<FloatSliderImportExport, FloatImportExport>( m_data ).apply( widget, data );
-}
-void Dialog::AddDialogData( QComboBox& widget, int& data ){
-	AddData<IntComboImportExport, IntImportExport>( m_data ).apply( widget, data );
-}
-
-void Dialog::exportData(){
-	for ( const auto *data : m_data )
-	{
-		data->exportData();
+	ui::row( ui, { ui.px( -90 ), -1 } );
+	ui::label( ui, "" );
+	if ( ui::button( ui, "OK" ) ) {
+		EndModal( DialogCode::Accepted );
 	}
 }
 
-void Dialog::importData(){
-	for ( const auto *data : m_data )
-	{
-		data->importData();
+DialogCode Dialog::DoModal(){
+	Create();
+	for ( const auto& form : m_forms )
+		form->importData();
+
+	ui::Ui& ui = shell::globalShell().ui();
+	m_running = true;
+	m_code = DialogCode::Rejected;
+	ui.runModal( [&]{
+		ui::beginDialog( ui, title, width, height );
+		build( ui );
+		if ( ui.keyPressed( { ui::KeyEscape } ) ) {
+			EndModal( DialogCode::Rejected );
+		}
+		ui::endDialog( ui );
+		return m_running;
+	} );
+	const DialogCode code = m_code;
+	if ( code == DialogCode::Accepted ) {
+		for ( const auto& form : m_forms )
+			form->exportData();
 	}
+	PostModal( code );
+	return code;
 }
 
-void Dialog::EndModal( QDialog::DialogCode code ){
-	m_window->done( code );
+static DialogItem* DialogForm_add( DialogForm* form, DialogItem::Type type, const char* name ){
+	auto& item = form->items.emplace_back( std::make_unique<DialogItem>() );
+	item->type = type;
+	item->name = name;
+	return item.get();
 }
 
-QDialog::DialogCode Dialog::DoModal(){
-	importData();
-
-	PreModal();
-
-	ASSERT_NOTNULL( m_window );
-	const QDialog::DialogCode ret = static_cast<QDialog::DialogCode>( m_window->exec() );
-	if ( ret == QDialog::DialogCode::Accepted ) {
-		exportData();
-	}
-
-	m_window->hide();
-
-	PostModal( ret );
-
-	return ret;
-}
-
-
-QCheckBox* Dialog::addCheckBox( QGridLayout* grid, const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback ){
-	auto *check = new QCheckBox( flag );
-	AddBoolToggleData( *check, importCallback, exportCallback );
-	DialogGrid_packRow( grid, check, name );
-	return check;
-}
-
-QCheckBox* Dialog::addCheckBox( QGridLayout* grid, const char* name, const char* flag, bool& data ){
-	return addCheckBox( grid, name, flag, BoolImportCaller( data ), BoolExportCaller( data ) );
-}
-
-QComboBox* Dialog::addCombo( QGridLayout* grid, const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	auto *combo = new ComboBox;
-
+static DialogItem* DialogForm_addIndex( DialogForm* form, DialogItem::Type type, const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	DialogItem* item = DialogForm_add( form, type, name );
 	for ( const char *value : values )
-		combo->addItem( value );
-
-	AddIntComboData( *combo, importCallback, exportCallback );
-
-	DialogGrid_packRow( grid, combo, name );
-
-	return combo;
+		item->options.push_back( value );
+	item->importData = [exportCallback]( DialogItem& item ){
+		export_to<int>( exportCallback, [&item]( int value ){ item.index = value; } );
+	};
+	item->exportData = [importCallback]( const DialogItem& item ){ importCallback( item.index ); };
+	return item;
 }
 
-QComboBox* Dialog::addCombo( QGridLayout* grid, const char* name, int& data, StringArrayRange values ){
-	return addCombo( grid, name, values, IntImportCaller( data ), IntExportCaller( data ) );
+static DialogItem* DialogForm_addInt( DialogForm* form, DialogItem::Type type, const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	DialogItem* item = DialogForm_add( form, type, name );
+	item->min = lower;
+	item->max = upper;
+	item->importData = [exportCallback]( DialogItem& item ){
+		export_to<int>( exportCallback, [&item]( int value ){ item.number = value; } );
+	};
+	item->exportData = [importCallback]( const DialogItem& item ){ importCallback( int( std::lround( item.number ) ) ); };
+	return item;
 }
 
-void Dialog::addSlider( QGridLayout* grid, const char* name, int& data, int lower, int upper, int step_increment, int page_increment ){
-	DialogSliderRow row( lower, upper, step_increment, page_increment );
-
-	AddIntSliderData( *row.m_slider, IntImportCaller( data ), IntExportCaller( data ) );
-
-	DialogGrid_packRow( grid, row.m_layout, name );
+static DialogItem* DialogForm_addFloat( DialogForm* form, DialogItem::Type type, const char* name, double lower, double upper, int decimals, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback ){
+	DialogItem* item = DialogForm_add( form, type, name );
+	item->min = lower;
+	item->max = upper;
+	item->decimals = decimals;
+	item->importData = [exportCallback]( DialogItem& item ){
+		export_to<float>( exportCallback, [&item]( float value ){ item.number = value; } );
+	};
+	item->exportData = [importCallback]( const DialogItem& item ){ importCallback( float( item.number ) ); };
+	return item;
 }
 
-void Dialog::addSlider( QGridLayout* grid, const char* name, float& data, double lower, double upper, double step_increment, double page_increment ){
-	DialogSliderRow row( lower, upper, step_increment, page_increment );
-
-	AddFloatSliderData( *row.m_slider, FloatImportCaller( data ), FloatExportCaller( data ) );
-
-	DialogGrid_packRow( grid, row.m_layout, name );
+DialogItem* Dialog::addCheckBox( DialogForm* form, const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback ){
+	DialogItem* item = DialogForm_add( form, DialogItem::CheckBox, name );
+	item->text = flag;
+	item->importData = [exportCallback]( DialogItem& item ){
+		export_to<bool>( exportCallback, [&item]( bool value ){ item.checked = value; } );
+	};
+	item->exportData = [importCallback]( const DialogItem& item ){ importCallback( item.checked ); };
+	return item;
 }
 
-void Dialog::addRadio( QGridLayout* grid, const char* name, StringArrayRange names, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	RadioHBox radioBox = RadioHBox_new( names );
-	AddIntRadioData( *radioBox.m_radio, importCallback, exportCallback );
-
-	DialogGrid_packRow( grid, radioBox.m_hbox, name );
+DialogItem* Dialog::addCheckBox( DialogForm* form, const char* name, const char* flag, bool& data ){
+	return addCheckBox( form, name, flag, BoolImportCaller( data ), BoolExportCaller( data ) );
 }
 
-void Dialog::addRadio( QGridLayout* grid, const char* name, int& data, StringArrayRange names ){
-	addRadio( grid, name, names, IntImportCaller( data ), IntExportCaller( data ) );
+DialogItem* Dialog::addCombo( DialogForm* form, const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	return DialogForm_addIndex( form, DialogItem::Combo, name, values, importCallback, exportCallback );
 }
 
-void Dialog::addRadioIcons( QGridLayout* grid, const char* name, StringArrayRange icons, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	auto *subgrid = new QGridLayout;
-	auto *buttons = new QButtonGroup( subgrid );
-
-	for ( size_t i = 0; i < icons.size(); ++i )
-	{
-		auto *label = new QLabel;
-		auto pixmap = new_local_image( icons[i] );
-		pixmap.setDevicePixelRatio( label->devicePixelRatio() );
-		// target 0.5 of the image size; has only usecase atm
-		label->setPixmap( pixmap.scaledToHeight( pixmap.height() * label->devicePixelRatio() * pixmap.logicalDpiX() / ( 96 * 2 ), Qt::TransformationMode::SmoothTransformation ) );
-		subgrid->addWidget( label, 0, i, Qt::AlignmentFlag::AlignHCenter );
-
-		auto *button = new QRadioButton;
-		buttons->addButton( button, i ); // set ids 0+, default ones are negative
-		subgrid->addWidget( button, 1, i, Qt::AlignmentFlag::AlignHCenter );
-	}
-
-	AddIntRadioData( *buttons, importCallback, exportCallback );
-
-	DialogGrid_packRow( grid, subgrid, name );
+DialogItem* Dialog::addCombo( DialogForm* form, const char* name, int& data, StringArrayRange values ){
+	return addCombo( form, name, values, IntImportCaller( data ), IntExportCaller( data ) );
 }
 
-void Dialog::addRadioIcons( QGridLayout* grid, const char* name, int& data, StringArrayRange icons ){
-	addRadioIcons( grid, name, icons, IntImportCaller( data ), IntExportCaller( data ) );
+DialogItem* Dialog::addSlider( DialogForm* form, const char* name, int& data, int lower, int upper, int step_increment, int page_increment ){
+	DialogItem* item = DialogForm_addInt( form, DialogItem::Slider, name, lower, upper, IntImportCaller( data ), IntExportCaller( data ) );
+	item->step = step_increment;
+	return item;
 }
 
-QWidget* Dialog::addTextEntry( QGridLayout* grid, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
-	auto *entry = new QLineEdit;
-	AddTextEntryData( *entry, importCallback, exportCallback );
-
-	DialogGrid_packRow( grid, entry, name );
-	return entry;
+DialogItem* Dialog::addSlider( DialogForm* form, const char* name, float& data, double lower, double upper, double step_increment, double page_increment ){
+	DialogItem* item = DialogForm_addFloat( form, DialogItem::Slider, name, lower, upper, 1, FloatImportCaller( data ), FloatExportCaller( data ) );
+	item->step = .1; // as before, whatever the caller asks for
+	return item;
 }
 
-void Dialog::addPathEntry( QGridLayout* grid, const char* name, bool browse_directory, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
-	PathEntry pathEntry = PathEntry_new();
-
-	if( browse_directory )
-		QObject::connect( pathEntry.m_button, &QAction::triggered, [entry = pathEntry.m_entry](){ button_clicked_entry_browse_directory( entry ); } );
-	else
-		QObject::connect( pathEntry.m_button, &QAction::triggered, [entry = pathEntry.m_entry](){ button_clicked_entry_browse_file( entry ); } );
-
-	AddTextEntryData( *pathEntry.m_entry, importCallback, exportCallback );
-
-	DialogGrid_packRow( grid, pathEntry.m_entry, name );
+DialogItem* Dialog::addRadio( DialogForm* form, const char* name, StringArrayRange names, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	return DialogForm_addIndex( form, DialogItem::Radio, name, names, importCallback, exportCallback );
 }
 
-void Dialog::addPathEntry( QGridLayout* grid, const char* name, CopiedString& data, bool browse_directory ){
-	addPathEntry( grid, name, browse_directory, StringImportCallback( StringImportCaller( data ) ), StringExportCallback( StringExportCaller( data ) ) );
+DialogItem* Dialog::addRadio( DialogForm* form, const char* name, int& data, StringArrayRange names ){
+	return addRadio( form, name, names, IntImportCaller( data ), IntExportCaller( data ) );
 }
 
-QWidget* Dialog::addSpinner( QGridLayout* grid, const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
-	auto *spin = new SpinBox( lower, upper );
-	spin->setStepType( QAbstractSpinBox::StepType::AdaptiveDecimalStepType );
-	AddIntSpinnerData( *spin, importCallback, exportCallback );
-	DialogGrid_packRow( grid, spin, new SpinBoxLabel( name, spin ) );
-	return spin;
+DialogItem* Dialog::addRadioIcons( DialogForm* form, const char* name, StringArrayRange icons, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	return DialogForm_addIndex( form, DialogItem::RadioIcons, name, icons, importCallback, exportCallback );
 }
 
-QWidget* Dialog::addSpinner( QGridLayout* grid, const char* name, int& data, int lower, int upper ){
-	return addSpinner( grid, name, lower, upper, IntImportCallback( IntImportCaller( data ) ), IntExportCallback( IntExportCaller( data ) ) );
+DialogItem* Dialog::addRadioIcons( DialogForm* form, const char* name, int& data, StringArrayRange icons ){
+	return addRadioIcons( form, name, icons, IntImportCaller( data ), IntExportCaller( data ) );
 }
 
-QWidget* Dialog::addSpinner( QGridLayout* grid, const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals ){
-	auto *spin = new DoubleSpinBox( lower, upper, 0, decimals );
-	spin->setStepType( QAbstractSpinBox::StepType::AdaptiveDecimalStepType );
-	AddFloatSpinnerData( *spin, importCallback, exportCallback );
-	DialogGrid_packRow( grid, spin, new SpinBoxLabel( name, spin ) );
-	return spin;
+DialogItem* Dialog::addTextEntry( DialogForm* form, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
+	DialogItem* item = DialogForm_add( form, DialogItem::Text, name );
+	item->importData = [exportCallback]( DialogItem& item ){
+		export_to<const char*>( exportCallback, [&item]( const char* value ){ item.string = value; } );
+	};
+	item->exportData = [importCallback]( const DialogItem& item ){ importCallback( item.string.c_str() ); };
+	return item;
 }
 
-QWidget* Dialog::addSpinner( QGridLayout* grid, const char* name, float& data, double lower, double upper, int decimals ){
-	return addSpinner( grid, name, lower, upper, FloatImportCallback( FloatImportCaller( data ) ), FloatExportCallback( FloatExportCaller( data ) ), decimals );
+DialogItem* Dialog::addPathEntry( DialogForm* form, const char* name, bool browse_directory, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
+	DialogItem* item = addTextEntry( form, name, importCallback, exportCallback );
+	item->type = DialogItem::Path;
+	item->directory = browse_directory;
+	return item;
+}
+
+DialogItem* Dialog::addPathEntry( DialogForm* form, const char* name, CopiedString& data, bool browse_directory ){
+	return addPathEntry( form, name, browse_directory, StringImportCallback( StringImportCaller( data ) ), StringExportCallback( StringExportCaller( data ) ) );
+}
+
+DialogItem* Dialog::addSpinner( DialogForm* form, const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	return DialogForm_addInt( form, DialogItem::Spinner, name, lower, upper, importCallback, exportCallback );
+}
+
+DialogItem* Dialog::addSpinner( DialogForm* form, const char* name, int& data, int lower, int upper ){
+	return addSpinner( form, name, lower, upper, IntImportCallback( IntImportCaller( data ) ), IntExportCallback( IntExportCaller( data ) ) );
+}
+
+DialogItem* Dialog::addSpinner( DialogForm* form, const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals ){
+	return DialogForm_addFloat( form, DialogItem::Spinner, name, lower, upper, decimals, importCallback, exportCallback );
+}
+
+DialogItem* Dialog::addSpinner( DialogForm* form, const char* name, float& data, double lower, double upper, int decimals ){
+	return addSpinner( form, name, lower, upper, FloatImportCallback( FloatImportCaller( data ) ), FloatExportCallback( FloatExportCaller( data ) ), decimals );
 }

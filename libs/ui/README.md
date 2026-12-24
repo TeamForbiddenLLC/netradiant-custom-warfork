@@ -1,6 +1,6 @@
 # User interface
 
-Immediate mode interface on microui and RI. It is going to replace Qt; the editor does not use it yet.
+Immediate mode interface on microui and RI. It replaces Qt in the editor.
 
 - `libs/microui`: microui with small changes
 - `libs/gfx`: RI device, swapchain, frames, offscreen rendering

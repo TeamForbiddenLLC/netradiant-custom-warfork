@@ -21,7 +21,7 @@
 
 #pragma once
 
-void create_plugins_menu( class QMenuBar *menubar );
+void create_plugins_menu( class MenuBar *menubar );
 
 void PluginsMenu_populate();
 void PluginsMenu_clear();

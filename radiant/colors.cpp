@@ -63,7 +63,7 @@ class ChooseColour
 {
 	GetColourCallback m_get;
 	SetColourCallback m_set;
-	QAction *m_action = nullptr;
+	Action *m_action = nullptr;
 	const char *m_menuName;
 public:
 	const char *m_saveName;
@@ -73,13 +73,13 @@ public:
 		m_menuName ( mnemonic ),
 		m_saveName ( saveName )
 	{}
-	void create_menu_item( QMenu *menu ){
+	void create_menu_item( Menu *menu ){
 		m_action = create_menu_item_with_mnemonic( menu, m_menuName, ConstMemberCaller<ChooseColour, void(), &ChooseColour::operator()>( *this ) );
 		updateIcon();
 	}
 	void operator()() const {
 		Vector3 colour = m_get();
-		color_dialog( MainFrame_getWindow(), colour );
+		color_dialog( colour );
 		setColour( colour );
 	}
 
@@ -90,9 +90,7 @@ public:
 	}
 private:
 	void updateIcon( const Vector3& colour ) const {
-		QPixmap pixmap( QSize( 64, 64 ) ); // using larger pixmap, it gets downscaled
-		pixmap.fill( QColor::fromRgbF( colour[0], colour[1], colour[2] ) );
-		m_action->setIcon( QIcon( pixmap ) );
+		m_action->colour = 0xff000000u | uint32_t( colour[0] * 255 ) << 16 | uint32_t( colour[1] * 255 ) << 8 | uint32_t( colour[2] * 255 );
 	}
 	void updateIcon() const {
 		updateIcon( m_get() );
@@ -213,15 +211,13 @@ static void load_colors_theme( const char *filepath ){
 	}
 }
 
-void create_colours_menu( QMenu *menu ){
+void create_colours_menu( Menu *menu ){
 	menu = menu->addMenu( "Theming" );
 
-	menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 	{
-		QMenu* submenu = menu->addMenu( "Viewports Theme" );
+		Menu* submenu = menu->addMenu( "Viewports Theme" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		const auto path = StringStream( AppPath_get(), "themes/_colors/" );
 
@@ -233,8 +229,6 @@ void create_colours_menu( QMenu *menu ){
 	}
 
 	theme_construct_menu( menu );
-
-	create_menu_item_with_mnemonic( menu, "OpenGL Font...", "OpenGLFont" );
 
 	menu->addSeparator();
 

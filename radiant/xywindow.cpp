@@ -30,7 +30,6 @@
 #include "debugging/debugging.h"
 
 #include "ientity.h"
-#include "draw_gl.h"
 #include "idraw.h"
 #include "iundo.h"
 #include "iimage.h"
@@ -38,10 +37,6 @@
 #include "os/path.h"
 #include "image.h"
 #include "gtkutil/messagebox.h"
-
-#include <QOpenGLWidget>
-#include <QMouseEvent>
-#include <QTimer>
 
 #include "generic/callback.h"
 #include "string/string.h"
@@ -52,10 +47,8 @@
 #include "moduleobserver.h"
 
 #include "gtkutil/widget.h"
-#include "gtkutil/glwidget.h"
 #include "gtkutil/filechooser.h"
 #include "gtkutil/cursor.h"
-#include "gtkutil/fbo.h"
 #include "gtkmisc.h"
 #include "select.h"
 #include "brush.h"
@@ -172,56 +165,56 @@ inline unsigned int buttons_for_button_and_modifiers( ButtonIdentifier button, M
 	return buttons;
 }
 
-inline unsigned int buttons_for_event_button( QMouseEvent* event ){
+inline unsigned int buttons_for_event_button( const MouseEvent& event ){
 	unsigned int flags = 0;
 
-	switch ( event->button() )
+	switch ( event.button() )
 	{
-	case Qt::MouseButton::LeftButton: flags |= RAD_LBUTTON; break;
-	case Qt::MouseButton::MiddleButton: flags |= RAD_MBUTTON; break;
-	case Qt::MouseButton::RightButton: flags |= RAD_RBUTTON; break;
+	case MouseButton::Left: flags |= RAD_LBUTTON; break;
+	case MouseButton::Middle: flags |= RAD_MBUTTON; break;
+	case MouseButton::Right: flags |= RAD_RBUTTON; break;
 	default : break;
 	}
 
-	if ( event->modifiers() & Qt::KeyboardModifier::ControlModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Control ) ) {
 		flags |= RAD_CONTROL;
 	}
 
-	if ( event->modifiers() & Qt::KeyboardModifier::ShiftModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Shift ) ) {
 		flags |= RAD_SHIFT;
 	}
 
-	if ( event->modifiers() & Qt::KeyboardModifier::AltModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Alt ) ) {
 		flags |= RAD_ALT;
 	}
 
 	return flags;
 }
 
-inline unsigned int buttons_for_state( const QMouseEvent& event ){
+inline unsigned int buttons_for_state( const MouseEvent& event ){
 	unsigned int flags = 0;
 
-	if ( event.buttons() & Qt::MouseButton::LeftButton ) {
+	if ( event.pressed( MouseButton::Left ) ) {
 		flags |= RAD_LBUTTON;
 	}
 
-	if ( event.buttons() & Qt::MouseButton::MiddleButton ) {
+	if ( event.pressed( MouseButton::Middle ) ) {
 		flags |= RAD_MBUTTON;
 	}
 
-	if ( event.buttons() & Qt::MouseButton::RightButton ) {
+	if ( event.pressed( MouseButton::Right ) ) {
 		flags |= RAD_RBUTTON;
 	}
 
-	if ( event.modifiers() & Qt::KeyboardModifier::ControlModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Control ) ) {
 		flags |= RAD_CONTROL;
 	}
 
-	if ( event.modifiers() & Qt::KeyboardModifier::ShiftModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Shift ) ) {
 		flags |= RAD_SHIFT;
 	}
 
-	if ( event.modifiers() & Qt::KeyboardModifier::AltModifier ) {
+	if ( event.modifiers().testFlag( Modifiers::Alt ) ) {
 		flags |= RAD_ALT;
 	}
 
@@ -293,12 +286,13 @@ VIEWTYPE GlobalXYWnd_getCurrentViewType(){
 
 bool g_bCrossHairs = false;
 
-QMenu* XYWnd::m_mnuDrop = 0;
+Menu* XYWnd::m_mnuDrop = 0;
 
 
 #include "timer.h"
 static Timer g_chasemouse_timer;
-static QTimer g_chasemouse_caller;
+static XYWnd* g_chasemouse_view;
+static shell::CallbackTimer g_chasemouse_caller( []{ g_chasemouse_view->ChaseMouse(); }, 4, true ); // with 0 consumes entire thread by spamming calls
 
 void XYWnd::ChaseMouse(){
 	const float multiplier = g_chasemouse_timer.elapsed_msec() / 10.0f;
@@ -334,24 +328,23 @@ bool XYWnd::chaseMouseMotion( const int x, const int y ){
 			//globalOutputStream() << "chasemouse motion: x=" << x << " y=" << y << "... ";
 			m_chasemouse_current_x = x;
 			m_chasemouse_current_y = y;
-			if ( !g_chasemouse_caller.isActive() ) {
+			if ( !g_chasemouse_caller.active() ) {
 				//globalOutputStream() << "chasemouse timer start... ";
 				g_chasemouse_timer.start();
-				g_chasemouse_caller.disconnect(); // disconnect everything
-				g_chasemouse_caller.callOnTimeout( [this](){ ChaseMouse(); } );
-				g_chasemouse_caller.start( 4 ); // with 0 consumes entire thread by spamming calls 🤷‍♀️
+				g_chasemouse_view = this;
+				g_chasemouse_caller.start();
 			}
 			return true;
 		}
 		else
 		{
-			// if( g_chasemouse_caller.isActive() ) globalOutputStream() << "chasemouse cancel\n";
+			// if( g_chasemouse_caller.active() ) globalOutputStream() << "chasemouse cancel\n";
 			g_chasemouse_caller.stop();
 		}
 	}
 	else
 	{
-		// if( g_chasemouse_caller.isActive() ) globalOutputStream() << "chasemouse cancel\n";
+		// if( g_chasemouse_caller.active() ) globalOutputStream() << "chasemouse cancel\n";
 		g_chasemouse_caller.stop();
 	}
 	return false;
@@ -414,108 +407,77 @@ void xy_update_xor_rectangle( XYWnd& self, rect_t area ){
 }
 
 
-class XYGLWidget : public QOpenGLWidget
+class XYViewWidget final : public ViewWidget
 {
 	XYWnd& m_xywnd;
 	DeferredMotion m_deferred_motion;
-	FBO *m_fbo{};
-	qreal m_scale;
 public:
-	XYGLWidget( XYWnd& xywnd ) : QOpenGLWidget(), m_xywnd( xywnd ),
-		m_deferred_motion( [this]( const QMouseEvent& event ){
-				if ( m_xywnd.chaseMouseMotion( event.x() * m_scale, event.y() * m_scale ) ) {
+	XYViewWidget( XYWnd& xywnd ) : ViewWidget( "!xy", false ), m_xywnd( xywnd ),
+		m_deferred_motion( [this]( const MouseEvent& event ){
+				if ( m_xywnd.chaseMouseMotion( event.x(), event.y() ) ) {
 					return;
 				}
-				m_xywnd.XY_MouseMoved( event.x() * m_scale, event.y() * m_scale, buttons_for_state( event ) );
+				m_xywnd.XY_MouseMoved( event.x(), event.y(), buttons_for_state( event ) );
 			} )
 	{
-		setMouseTracking( true );
-	}
-
-	~XYGLWidget() override {
-		delete m_fbo;
-		glwidget_context_destroyed();
 	}
 
 protected:
-	void initializeGL() override
-	{
-		glwidget_context_created( *this );
+	int samples() const override {
+		return std::max( 1, g_xywindow_globals_private.m_MSAA );
 	}
-	void resizeGL( int w, int h ) override
-	{
-		m_scale = devicePixelRatioF();
-		m_xywnd.m_nWidth = float_to_integer( w * m_scale );
-		m_xywnd.m_nHeight = float_to_integer( h * m_scale );
+	void resized( int width, int height ) override {
+		m_xywnd.m_nWidth = width;
+		m_xywnd.m_nHeight = height;
 		m_xywnd.updateProjection();
 		m_xywnd.m_window_observer->onSizeChanged( m_xywnd.Width(), m_xywnd.Height() );
-
-		m_xywnd.m_drawRequired = true;
-
-		delete m_fbo;
-		m_fbo = new FBO( m_xywnd.Width(), m_xywnd.Height(), false, g_xywindow_globals_private.m_MSAA );
 	}
-	void paintGL() override
-	{
-		if( m_fbo->m_samples != g_xywindow_globals_private.m_MSAA ){
-			delete m_fbo;
-			m_fbo = new FBO( m_xywnd.Width(), m_xywnd.Height(), false, g_xywindow_globals_private.m_MSAA );
-		}
-
-		if ( Map_Valid( g_map ) && ScreenUpdates_Enabled() && m_fbo->bind() ) {
-			if( m_xywnd.m_drawRequired ){
-				m_xywnd.m_drawRequired = false;
-				GLDrawContext context( m_xywnd.Width(), m_xywnd.Height() );
-				m_xywnd.XY_Draw( context );
-			}
-			m_fbo->blit();
-			m_fbo->release();
-			GLDrawContext context( m_xywnd.Width(), m_xywnd.Height() );
-			m_xywnd.overlayDraw( context );
+	void paint( gfx::DrawContext& context ) override {
+		if ( Map_Valid( g_map ) ) {
+			m_xywnd.XY_Draw( context );
 		}
 	}
+	bool hasOverlay() const override {
+		return Map_Valid( g_map );
+	}
+	void paintOverlay( gfx::DrawContext& context ) override {
+		m_xywnd.overlayDraw( context );
+	}
 
-	void mousePressEvent( QMouseEvent *event ) override {
-		setFocus();
-
+	void mousePress( const MouseEvent& event ) override {
+		m_deferred_motion.flush();
 		if( !m_xywnd.Active() ){
 			g_pParentWnd->SetActiveXY( &m_xywnd );
 		}
 
 		m_xywnd.ButtonState_onMouseDown( buttons_for_event_button( event ) );
 
-		m_xywnd.onMouseDown( WindowVector( event->x(), event->y() ) * m_scale, button_for_button( event->button() ), modifiers_for_state( event->modifiers() ) );
+		m_xywnd.onMouseDown( WindowVector( event.x(), event.y() ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 	}
-	void mouseMoveEvent( QMouseEvent *event ) override {
+	void mouseMove( const MouseEvent& event ) override {
 		m_deferred_motion.motion( event );
 	}
-	void mouseReleaseEvent( QMouseEvent *event ) override {
-		m_xywnd.XY_MouseUp( event->x() * m_scale, event->y() * m_scale, buttons_for_event_button( event ) );
+	void mouseRelease( const MouseEvent& event ) override {
+		m_deferred_motion.flush();
+		m_xywnd.XY_MouseUp( event.x(), event.y(), buttons_for_event_button( event ) );
 
 		m_xywnd.ButtonState_onMouseUp( buttons_for_event_button( event ) );
 
-		m_xywnd.chaseMouseMotion( event->x() * m_scale, event->y() * m_scale ); /* stop chaseMouseMotion this way */
+		m_xywnd.chaseMouseMotion( event.x(), event.y() ); /* stop chaseMouseMotion this way */
 	}
-	void wheelEvent( QWheelEvent *event ) override {
-		setFocus();
-		QWidget* window = m_xywnd.m_parent != 0 ? m_xywnd.m_parent : MainFrame_getWindow();
-		if( !window->isActiveWindow() ){
-			window->activateWindow();
-			window->raise();
-		}
-
+	void wheel( const WheelEvent& event ) override {
 		if( !m_xywnd.Active() ){
 			g_pParentWnd->SetActiveXY( &m_xywnd );
 		}
-		if ( event->angleDelta().y() > 0 ) {
-			m_xywnd.ZoomInWithMouse( event->position().x() * m_scale, event->position().y() * m_scale );
+		if ( event.delta() > 0 ) {
+			m_xywnd.ZoomInWithMouse( event.x(), event.y() );
 		}
-		else if ( event->angleDelta().y() < 0 ) {
-			m_xywnd.ZoomOutWithMouse( event->position().x() * m_scale, event->position().y() * m_scale );
+		else if ( event.delta() < 0 ) {
+			m_xywnd.ZoomOutWithMouse( event.x(), event.y() );
 		}
 	}
 
-	void focusInEvent( QFocusEvent *event ) override {
+	void focusIn() override {
 		if( !m_xywnd.Active() ){
 			g_pParentWnd->SetActiveXY( &m_xywnd );
 		}
@@ -523,9 +485,7 @@ protected:
 };
 
 XYWnd::XYWnd() :
-	m_gl_widget( new XYGLWidget( *this ) ),
-	m_deferredDraw( WidgetQueueDrawCaller( *m_gl_widget ) ),
-	m_parent( 0 ),
+	m_widget( std::make_unique<XYViewWidget>( *this ) ),
 	m_window_observer( NewWindowObserver() )
 {
 	m_bActive = false;
@@ -547,12 +507,11 @@ XYWnd::XYWnd() :
 	m_entityCreate = false;
 
 	GlobalWindowObservers_add( m_window_observer );
-	GlobalWindowObservers_connectWidget( m_gl_widget );
 
 	m_window_observer->setRectangleDrawCallback( ReferenceCaller<XYWnd, void(rect_t), xy_update_xor_rectangle>( *this ) );
 	m_window_observer->setView( m_view );
 
-	Map_addValidCallback( g_map, DeferredDrawOnMapValidChangedCaller( m_deferredDraw ) ); //. correct would be m_drawRequired = true here
+	Map_addValidCallback( g_map, ReferenceCaller<XYWnd, void(), &XYWnd_Update>( *this ) );
 
 	updateProjection();
 	updateModelview();
@@ -564,6 +523,9 @@ XYWnd::XYWnd() :
 }
 
 XYWnd::~XYWnd(){
+	if ( g_chasemouse_view == this ) {
+		g_chasemouse_caller.stop();
+	}
 	onDestroyed();
 
 	m_window_observer->release();
@@ -722,75 +684,37 @@ void XYWnd::NewBrushDrag( int x, int y, bool square, bool cube ){
 
 static int g_entityCreationOffset = 0;
 
-void entitycreate_activated( const QAction *action ){
+static void entitycreate_activated( const char* name ){
 	if( g_bCamEntityMenu ){
 		const Vector3 viewvector = -Camera_getViewVector( *g_pParentWnd->GetCamWnd() );
 		const float offset_for_multiple = std::max( GetSnapGridSize(), 8.f ) * g_entityCreationOffset;
 		Vector3 point = viewvector * ( 64.f + offset_for_multiple ) + Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
 		vector3_snap( point, GetSnapGridSize() );
-		Entity_createFromSelection( action->text().toLatin1().constData(), point );
+		Entity_createFromSelection( name, point );
 	}
 	else{
-		g_pParentWnd->ActiveXY()->OnEntityCreate( action->text().toLatin1().constData() );
+		g_pParentWnd->ActiveXY()->OnEntityCreate( name );
 	}
 	++g_entityCreationOffset;
 }
 
-class EntityMenu : public QMenu
-{
-	bool m_mouse_handled{};
-	bool m_hide_menu;
-public:
-	EntityMenu( const char* name ) : QMenu( name ){
-	}
-protected:
-	void mousePressEvent( QMouseEvent *event ) override {
-		/* create entities, don't close menu */
-		if( event->button() == Qt::MouseButton::LeftButton && event->modifiers() == Qt::KeyboardModifier::ControlModifier ){
-			if( QAction *action = actionAt( event->pos() ) ){
-				if( action->menu() == nullptr ){
-					m_mouse_handled = true;
-					m_hide_menu = false;
-					entitycreate_activated( action );
-					return;
-				}
-			}
-		}
-		/* convert entities */
-		else if( event->button() == Qt::MouseButton::RightButton ){
-			if( QAction *action = actionAt( event->pos() ) ){
-				if( action->menu() == nullptr ){
-					m_mouse_handled = true;
-					m_hide_menu = ( event->modifiers() != Qt::KeyboardModifier::ControlModifier );
-					Scene_EntitySetClassname_Selected( action->text().toLatin1().constData() );
-					return;
-				}
-			}
-		}
-		m_mouse_handled = false;
-		m_hide_menu = false;
-		QMenu::mousePressEvent( event );
-	}
-	void mouseReleaseEvent( QMouseEvent *event ) override {
-		if( m_mouse_handled ){
-			m_mouse_handled = false; // reset, so releases w/o press and clicks on non functional items take standard path
-			if( m_hide_menu ){
-				XYWnd::m_mnuDrop->hide();
-			}
-			return;
-		}
-		QMenu::mouseReleaseEvent( event );
-	}
-};
+static void entityMenu_addItem( Menu* menu, const char* name ){
+	Action* action = menu->addAction( "", [name = std::string( name )]{ entitycreate_activated( name.c_str() ); } );
+	action->text = name; // not a mnemonic
+	/* create entities, don't close menu */
+	action->keepOpen = []( uint8_t modifiers ){ return modifiers == ui::ModCtrl; };
+	/* convert entities */
+	action->triggeredRight = [name = std::string( name )]{ Scene_EntitySetClassname_Selected( name.c_str() ); };
+}
 
 class EntityClassMenuInserter : public EntityClassVisitor
 {
-	typedef std::pair<QMenu*, CopiedString> MenuPair;
+	typedef std::pair<Menu*, CopiedString> MenuPair;
 	typedef std::vector<MenuPair> MenuStack;
 	MenuStack m_stack;
 	CopiedString m_previous;
 public:
-	EntityClassMenuInserter( QMenu* menu ){
+	EntityClassMenuInserter( Menu* menu ){
 		m_stack.reserve( 2 );
 		m_stack.push_back( MenuPair( menu, "" ) );
 	}
@@ -807,8 +731,7 @@ public:
 		m_previous = e->name();
 	}
 	void pushMenu( const CopiedString& name ){
-		QMenu *submenu = new EntityMenu( name.c_str() );
-		m_stack.back().first->addMenu( submenu );
+		Menu *submenu = m_stack.back().first->addMenu( name.c_str() );
 		m_stack.push_back( MenuPair( submenu, name ) );
 	}
 	void popMenu(){
@@ -839,7 +762,7 @@ public:
 			popMenu();
 		}
 
-		m_stack.back().first->addAction( name );
+		entityMenu_addItem( m_stack.back().first, name );
 	}
 };
 
@@ -937,35 +860,31 @@ static bool contextMenu_hasSingleSelectedShader(){
 }
 
 template<typename Functor>
-static QAction* contextMenu_addAction( QMenu* menu, const char* label, const Functor& functor ){
-	QAction* action = new QAction( label, menu );
-	QObject::connect( action, &QAction::triggered, functor );
-	menu->addAction( action );
-	return action;
+static Action* contextMenu_addAction( Menu* menu, const char* label, const Functor& functor ){
+	return menu->addAction( label, functor );
 }
 
-static QAction* contextMenu_addCommand( QMenu* menu, const char* label, const char* commandName ){
+static Action* contextMenu_addCommand( Menu* menu, const char* label, const char* commandName ){
 	return contextMenu_addAction( menu, label, [commandName](){
 		GlobalCommands_find( commandName ).m_callback();
 	} );
 }
 
 void XYWnd::constructContextMenu(){
-	m_mnuDrop = new QMenu( "" );
-//	m_mnuDrop->setTearOffEnabled( true ); // problematic mouse events override in torn off menu
+	m_mnuDrop = new Menu;
 
-	QAction* makeDetail = contextMenu_addCommand( m_mnuDrop, "Make detail", "MakeDetail" );
-	QAction* makeStructural = contextMenu_addCommand( m_mnuDrop, "Make structural", "MakeStructural" );
-	QAction* caulkSelection = contextMenu_addAction( m_mnuDrop, "Caulk selection", [](){
+	Action* makeDetail = contextMenu_addCommand( m_mnuDrop, "Make detail", "MakeDetail" );
+	Action* makeStructural = contextMenu_addCommand( m_mnuDrop, "Make structural", "MakeStructural" );
+	Action* caulkSelection = contextMenu_addAction( m_mnuDrop, "Caulk selection", [](){
 		Select_SetShader_Undo( GetCaulkShader() );
 	} );
-	QAction* copyTexture = contextMenu_addAction( m_mnuDrop, "Copy texture", [](){
+	Action* copyTexture = contextMenu_addAction( m_mnuDrop, "Copy texture", [](){
 		SelectedFaces_copyTexture();
 	} );
-	QAction* pasteTexture = contextMenu_addAction( m_mnuDrop, "Paste texture", [](){
+	Action* pasteTexture = contextMenu_addAction( m_mnuDrop, "Paste texture", [](){
 		Select_SetShader_Undo( TextureBrowser_GetSelectedShader() );
 	} );
-	QAction* openShader = contextMenu_addAction( m_mnuDrop, "Open shader", [](){
+	Action* openShader = contextMenu_addAction( m_mnuDrop, "Open shader", [](){
 		const char* shader = nullptr;
 		if( !g_SelectedFaceInstances.empty() ){
 			shader = g_SelectedFaceInstances.last().getFace().getShader().getShader();
@@ -984,55 +903,53 @@ void XYWnd::constructContextMenu(){
 		}
 	} );
 
-	QAction* patchVertexCommandsSeparator = m_mnuDrop->addSeparator();
-	QAction* selectPatchRow = contextMenu_addAction( m_mnuDrop, "Select vertex row", [](){
+	Action* patchVertexCommandsSeparator = m_mnuDrop->addSeparator();
+	Action* selectPatchRow = contextMenu_addAction( m_mnuDrop, "Select vertex row", [](){
 		Scene_forEachSelectedPatch( []( PatchInstance& patch ){
 			patch.selectVertexRows();
 		} );
 	} );
-	QAction* selectPatchColumn = contextMenu_addAction( m_mnuDrop, "Select vertex column", [](){
+	Action* selectPatchColumn = contextMenu_addAction( m_mnuDrop, "Select vertex column", [](){
 		Scene_forEachSelectedPatch( []( PatchInstance& patch ){
 			patch.selectVertexColumns();
 		} );
 	} );
 
-	QAction* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
-	QAction* openPrefabMap = contextMenu_addCommand( m_mnuDrop, "Open Prefab Map", "OpenPrefabMap" );
-	QAction* brushCommandsSeparator = m_mnuDrop->addSeparator();
-	QMenu* moveToLayerMenu = LayersBrowser_createMoveSelectionMenu( m_mnuDrop );
-	m_mnuDrop->addMenu( moveToLayerMenu );
-	QObject::connect( m_mnuDrop, &QMenu::aboutToShow, [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, patchVertexCommandsSeparator, selectPatchRow, selectPatchColumn, convertPrefab, openPrefabMap, brushCommandsSeparator, moveToLayerMenu](){
+	Action* convertPrefab = contextMenu_addCommand( m_mnuDrop, "Convert Prefab to Primitives", "ConvertPrefabToPrimitives" );
+	Action* openPrefabMap = contextMenu_addCommand( m_mnuDrop, "Open Prefab Map", "OpenPrefabMap" );
+	Action* brushCommandsSeparator = m_mnuDrop->addSeparator();
+	LayersBrowser_createMoveSelectionMenu( m_mnuDrop );
+	Action* moveToLayerMenu = m_mnuDrop->actions.back().get();
+	m_mnuDrop->aboutToShow = [makeDetail, makeStructural, caulkSelection, copyTexture, pasteTexture, openShader, patchVertexCommandsSeparator, selectPatchRow, selectPatchColumn, convertPrefab, openPrefabMap, brushCommandsSeparator, moveToLayerMenu](){
 		const bool hasBrush = contextMenu_hasSelectedBrush();
 		const bool hasShaderTarget = contextMenu_hasShaderTarget();
 		const bool hasSingleShader = contextMenu_hasSingleSelectedShader();
 		const bool hasPatchVertex = contextMenu_hasSelectedPatchVertex();
 		const bool hasPrefab = contextMenu_hasSelectedPrefab();
 		const bool hasSinglePrefab = contextMenu_hasSingleSelectedPrefab();
-		makeDetail->setVisible( hasBrush );
-		makeStructural->setVisible( hasBrush );
-		caulkSelection->setVisible( hasShaderTarget );
-		copyTexture->setVisible( hasShaderTarget );
-		pasteTexture->setVisible( hasShaderTarget );
-		openShader->setVisible( hasSingleShader );
-		patchVertexCommandsSeparator->setVisible( hasPatchVertex );
-		selectPatchRow->setVisible( hasPatchVertex );
-		selectPatchColumn->setVisible( hasPatchVertex );
-		convertPrefab->setVisible( hasPrefab );
-		openPrefabMap->setVisible( hasSinglePrefab );
-		brushCommandsSeparator->setVisible( hasBrush || hasShaderTarget || hasPatchVertex || hasPrefab );
-		moveToLayerMenu->menuAction()->setVisible( GlobalSelectionSystem().countSelected() != 0 );
-	} );
+		makeDetail->visible = hasBrush;
+		makeStructural->visible = hasBrush;
+		caulkSelection->visible = hasShaderTarget;
+		copyTexture->visible = hasShaderTarget;
+		pasteTexture->visible = hasShaderTarget;
+		openShader->visible = hasSingleShader;
+		patchVertexCommandsSeparator->visible = hasPatchVertex;
+		selectPatchRow->visible = hasPatchVertex;
+		selectPatchColumn->visible = hasPatchVertex;
+		convertPrefab->visible = hasPrefab;
+		openPrefabMap->visible = hasSinglePrefab;
+		brushCommandsSeparator->visible = hasBrush || hasShaderTarget || hasPatchVertex || hasPrefab;
+		moveToLayerMenu->visible = GlobalSelectionSystem().countSelected() != 0;
+	};
 
-	QMenu* displayMenu = new QMenu( "Display", m_mnuDrop );
-	m_mnuDrop->addMenu( displayMenu );
+
+	Menu* displayMenu = m_mnuDrop->addMenu( "Display" );
 	create_check_menu_item_with_mnemonic( displayMenu, "Colorize selection", "ColorizeSelection" );
 	create_check_menu_item_with_mnemonic( displayMenu, "Show wireframe", "ShowWireframe" );
 	create_check_menu_item_with_mnemonic( displayMenu, "Show light radii", "ShowLightRadiuses" );
 	create_check_menu_item_with_mnemonic( displayMenu, "display vertex colors", "DisplayVertexColors" );
 
-	QMenu* newEntityMenu = new EntityMenu( "New Entity" );
-	m_mnuDrop->addMenu( newEntityMenu );
-	QObject::connect( newEntityMenu, &QMenu::triggered, entitycreate_activated ); //will receive submenu actions too
+	Menu* newEntityMenu = m_mnuDrop->addMenu( "New Entity" );
 
 	EntityClassMenuInserter inserter( newEntityMenu );
 	GlobalEntityClassManager().forEach( inserter );
@@ -1045,7 +962,7 @@ void XYWnd::OnContextMenu(){
 
 	g_entityCreationOffset = 0;
 	g_bCamEntityMenu = false;
-	m_mnuDrop->popup( QCursor::pos() );
+	Menu_popup( *m_mnuDrop );
 }
 
 static FreezePointer g_xywnd_freezePointer;
@@ -1059,8 +976,8 @@ void XYWnd::Move_Begin(){
 		Move_End();
 	}
 	m_move_started = true;
-	g_xywnd_freezePointer.freeze_pointer( m_gl_widget,
-		[this]( int x, int y, const QMouseEvent *event ){
+	g_xywnd_freezePointer.freeze_pointer( m_widget.get(),
+		[this]( int x, int y, const MouseEvent& event ){
 			EntityCreate_MouseMove( x, y );
 			Scroll( -x, y );
 		},
@@ -1090,8 +1007,8 @@ void XYWnd::Zoom_Begin( int x, int y ){
 	g_dragZoom = 0;
 	g_zoom2x = x;
 	g_zoom2y = y;
-	g_xywnd_freezePointer.freeze_pointer( m_gl_widget,
-		[this]( int x, int y, const QMouseEvent *event ){
+	g_xywnd_freezePointer.freeze_pointer( m_widget.get(),
+		[this]( int x, int y, const MouseEvent& event ){
 			if ( y != 0 ) {
 				g_dragZoom += y;
 				const int threshold = 16;
@@ -1123,9 +1040,6 @@ void XYWnd::SetViewType( VIEWTYPE viewType ){
 	m_viewType = viewType;
 	updateModelview();
 
-	if ( m_parent != 0 ) {
-		m_parent->setWindowTitle( ViewType_getTitle( m_viewType ) );
-	}
 }
 
 
@@ -1307,7 +1221,7 @@ const char* BackgroundImage::background_image_dialog(){
 		buffer( g_qeglobals.m_userGamePath );
 	}
 
-	const char *filename = file_dialog( MainFrame_getWindow(), true, "Background Image", buffer );
+	const char *filename = file_dialog( true, "Background Image", buffer );
 	if ( filename != 0 ) {
 		// use VFS to get the correct relative path
 		const char* relative = path_make_relative( filename, GlobalFileSystem().findRoot( filename ) );
@@ -1333,7 +1247,7 @@ void BackgroundImage::set( const VIEWTYPE viewtype ){
 	const AABB bounds = GlobalSelectionSystem().getBoundsSelected();
 	NDIM1NDIM2( viewtype )
 	if( !( bounds.extents[nDim1] > 0 && bounds.extents[nDim2] > 0 ) ){
-		qt_MessageBox( MainFrame_getWindow(), "Select some objects to get the bounding box for image.\n",
+		message_box( "Select some objects to get the bounding box for image.\n",
 		                "No selection", EMessageBoxType::Error );
 	}
 	else{
@@ -1448,9 +1362,10 @@ void XYWnd::XY_DrawGrid( gfx::DrawContext& context ) {
 
 	const int mask = ( 1 << ( power - minor_power ) ) - 1;
 
-	while ( ( stepx * m_fScale ) <= 32.0f ) // text step x must be at least 32
+	const float textStep = 32 * m_widget->scale();
+	while ( ( stepx * m_fScale ) <= textStep ) // the numbers must not touch
 		stepx *= 2;
-	while ( ( stepy * m_fScale ) <= 32.0f ) // text step y must be at least 32
+	while ( ( stepy * m_fScale ) <= textStep )
 		stepy *= 2;
 
 	const float a = ( ( GetSnapGridSize() > 0 ) ? 1.0f : 0.3f );
@@ -2091,21 +2006,9 @@ void XY_ZoomOut(){
 
 ToggleShown g_xy_top_shown( true );
 
-void XY_Top_Shown_Construct( QWidget* parent ){
-	g_xy_top_shown.connect( parent );
-}
-
 ToggleShown g_yz_side_shown( false );
 
-void YZ_Side_Shown_Construct( QWidget* parent ){
-	g_yz_side_shown.connect( parent );
-}
-
 ToggleShown g_xz_front_shown( false );
-
-void XZ_Front_Shown_Construct( QWidget* parent ){
-	g_xz_front_shown.connect( parent );
-}
 
 
 class EntityClassMenu : public ModuleObserver
@@ -2296,9 +2199,9 @@ typedef ConstReferenceCaller<Colour4b, void(const StringImportCallback&), Colour
 
 
 void XYShow_registerCommands(){
-	GlobalToggles_insert( "ShowSize2d", makeCallbackF( ToggleShowSizeInfo ), ToggleItem::AddCallbackCaller( g_show_size_item ), QKeySequence( "J" ) );
-	GlobalToggles_insert( "ToggleCrosshairs", makeCallbackF( ToggleShowCrosshair ), ToggleItem::AddCallbackCaller( g_show_crosshair_item ), QKeySequence( "Shift+X" ) );
-	GlobalToggles_insert( "ToggleGrid", makeCallbackF( ToggleShowGrid ), ToggleItem::AddCallbackCaller( g_show_grid_item ), QKeySequence( "0" ) );
+	GlobalToggles_insert( "ShowSize2d", makeCallbackF( ToggleShowSizeInfo ), ToggleItem::AddCallbackCaller( g_show_size_item ), Accelerator( "J" ) );
+	GlobalToggles_insert( "ToggleCrosshairs", makeCallbackF( ToggleShowCrosshair ), ToggleItem::AddCallbackCaller( g_show_crosshair_item ), Accelerator( "Shift+X" ) );
+	GlobalToggles_insert( "ToggleGrid", makeCallbackF( ToggleShowGrid ), ToggleItem::AddCallbackCaller( g_show_grid_item ), Accelerator( "0" ) );
 
 	GlobalToggles_insert( "ShowAngles", makeCallbackF( ShowAnglesToggle ), ToggleItem::AddCallbackCaller( g_show_angles ) );
 	GlobalToggles_insert( "ShowNames", makeCallbackF( ShowNamesToggle ), ToggleItem::AddCallbackCaller( g_show_names ) );
@@ -2352,15 +2255,15 @@ void XYWindow_Construct(){
 	GlobalToggles_insert( "ToggleView", ToggleShown::ToggleCaller( g_xy_top_shown ), ToggleItem::AddCallbackCaller( g_xy_top_shown.m_item ) );
 	GlobalToggles_insert( "ToggleSideView", ToggleShown::ToggleCaller( g_yz_side_shown ), ToggleItem::AddCallbackCaller( g_yz_side_shown.m_item ) );
 	GlobalToggles_insert( "ToggleFrontView", ToggleShown::ToggleCaller( g_xz_front_shown ), ToggleItem::AddCallbackCaller( g_xz_front_shown.m_item ) );
-	GlobalCommands_insert( "NextView", makeCallbackF( XY_NextView ), QKeySequence( "Ctrl+Tab" ) );
+	GlobalCommands_insert( "NextView", makeCallbackF( XY_NextView ), Accelerator( "Ctrl+Tab" ) );
 	GlobalCommands_insert( "ZoomIn", makeCallbackF( XY_ZoomIn ) );
-	GlobalCommands_insert( "ZoomOut", makeCallbackF( XY_ZoomOut ), QKeySequence( "Insert" ) );
-	GlobalCommands_insert( "ViewTop", makeCallbackF( XY_Top ), QKeySequence( +Qt::Key_7 + Qt::KeypadModifier ) );
-	GlobalCommands_insert( "ViewFront", makeCallbackF( XY_Front ), QKeySequence( +Qt::Key_1 + Qt::KeypadModifier ) );
-	GlobalCommands_insert( "ViewSide", makeCallbackF( XY_Side ), QKeySequence( +Qt::Key_3 + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "ZoomOut", makeCallbackF( XY_ZoomOut ), Accelerator( "Insert" ) );
+	GlobalCommands_insert( "ViewTop", makeCallbackF( XY_Top ), Accelerator( "Num+7" ) );
+	GlobalCommands_insert( "ViewFront", makeCallbackF( XY_Front ), Accelerator( "Num+1" ) );
+	GlobalCommands_insert( "ViewSide", makeCallbackF( XY_Side ), Accelerator( "Num+3" ) );
 	GlobalCommands_insert( "Zoom100", makeCallbackF( XY_Zoom100 ) );
-	GlobalCommands_insert( "CenterXYView", makeCallbackF( XY_Centralize ), QKeySequence( "Ctrl+Shift+Tab" ) );
-	GlobalCommands_insert( "XYFocusOnSelected", makeCallbackF( XY_Focus ), QKeySequence( "`" ) );
+	GlobalCommands_insert( "CenterXYView", makeCallbackF( XY_Centralize ), Accelerator( "Ctrl+Shift+Tab" ) );
+	GlobalCommands_insert( "XYFocusOnSelected", makeCallbackF( XY_Focus ), Accelerator( "`" ) );
 
 	GlobalPreferenceSystem().registerPreference( "XYMSAA", IntImportStringCaller( g_xywindow_globals_private.m_MSAA ), IntExportStringCaller( g_xywindow_globals_private.m_MSAA ) );
 	GlobalPreferenceSystem().registerPreference( "2DZoomInToPointer", BoolImportStringCaller( g_xywindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_xywindow_globals_private.m_bZoomToPointer ) );

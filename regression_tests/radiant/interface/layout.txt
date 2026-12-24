@@ -1,0 +1,9 @@
+window 1200 800
+key F12
+expect-not Texture browser
+grab maximized main
+key F12
+expect Texture browser
+key N
+expect Entity inspector is not ported yet
+grab group main

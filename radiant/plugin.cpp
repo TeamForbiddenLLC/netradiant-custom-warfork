@@ -155,11 +155,10 @@ public:
 		m_radiantcore.TextureBrowser_getSelectedShader = TextureBrowser_GetSelectedShader;
 		m_radiantcore.TextureBrowser_show = TextureBrowser_show;
 
-		m_radiantcore.m_pfnMessageBox = &qt_MessageBox;
+		m_radiantcore.m_pfnMessageBox = &message_box;
 		m_radiantcore.m_pfnFileDialog = &file_dialog;
 		m_radiantcore.m_pfnColorDialog = &color_dialog;
 		m_radiantcore.m_pfnDirDialog = &dir_dialog;
-		m_radiantcore.m_pfnNewIcon = &new_plugin_icon;
 	}
 	_QERFuncTable_1* getTable(){
 		return &m_radiantcore;

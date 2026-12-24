@@ -30,7 +30,6 @@
 #include "generic/vector.h"
 #include "stream/stringstream.h"
 #include "xmlstuff.h"
-#include "dialog.h"
 #include "qerplugin.h"
 #include "gfx/draw.h"
 
@@ -163,11 +162,9 @@ public:
 	void Draw2D( gfx::DrawContext& context, VIEWTYPE vt ) override;
 };
 
-class CDbgDlg : public Dialog
+class CDbgDlg
 {
 	std::vector<ISAXHandler*> m_feedbackElements;
-// the list widget we use in the dialog
-	class QTreeWidget *m_clist{};
 	ISAXHandler *m_pHighlight{};
 	IGL2DWindow* m_pDraw2D{};
 public:
@@ -176,7 +173,6 @@ public:
 // clean the debug window, release all ISAXHanlders we have
 	void Init();
 private:
-	void feedback_selection_changed( class QTreeWidgetItem *current );
 	void SetHighlight( std::size_t row );
 	void DropHighlight();
 public:
@@ -185,14 +181,6 @@ public:
 			m_pDraw2D->Draw2D( context, viewType );
 		}
 	}
-	void destroyWindow(){
-		if ( GetWidget() != 0 ) {
-			Destroy();
-		}
-	}
-//  void HideDlg();
-protected:
-	void BuildDialog() override;
 };
 
 extern CDbgDlg g_DbgDlg;

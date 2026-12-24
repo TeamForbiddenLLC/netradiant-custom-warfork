@@ -1,4 +1,5 @@
 window 1200 800
+views 1388 920 926 1398
 camera -300 -420 260 -25 50
 wait 500
 camclick 0.4 0.55 ctrl

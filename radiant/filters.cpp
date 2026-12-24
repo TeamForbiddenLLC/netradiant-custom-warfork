@@ -138,7 +138,7 @@ public:
 typedef std::list<ToggleFilterFlag> ToggleFilterFlags;
 ToggleFilterFlags g_filter_items;
 
-void add_filter_command( unsigned int flag, const char* command, const QKeySequence& accelerator = {} ){
+void add_filter_command( unsigned int flag, const char* command, const Accelerator& accelerator = {} ){
 	g_filter_items.push_back( ToggleFilterFlag( flag ) );
 	GlobalToggles_insert( command, ToggleFilterFlag::ToggleCaller( g_filter_items.back() ), ToggleItem::AddCallbackCaller( g_filter_items.back().m_item ), accelerator );
 }
@@ -157,7 +157,7 @@ void ResetFilters(){
 	}
 }
 
-void Filters_constructMenu( QMenu* menu ){
+void Filters_constructMenu( Menu* menu ){
 	create_check_menu_item_with_mnemonic( menu, "World", "FilterWorldBrushes" );
 	create_check_menu_item_with_mnemonic( menu, "Entities", "FilterEntities" );
 	if ( g_pGameDescription->mGameType == "doom3" ) {
@@ -213,40 +213,40 @@ void ConstructFilters(){
 	GlobalCommands_insert( "InvertFilters", makeCallbackF( InvertFilters ) );
 	GlobalCommands_insert( "ResetFilters", makeCallbackF( ResetFilters ) );
 
-	add_filter_command( EXCLUDE_WORLD, "FilterWorldBrushes", QKeySequence( "Alt+1" ) );
-	add_filter_command( EXCLUDE_ENT, "FilterEntities", QKeySequence( "Alt+2" ) );
+	add_filter_command( EXCLUDE_WORLD, "FilterWorldBrushes", Accelerator( "Alt+1" ) );
+	add_filter_command( EXCLUDE_ENT, "FilterEntities", Accelerator( "Alt+2" ) );
 	if ( g_pGameDescription->mGameType == "doom3" ) {
-		add_filter_command( EXCLUDE_VISPORTALS, "FilterVisportals", QKeySequence( "Alt+3" ) );
+		add_filter_command( EXCLUDE_VISPORTALS, "FilterVisportals", Accelerator( "Alt+3" ) );
 	}
 	else
 	{
-		add_filter_command( EXCLUDE_AREAPORTALS, "FilterAreaportals", QKeySequence( "Alt+3" ) );
+		add_filter_command( EXCLUDE_AREAPORTALS, "FilterAreaportals", Accelerator( "Alt+3" ) );
 	}
-	add_filter_command( EXCLUDE_TRANSLUCENT, "FilterTranslucent", QKeySequence( "Alt+4" ) );
+	add_filter_command( EXCLUDE_TRANSLUCENT, "FilterTranslucent", Accelerator( "Alt+4" ) );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
 		add_filter_command( EXCLUDE_SKIP, "FilterSkips" );
 	}
-	add_filter_command( EXCLUDE_LIQUIDS, "FilterLiquids", QKeySequence( "Alt+5" ) );
-	add_filter_command( EXCLUDE_CAULK, "FilterCaulk", QKeySequence( "Alt+6" ) );
-	add_filter_command( EXCLUDE_CLIP, "FilterClips", QKeySequence( "Alt+7" ) );
-	add_filter_command( EXCLUDE_PATHS, "FilterPaths", QKeySequence( "Alt+8" ) );
+	add_filter_command( EXCLUDE_LIQUIDS, "FilterLiquids", Accelerator( "Alt+5" ) );
+	add_filter_command( EXCLUDE_CAULK, "FilterCaulk", Accelerator( "Alt+6" ) );
+	add_filter_command( EXCLUDE_CLIP, "FilterClips", Accelerator( "Alt+7" ) );
+	add_filter_command( EXCLUDE_PATHS, "FilterPaths", Accelerator( "Alt+8" ) );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
-		add_filter_command( EXCLUDE_CLUSTERPORTALS, "FilterClusterportals", QKeySequence( "Alt+9" ) );
+		add_filter_command( EXCLUDE_CLUSTERPORTALS, "FilterClusterportals", Accelerator( "Alt+9" ) );
 	}
-	add_filter_command( EXCLUDE_LIGHTS, "FilterLights", QKeySequence( "Alt+0" ) );
-	add_filter_command( EXCLUDE_STRUCTURAL, "FilterStructural", QKeySequence( "Ctrl+Shift+D" ) );
+	add_filter_command( EXCLUDE_LIGHTS, "FilterLights", Accelerator( "Alt+0" ) );
+	add_filter_command( EXCLUDE_STRUCTURAL, "FilterStructural", Accelerator( "Ctrl+Shift+D" ) );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
 		add_filter_command( EXCLUDE_LIGHTGRID, "FilterLightgrid" );
 	}
-	add_filter_command( EXCLUDE_CURVES, "FilterPatches", QKeySequence( "Ctrl+P" ) );
-	add_filter_command( EXCLUDE_DETAILS, "FilterDetails", QKeySequence( "Ctrl+D" ) );
-	add_filter_command( EXCLUDE_HINTSSKIPS, "FilterHintsSkips", QKeySequence( "Ctrl+H" ) );
-	add_filter_command( EXCLUDE_MODELS, "FilterModels", QKeySequence( "Shift+M" ) );
+	add_filter_command( EXCLUDE_CURVES, "FilterPatches", Accelerator( "Ctrl+P" ) );
+	add_filter_command( EXCLUDE_DETAILS, "FilterDetails", Accelerator( "Ctrl+D" ) );
+	add_filter_command( EXCLUDE_HINTSSKIPS, "FilterHintsSkips", Accelerator( "Ctrl+H" ) );
+	add_filter_command( EXCLUDE_MODELS, "FilterModels", Accelerator( "Shift+M" ) );
 	add_filter_command( EXCLUDE_PREFABS, "FilterPrefabs" );
-	add_filter_command( EXCLUDE_TRIGGERS, "FilterTriggers", QKeySequence( "Ctrl+Shift+T" ) );
+	add_filter_command( EXCLUDE_TRIGGERS, "FilterTriggers", Accelerator( "Ctrl+Shift+T" ) );
 	if ( g_pGameDescription->mGameType != "doom3" ) {
-		add_filter_command( EXCLUDE_BOTCLIP, "FilterBotClips", QKeySequence( "Alt+M" ) );
-		add_filter_command( EXCLUDE_DECALS, "FilterDecals", QKeySequence( "Shift+D" ) );
+		add_filter_command( EXCLUDE_BOTCLIP, "FilterBotClips", Accelerator( "Alt+M" ) );
+		add_filter_command( EXCLUDE_DECALS, "FilterDecals", Accelerator( "Shift+D" ) );
 	}
 	add_filter_command( EXCLUDE_FUNC_GROUPS, "FilterFuncGroups" );
 	add_filter_command( EXCLUDE_FUNC_TRIMS, "FilterFuncTrims" );

@@ -21,7 +21,7 @@
 
 #pragma once
 
-class QWidget;
+class Panel;
 
-QWidget* IssueBrowser_constructWindow( QWidget* toplevel );
+Panel* IssueBrowser_constructWindow();
 void IssueBrowser_destroyWindow();

@@ -21,14 +21,14 @@
 
 #include "selection.h"
 
+#include "shell/shell.h"
+
 #include <cmath>
 #include <map>
 #include <optional>
 #include <set>
 #include <vector>
 
-#include <QObject>
-#include <QTimer>
 
 #include "tools.h"
 #include "selection_.h"
@@ -1114,8 +1114,16 @@ private:
 		bool m_pushedDuringCommand = false;
 		bool m_restoring = false;
 		std::optional<SelectionSnapshot> m_pendingRestore;
-		std::size_t m_restoreGeneration = 0;
-		QObject m_timerContext;
+		shell::CallbackTimer m_restoreTimer{ [this]{
+			if ( !m_pendingRestore.has_value() ) {
+				return;
+			}
+
+			m_restoring = true;
+			m_system.restoreSelectionSnapshot( *m_pendingRestore );
+			m_restoring = false;
+			m_pendingRestore.reset();
+		} };
 	public:
 		explicit SelectionUndoTracker( RadiantSelectionSystem& system )
 			: m_system( system ){
@@ -1128,7 +1136,7 @@ private:
 			m_pendingBefore.reset();
 			m_pushedDuringCommand = false;
 			m_pendingRestore.reset();
-			++m_restoreGeneration;
+			m_restoreTimer.stop();
 		}
 		void begin() override {
 			m_before = m_system.captureSelectionSnapshot();
@@ -1187,22 +1195,15 @@ private:
 	private:
 		void scheduleRestore( SelectionSnapshot&& snapshot ){
 			m_pendingRestore = std::move( snapshot );
-			const std::size_t generation = ++m_restoreGeneration;
-			QTimer::singleShot( 0, &m_timerContext, [this, generation](){
-				if ( generation != m_restoreGeneration || !m_pendingRestore.has_value() ) {
-					return;
-				}
-
-				m_restoring = true;
-				m_system.restoreSelectionSnapshot( *m_pendingRestore );
-				m_restoring = false;
-				m_pendingRestore.reset();
-			} );
+			m_restoreTimer.start();
 		}
 	};
 
 	SelectionUndoTracker m_selectionUndoTracker;
-	QObject m_timerContext;
+	shell::CallbackTimer m_attachTimer{ [this]{
+		GlobalUndoSystem().trackerAttach( m_selectionUndoTracker );
+		m_undoTrackerAttached = true;
+	} };
 	bool m_undoTrackerAttached;
 
 	void ConstructPivot() const;
@@ -1253,10 +1254,7 @@ public:
 		pivotChanged();
 		addSelectionChangeCallback( PivotChangedSelectionCaller( *this ) );
 		AddGridChangeCallback( PivotChangedCaller( *this ) );
-		QTimer::singleShot( 0, &m_timerContext, [this](){
-			GlobalUndoSystem().trackerAttach( m_selectionUndoTracker );
-			m_undoTrackerAttached = true;
-		} );
+		m_attachTimer.start();
 	}
 	~RadiantSelectionSystem(){
 		if ( m_undoTrackerAttached ) {

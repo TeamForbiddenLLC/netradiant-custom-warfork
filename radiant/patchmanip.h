@@ -25,8 +25,8 @@
 #include "math/vectorfwd.h"
 
 void Patch_registerCommands();
-void Patch_constructToolbar( class QToolBar* toolbar );
-void Patch_constructMenu( class QMenu* menu );
+void Patch_constructToolbar( class ToolBar* toolbar );
+void Patch_constructMenu( class Menu* menu );
 
 namespace scene
 {

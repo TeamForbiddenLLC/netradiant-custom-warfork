@@ -25,12 +25,13 @@
 
 #include <list>
 #include <vector>
-#include <QFileDialog>
-
 #include "string/string.h"
 #include "stream/stringstream.h"
 #include "os/path.h"
 #include "messagebox.h"
+#include "shell/shell.h"
+
+#include <algorithm>
 
 
 struct filetype_pair_t
@@ -101,9 +102,9 @@ public:
 	}
 };
 
-static QByteArray g_file_dialog_file;
+static std::string g_file_dialog_file;
 
-const char* file_dialog( QWidget* parent, bool open, const char* title, const char* path, const char* pattern, bool want_load, bool want_import, bool want_save ){
+const char* file_dialog( bool open, const char* title, const char* path, const char* pattern, bool want_load, bool want_import, bool want_save ){
 	if ( pattern == 0 ) {
 		pattern = "*";
 	}
@@ -117,65 +118,55 @@ const char* file_dialog( QWidget* parent, bool open, const char* title, const ch
 		ASSERT_MESSAGE( path_is_absolute( path ), "file_dialog_show: path not absolute: " << Quoted( path ) );
 	}
 
-	// we should add all important paths as shortcut folder...
-	// gtk_file_chooser_add_shortcut_folder( GTK_FILE_CHOOSER( dialog ), "/tmp/", nullptr );
+	// "*.map" -> "map"
+	const auto extension = []( const CopiedString& mask ){
+		const char* text = mask.c_str();
+		return std::string( string_equal_n( text, "*.", 2 ) ? text + 2 : text );
+	};
+	std::string all;
+	for ( const CopiedString& mask : masks.m_filters )
+		all += ( all.empty() ? "" : ";" ) + extension( mask );
+	std::vector<std::string> extensions;
+	for ( const CopiedString& mask : masks.m_filters )
+		extensions.push_back( extension( mask ) );
 
-	QString filter;
-
-	if( typelist.size() ){ // pattern is moduleType
-		if ( open && masks.m_filters.size() > 1 ){ // e.g.: All supported formats ( *.map *.reg)
-			filter += "All supported formats (";
-			for ( const auto& f : masks.m_filters )
-			{
-				filter += ' ';
-				filter += f.c_str();
-			}
-			filter += ')';
+	std::vector<shell::FileFilter> filters;
+	if ( !all.empty() ) {
+		if ( typelist.size() == 0 ) { // explicit patterns
+			filters.push_back( { title, all.c_str() } );
 		}
-
-		for ( const auto& mask : masks.m_masks ) // e.g.: quake3 maps (*.map);;quake3 region (*.reg)
-		{
-			if( !filter.isEmpty() )
-				filter += ";;";
-			filter += mask.c_str();
+		else if ( open && masks.m_filters.size() > 1 ) {
+			filters.push_back( { "All supported formats", all.c_str() } );
 		}
-	}
-	else{ // explicit patterns
-		filter = pattern;
-	}
-	// this handles backslashes as input and returns forwardly slashed path
-	// input path may be either folder or file
-	// only existing file path may be chosen for open; overwriting is prompted on save
-	QString selectedFilter;
-	g_file_dialog_file = open
-		? QFileDialog::getOpenFileName( parent, title, path, filter, &selectedFilter ).toLatin1()
-		: QFileDialog::getSaveFileName( parent, title, path, filter, &selectedFilter ).toLatin1();
-
-	/* validate extension: it is possible to pick existing file, not respecting the filter...
-	   some dialog implementations may return file name w/o autoappended extension too */
-	if( !g_file_dialog_file.isEmpty() && !string_equal( pattern, "*" ) ){
-		const char* extension = path_get_extension( g_file_dialog_file.constData() );
-		if( !string_empty( extension ) ){ // validate it
-			const auto check = [extension]( const CopiedString& filter ){ return extension_equal( extension, path_get_extension( filter.c_str() ) ); };
-			if( !std::ranges::any_of( masks.m_filters, check ) ) {
-				qt_MessageBox( parent, StringStream<64>( Quoted( extension ), " is unsupported file type for requested operation\n" ), extension, EMessageBoxType::Error );
-				g_file_dialog_file.clear();
-			}
-		}
-		else{ // add extension
-			selectedFilter = selectedFilter.right( selectedFilter.size() - ( selectedFilter.indexOf( "*." ) + 1 ) );
-			selectedFilter = selectedFilter.left( selectedFilter.indexOf( ')' ) );
-			selectedFilter = selectedFilter.left( selectedFilter.indexOf( ' ' ) ); // left() is preferred over truncate(), since it returns entire string on negative input
-			g_file_dialog_file.append( selectedFilter.toLatin1() );
-		}
+		for ( size_t i = 0; i < masks.m_masks.size(); ++i )
+			filters.push_back( { masks.m_masks[i].c_str(), extensions[i].c_str() } );
 	}
 
-	// don't return an empty filename
-	return g_file_dialog_file.isEmpty()
-		? nullptr
-		: g_file_dialog_file.constData();
+	shell::Shell& shell = shell::globalShell();
+	const std::string location = path == nullptr ? "" : path;
+	if ( open ) {
+		const std::vector<std::string> files = shell.openFiles( location, filters );
+		g_file_dialog_file = files.empty() ? "" : files[0];
+	}
+	else{
+		g_file_dialog_file = shell.saveFile( location, filters );
+	}
+	std::ranges::replace( g_file_dialog_file, '\\', '/' );
+
+	// it is possible to pick a file that does not respect the filter, and the extension may be missing
+	if ( !g_file_dialog_file.empty() && !string_equal( pattern, "*" ) && !masks.m_filters.empty() ) {
+		const char* chosen = path_get_extension( g_file_dialog_file.c_str() );
+		if ( string_empty( chosen ) ) {
+			g_file_dialog_file += '.' + extensions[0];
+		}
+		else if ( std::ranges::none_of( masks.m_filters, [chosen]( const CopiedString& filter ){ return extension_equal( chosen, path_get_extension( filter.c_str() ) ); } ) ) {
+			message_box( StringStream<64>( Quoted( chosen ), " is unsupported file type for requested operation\n" ), chosen, EMessageBoxType::Error );
+			g_file_dialog_file.clear();
+		}
+	}
+	return g_file_dialog_file.empty() ? nullptr : g_file_dialog_file.c_str();
 }
 
-QString dir_dialog( QWidget *parent, const QString& path ){
-	return QFileDialog::getExistingDirectory( parent, {}, path );
+std::string dir_dialog( const std::string& path ){
+	return shell::globalShell().chooseFolder( path );
 }

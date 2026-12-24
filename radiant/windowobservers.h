@@ -22,36 +22,36 @@
 #pragma once
 
 #include "windowobserver.h"
-
-#include <Qt>
+#include "gtkutil/event.h"
 
 void GlobalWindowObservers_add( class WindowObserver* observer );
-void GlobalWindowObservers_connectWidget( class QWidget* widget );
-void GlobalWindowObservers_connectTopLevel( class QWidget* window );
 
-inline ButtonIdentifier button_for_button( Qt::MouseButton button ){
+/// \brief Tells the observers about modifiers that have changed. Called for each key and mouse event.
+void GlobalWindowObservers_updateModifiers( Modifiers modifiers );
+
+inline ButtonIdentifier button_for_button( MouseButton button ){
 	switch ( button )
 	{
-	case Qt::MouseButton::LeftButton:
+	case MouseButton::Left:
 		return c_buttonLeft;
-	case Qt::MouseButton::MiddleButton:
+	case MouseButton::Middle:
 		return c_buttonMiddle;
-	case Qt::MouseButton::RightButton:
+	case MouseButton::Right:
 		return c_buttonRight;
 	default:
 		return c_buttonInvalid;
 	}
 }
 
-inline ModifierFlags modifiers_for_state( Qt::KeyboardModifiers state ){
+inline ModifierFlags modifiers_for_state( Modifiers state ){
 	ModifierFlags modifiers = c_modifierNone;
-	if ( state & Qt::KeyboardModifier::ShiftModifier ) {
+	if ( state.testFlag( Modifiers::Shift ) ) {
 		modifiers |= c_modifierShift;
 	}
-	if ( state & Qt::KeyboardModifier::ControlModifier ) {
+	if ( state.testFlag( Modifiers::Control ) ) {
 		modifiers |= c_modifierControl;
 	}
-	if ( state & Qt::KeyboardModifier::AltModifier ) {
+	if ( state.testFlag( Modifiers::Alt ) ) {
 		modifiers |= c_modifierAlt;
 	}
 	return modifiers;

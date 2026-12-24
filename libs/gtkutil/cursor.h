@@ -1,230 +1,109 @@
-/*
-   Copyright (C) 2001-2006, William Joseph.
-   All Rights Reserved.
-
-   This file is part of GtkRadiant.
-
-   GtkRadiant is free software; you can redistribute it and/or modify
-   it under the terms of the GNU General Public License as published by
-   the Free Software Foundation; either version 2 of the License, or
-   (at your option) any later version.
-
-   GtkRadiant is distributed in the hope that it will be useful,
-   but WITHOUT ANY WARRANTY; without even the implied warranty of
-   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-   GNU General Public License for more details.
-
-   You should have received a copy of the GNU General Public License
-   along with GtkRadiant; if not, write to the Free Software
-   Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- */
-
 #pragma once
 
-#include <QMouseEvent>
-#include <QTimer>
-#include <QCursor>
-#include <QWidget>
+#include "event.h"
+#include "shell/shell.h"
 
-#include "debugging/debugging.h"
+#include "generic/callback.h"
 
+#include <functional>
 
+/// \brief Handles only the last of several mouse moves per frame.
 class DeferredMotion
 {
-	QMouseEvent m_mouseMoveEvent;
-	QTimer m_timer;
+	MouseEvent m_event;
+	shell::CallbackTimer m_timer;
 public:
 	template<class Functor>
-	DeferredMotion( Functor func ) :
-		m_mouseMoveEvent( QEvent::MouseMove, QPointF(), Qt::MouseButton::NoButton, Qt::MouseButtons(), Qt::KeyboardModifiers() )
-	{
-		m_timer.setSingleShot( true );
-		m_timer.callOnTimeout( [this, func](){ func( m_mouseMoveEvent ); } );
+	DeferredMotion( Functor func ) : m_timer( [this, func]{ func( m_event ); } ){
 	}
-	void motion( const QMouseEvent *event ){
-		m_mouseMoveEvent = *event;
-		if( !m_timer.isActive() )
+	void motion( const MouseEvent& event ){
+		m_event = event;
+		if ( !m_timer.active() ) {
 			m_timer.start();
+		}
+	}
+	/// \brief Handles a pending move now. Call it before a button event.
+	void flush(){
+		if ( m_timer.active() ) {
+			m_timer.flush();
+		}
 	}
 };
 
 class DeferredMotion2
 {
-	QMouseEvent m_mouseMoveEvent;
-	const std::function<void( const QMouseEvent& )> m_func;
+	MouseEvent m_event;
+	const std::function<void( const MouseEvent& )> m_func;
 public:
 	template<class Functor>
-	DeferredMotion2( Functor func ) :
-		m_mouseMoveEvent( QEvent::MouseMove, QPointF(), Qt::MouseButton::NoButton, Qt::MouseButtons(), Qt::KeyboardModifiers() ),
-		m_func( func )
-	{
+	DeferredMotion2( Functor func ) : m_func( func ){
 	}
-	void motion( const QMouseEvent& event ){
-		m_mouseMoveEvent = event;
+	void motion( const MouseEvent& event ){
+		m_event = event;
 	}
 	void invoke(){
-		m_func( m_mouseMoveEvent );
+		m_func( m_event );
 	}
 	typedef MemberCaller<DeferredMotion2, void(), &DeferredMotion2::invoke> InvokeCaller;
 };
 
-class DeferredMotionDelta
-{
-	QMouseEvent m_mouseMoveEvent;
-	QTimer m_timer;
-	int m_delta_x = 0;
-	int m_delta_y = 0;
-public:
-	template<class Functor>
-	DeferredMotionDelta( Functor func ) :
-		m_mouseMoveEvent( QEvent::MouseMove, QPointF(), Qt::MouseButton::NoButton, Qt::MouseButtons(), Qt::KeyboardModifiers() )
-	{
-		m_timer.setSingleShot( true );
-		m_timer.callOnTimeout( [this, func](){
-			func( m_delta_x, m_delta_y, m_mouseMoveEvent );
-			m_delta_x = 0;
-			m_delta_y = 0;
-		} );
-	}
-	void flush(){
-		m_timer.stop();
-//.	?	deferred_motion( this );
-	}
-	void motion_delta( int x, int y, const QMouseEvent *event ){
-		m_delta_x += x;
-		m_delta_y += y;
-		m_mouseMoveEvent = *event;
-		if( !m_timer.isActive() )
-			m_timer.start();
-	}
-};
-
 class DeferredMotionDelta2
 {
-	QMouseEvent m_mouseMoveEvent;
-	std::function<void( int, int, const QMouseEvent& )> m_func;
+	MouseEvent m_event;
+	std::function<void( int, int, const MouseEvent& )> m_func;
 	int m_delta_x = 0;
 	int m_delta_y = 0;
 public:
 	template<class Functor>
-	DeferredMotionDelta2( Functor func ) :
-		m_mouseMoveEvent( QEvent::MouseMove, QPointF(), Qt::MouseButton::NoButton, Qt::MouseButtons(), Qt::KeyboardModifiers() ),
-		m_func( func )
-	{
+	DeferredMotionDelta2( Functor func ) : m_func( func ){
 	}
-	void motion_delta( int x, int y, const QMouseEvent *event ){
+	void motion_delta( int x, int y, const MouseEvent& event ){
 		m_delta_x += x;
 		m_delta_y += y;
-		m_mouseMoveEvent = *event;
+		m_event = event;
 	}
 	void invoke(){
-		m_func( m_delta_x, m_delta_y, m_mouseMoveEvent );
-		m_delta_x = 0;
-		m_delta_y = 0;
+		m_func( std::exchange( m_delta_x, 0 ), std::exchange( m_delta_y, 0 ), m_event );
 	}
 	typedef MemberCaller<DeferredMotionDelta2, void(), &DeferredMotionDelta2::invoke> InvokeCaller;
 };
 
-
-
-class FreezePointer : public QObject
+/// \brief Hides the mouse, and passes its motion on without limits.
+/// While frozen, all mouse events go to the view that called freeze_pointer(); moves only arrive here.
+class FreezePointer
 {
-	QWidget* m_widget;
-
-	//global coordinates
-	QPoint m_initial_pos;
-	bool m_trackingEstablished;
-
-	std::function<void(int, int, const QMouseEvent*)> m_motion_delta_function;
-	std::function<void()> m_focus_out_function;
-	QTimer m_rescueTimer;
-	QPoint getCenter() const {
-		return m_widget->mapToGlobal( m_widget->rect().center() );
-	}
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::MouseMove ) {
-			auto *mouseEvent = static_cast<QMouseEvent *>( event );
-			const QPoint center = getCenter();
-			/* QCursor::setPos( center ) effect may happen not immediately; suspend processing till then, otherwise start dash will happen */
-			if( !m_trackingEstablished ){
-				m_trackingEstablished = mouseEvent->globalPos() == center;
-				QCursor::setPos( center );
-			}
-			else if( mouseEvent->globalPos() != center ){
-				const QPoint delta = mouseEvent->globalPos() - center;
-				m_motion_delta_function( delta.x(), delta.y(), mouseEvent );
-				QCursor::setPos( center );
-			}
-			// handle runaways with released buttons; FIXME: need more elegant way to persistently grab in this case
-			if( !m_widget->rect().contains( mouseEvent->pos() ) ){ // bomb cursor via timer to get it back to the widget
-				if( !m_rescueTimer.isActive() ){
-					m_rescueTimer.disconnect(); // disconnect everything
-					m_rescueTimer.callOnTimeout( [center = center](){ QCursor::setPos( center ); } );
-					m_rescueTimer.start( 33 );
-				}
-			}
-			else{
-				m_rescueTimer.stop();
-			}
-		}
-		else if( event->type() == QEvent::FocusOut ) {
-			m_focus_out_function();
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
+	const void* m_view{};
+	std::function<void( int, int, const MouseEvent& )> m_motion;
+	std::function<void()> m_focusOut;
+	static inline FreezePointer* s_active{};
 public:
-	FreezePointer() : m_widget( nullptr ){
+	FreezePointer() = default;
+	FreezePointer( const FreezePointer& ) = delete;
+	FreezePointer& operator=( const FreezePointer& ) = delete;
+	~FreezePointer(){
+		if ( s_active == this ) {
+			unfreeze_pointer( false );
+		}
 	}
 
-	void freeze_pointer( QWidget* widget, decltype( m_motion_delta_function ) motion_delta_function, decltype( m_focus_out_function ) focus_out_function ){
-		ASSERT_MESSAGE( m_widget == nullptr, "can't freeze pointer: already frozen" );
+	/// \param view the ViewWidget
+	/// \param focusOut called when the window loses the focus; it should unfreeze
+	void freeze_pointer( const void* view, decltype( m_motion ) motion, decltype( m_focusOut ) focusOut );
+	/// \param centerize puts the cursor to the center of the view, instead of where it was frozen
+	void unfreeze_pointer( bool centerize );
 
-		m_widget = widget;
-		m_initial_pos = QCursor::pos();
-		m_trackingEstablished = false;
-		m_motion_delta_function = motion_delta_function;
-		m_focus_out_function = focus_out_function;
-
-		m_widget->installEventFilter( this );
-		m_widget->grabMouse( Qt::CursorShape::BlankCursor ); // is only needed for released mouse freezing, prevents certain glitches
-		/* using center for tracking for max safety */
-		QCursor::setPos( getCenter() );
+	static FreezePointer* active(){
+		return s_active;
 	}
-
-	void unfreeze_pointer( bool centerize ){
-		ASSERT_MESSAGE( m_widget != nullptr, "can't unfreeze pointer: is not frozen" );
-
-		m_rescueTimer.stop();
-		m_widget->releaseMouse();
-		m_widget->removeEventFilter( this );
-
-		if( centerize )
-			QCursor::setPos( getCenter() );
-		else
-			QCursor::setPos( m_initial_pos );
-
-		m_widget = nullptr;
+	const void* view() const {
+		return m_view;
 	}
-};
-
-
-
-
-
-class DeferredAdjustment
-{
-	int m_value;
-	QTimer m_timer;
-public:
-	template<class Functor>
-	DeferredAdjustment( Functor func ) {
-		m_timer.setSingleShot( true );
-		m_timer.callOnTimeout( [this, func](){ func( m_value ); } );
+	void motion( int x, int y, const MouseEvent& event ){
+		const auto function = m_motion; // may unfreeze
+		function( x, y, event );
 	}
-	void value_changed( int value ){
-		m_value = value;
-		if( !m_timer.isActive() )
-			m_timer.start();
+	void focusOut(){
+		const auto function = m_focusOut;
+		function();
 	}
 };

@@ -21,6 +21,8 @@
 
 #include "patchmanip.h"
 
+#include "unported.h"
+
 #include "debugging/debugging.h"
 
 
@@ -32,7 +34,6 @@
 #include "generic/callback.h"
 
 #include "texturelib.h"
-#include "gtkutil/image.h"
 #include "map.h"
 #include "mainframe.h"
 #include "commands.h"
@@ -707,9 +708,9 @@ void PatchPreferences_construct(){
 #include "generic/callback.h"
 
 void Patch_registerCommands(){
-	GlobalCommands_insert( "InvertCurveTextureX", makeCallbackF( Patch_FlipTextureX ), QKeySequence( "Ctrl+Shift+I" ) );
-	GlobalCommands_insert( "InvertCurveTextureY", makeCallbackF( Patch_FlipTextureY ), QKeySequence( "Shift+I" ) );
-	GlobalCommands_insert( "NaturalizePatch", makeCallbackF( Patch_NaturalTexture ), QKeySequence( "Ctrl+N" ) );
+	GlobalCommands_insert( "InvertCurveTextureX", makeCallbackF( Patch_FlipTextureX ), Accelerator( "Ctrl+Shift+I" ) );
+	GlobalCommands_insert( "InvertCurveTextureY", makeCallbackF( Patch_FlipTextureY ), Accelerator( "Shift+I" ) );
+	GlobalCommands_insert( "NaturalizePatch", makeCallbackF( Patch_NaturalTexture ), Accelerator( "Ctrl+N" ) );
 	GlobalCommands_insert( "PatchCylinder", makeCallbackF( Patch_Cylinder ) );
 //	GlobalCommands_insert( "PatchDenseCylinder", makeCallbackF( Patch_DenseCylinder ) );
 //	GlobalCommands_insert( "PatchVeryDenseCylinder", makeCallbackF( Patch_VeryDenseCylinder ) );
@@ -723,35 +724,35 @@ void Patch_registerCommands(){
 //	GlobalCommands_insert( "PatchSquareEndcap", makeCallbackF( Patch_SquareEndcap ) );
 	GlobalCommands_insert( "PatchCone", makeCallbackF( Patch_Cone ) );
 	GlobalCommands_insert( "PatchSphere", makeCallbackF( Patch_Sphere ) );
-	GlobalCommands_insert( "SimplePatchMesh", makeCallbackF( Patch_Plane ), QKeySequence( "Shift+P" ) );
-	GlobalCommands_insert( "PatchInsertFirstColumn", makeCallbackF( Patch_InsertFirstColumn ), QKeySequence( Qt::CTRL + Qt::SHIFT + Qt::Key_Plus + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "SimplePatchMesh", makeCallbackF( Patch_Plane ), Accelerator( "Shift+P" ) );
+	GlobalCommands_insert( "PatchInsertFirstColumn", makeCallbackF( Patch_InsertFirstColumn ), Accelerator( "Ctrl+Shift+Num++" ) );
 	GlobalCommands_insert( "PatchInsertLastColumn", makeCallbackF( Patch_InsertLastColumn ) );
-	GlobalCommands_insert( "PatchInsertFirstRow", makeCallbackF( Patch_InsertFirstRow ), QKeySequence( +Qt::CTRL + Qt::Key_Plus + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "PatchInsertFirstRow", makeCallbackF( Patch_InsertFirstRow ), Accelerator( "Ctrl+Num++" ) );
 	GlobalCommands_insert( "PatchInsertLastRow", makeCallbackF( Patch_InsertLastRow ) );
 	GlobalCommands_insert( "PatchDeleteFirstColumn", makeCallbackF( Patch_DeleteFirstColumn ) );
-	GlobalCommands_insert( "PatchDeleteLastColumn", makeCallbackF( Patch_DeleteLastColumn ), QKeySequence( Qt::CTRL + Qt::SHIFT + Qt::Key_Minus + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "PatchDeleteLastColumn", makeCallbackF( Patch_DeleteLastColumn ), Accelerator( "Ctrl+Shift+Num+-" ) );
 	GlobalCommands_insert( "PatchDeleteFirstRow", makeCallbackF( Patch_DeleteFirstRow ) );
-	GlobalCommands_insert( "PatchDeleteLastRow", makeCallbackF( Patch_DeleteLastRow ), QKeySequence( +Qt::CTRL + Qt::Key_Minus + Qt::KeypadModifier ) );
-	GlobalCommands_insert( "InvertCurve", makeCallbackF( Patch_Invert ), QKeySequence( "Ctrl+I" ) );
-	//GlobalCommands_insert( "RedisperseRows", makeCallbackF( Patch_RedisperseRows ), QKeySequence( "Ctrl+E" ) );
+	GlobalCommands_insert( "PatchDeleteLastRow", makeCallbackF( Patch_DeleteLastRow ), Accelerator( "Ctrl+Num+-" ) );
+	GlobalCommands_insert( "InvertCurve", makeCallbackF( Patch_Invert ), Accelerator( "Ctrl+I" ) );
+	//GlobalCommands_insert( "RedisperseRows", makeCallbackF( Patch_RedisperseRows ), Accelerator( "Ctrl+E" ) );
 	GlobalCommands_insert( "RedisperseRows", makeCallbackF( Patch_RedisperseRows ) );
-	//GlobalCommands_insert( "RedisperseCols", makeCallbackF( Patch_RedisperseCols ), QKeySequence( "Ctrl+Shift+E" ) );
+	//GlobalCommands_insert( "RedisperseCols", makeCallbackF( Patch_RedisperseCols ), Accelerator( "Ctrl+Shift+E" ) );
 	GlobalCommands_insert( "RedisperseCols", makeCallbackF( Patch_RedisperseCols ) );
-	GlobalCommands_insert( "SmoothRows", makeCallbackF( Patch_SmoothRows ), QKeySequence( "Ctrl+W" ) );
-	GlobalCommands_insert( "SmoothCols", makeCallbackF( Patch_SmoothCols ), QKeySequence( "Ctrl+Shift+W" ) );
-	GlobalCommands_insert( "MatrixTranspose", makeCallbackF( Patch_Transpose ), QKeySequence( "Ctrl+Shift+M" ) );
-	GlobalCommands_insert( "CapCurrentCurve", makeCallbackF( Patch_Cap ), QKeySequence( "Shift+C" ) );
-//	GlobalCommands_insert( "MakeOverlayPatch", makeCallbackF( Patch_OverlayOn ), QKeySequence( "Y" ) );
-//	GlobalCommands_insert( "ClearPatchOverlays", makeCallbackF( Patch_OverlayOff ), QKeySequence( "Ctrl+L" ) );
+	GlobalCommands_insert( "SmoothRows", makeCallbackF( Patch_SmoothRows ), Accelerator( "Ctrl+W" ) );
+	GlobalCommands_insert( "SmoothCols", makeCallbackF( Patch_SmoothCols ), Accelerator( "Ctrl+Shift+W" ) );
+	GlobalCommands_insert( "MatrixTranspose", makeCallbackF( Patch_Transpose ), Accelerator( "Ctrl+Shift+M" ) );
+	GlobalCommands_insert( "CapCurrentCurve", makeCallbackF( Patch_Cap ), Accelerator( "Shift+C" ) );
+//	GlobalCommands_insert( "MakeOverlayPatch", makeCallbackF( Patch_OverlayOn ), Accelerator( "Y" ) );
+//	GlobalCommands_insert( "ClearPatchOverlays", makeCallbackF( Patch_OverlayOff ), Accelerator( "Ctrl+L" ) );
 	GlobalCommands_insert( "PatchDeform", makeCallbackF( Patch_Deform ) );
-	GlobalCommands_insert( "PatchThicken", makeCallbackF( Patch_Thicken ), QKeySequence( "Ctrl+T" ) );
+	GlobalCommands_insert( "PatchThicken", makeCallbackF( Patch_Thicken ), Accelerator( "Ctrl+T" ) );
 }
 
-void Patch_constructToolbar( QToolBar* toolbar ){
+void Patch_constructToolbar( ToolBar* toolbar ){
 	toolbar_append_button( toolbar, "Put caps on the current patch", "curve_cap.png", "CapCurrentCurve" );
 }
 
-void Patch_constructMenu( QMenu* menu ){
+void Patch_constructMenu( Menu* menu ){
 	create_menu_item_with_mnemonic( menu, "Simple Patch Mesh...", "SimplePatchMesh" );
 	create_menu_item_with_mnemonic( menu, "Bevel", "PatchBevel" );
 	create_menu_item_with_mnemonic( menu, "End cap", "PatchEndCap" );
@@ -763,9 +764,8 @@ void Patch_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Sphere (9x5)", "PatchSphere" );
 	create_menu_item_with_mnemonic( menu, "Exact Sphere...", "PatchXactSphere" );
 //	{
-//		QMenu* submenu = menu->addMenu( "More Cylinders" );
+//		Menu* submenu = menu->addMenu( "More Cylinders" );
 
-//		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 //		create_menu_item_with_mnemonic( submenu, "Dense Cylinder", "PatchDenseCylinder" );
 //		create_menu_item_with_mnemonic( submenu, "Very Dense Cylinder", "PatchVeryDenseCylinder" );
@@ -780,9 +780,8 @@ void Patch_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Cap Selection", "CapCurrentCurve" );
 	menu->addSeparator();
 	{
-		QMenu* submenu = menu->addMenu( "Insert/Delete" );
+		Menu* submenu = menu->addMenu( "Insert/Delete" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		create_menu_item_with_mnemonic( submenu, "Insert (2) First Columns", "PatchInsertFirstColumn" );
 		create_menu_item_with_mnemonic( submenu, "Insert (2) Last Columns", "PatchInsertLastColumn" );
@@ -798,9 +797,8 @@ void Patch_constructMenu( QMenu* menu ){
 	}
 	menu->addSeparator();
 	{
-		QMenu* submenu = menu->addMenu( "Matrix" );
+		Menu* submenu = menu->addMenu( "Matrix" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		create_menu_item_with_mnemonic( submenu, "Invert", "InvertCurve" );
 		create_menu_item_with_mnemonic( submenu, "Transpose", "MatrixTranspose" );
@@ -815,9 +813,8 @@ void Patch_constructMenu( QMenu* menu ){
 	}
 	menu->addSeparator();
 	{
-		QMenu* submenu = menu->addMenu( "Texture" );
+		Menu* submenu = menu->addMenu( "Texture" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		create_menu_item_with_mnemonic( submenu, "Reset Texture", "TextureReset/Cap" );
 		create_menu_item_with_mnemonic( submenu, "Naturalize", "NaturalizePatch" );
@@ -826,9 +823,8 @@ void Patch_constructMenu( QMenu* menu ){
 	}
 //	menu->addSeparator();
 //	{ //unfinished
-//		QMenu* submenu = menu->addMenu( "Overlay" );
+//		Menu* submenu = menu->addMenu( "Overlay" );
 
-//		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 //		create_menu_item_with_mnemonic( submenu, "Set", "MakeOverlayPatch" );
 //		create_menu_item_with_mnemonic( submenu, "Clear", "ClearPatchOverlays" );
@@ -839,207 +835,22 @@ void Patch_constructMenu( QMenu* menu ){
 }
 
 
-#include "gtkutil/dialog.h"
-#include "gtkutil/spinbox.h"
-
-#include <QDialog>
-#include "gtkutil/combobox.h"
-#include <QCheckBox>
-#include <QFormLayout>
-#include <QDialogButtonBox>
-#include <QButtonGroup>
-#include <QRadioButton>
-
 void DoNewPatchDlg( EPatchPrefab prefab, int minrows, int mincols, int defrows, int defcols, int maxrows, int maxcols ){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Patch density" );
-
-	auto *width = new ComboBox;
-	auto *height = new ComboBox;
-	auto *redisperseCheckBox = new QCheckBox( "Square" );
-
-	{
-		auto *form = new QFormLayout( &dialog );
-		form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		{
-			{
-#define D_ITEM( x ) if ( x >= mincols && ( !maxcols || x <= maxcols ) ) width->addItem( # x )
-				D_ITEM( 3 );
-				D_ITEM( 5 );
-				D_ITEM( 7 );
-				D_ITEM( 9 );
-				D_ITEM( 11 );
-				D_ITEM( 13 );
-				D_ITEM( 15 );
-				D_ITEM( 17 );
-				D_ITEM( 19 );
-				D_ITEM( 21 );
-				D_ITEM( 23 );
-				D_ITEM( 25 );
-				D_ITEM( 27 );
-				D_ITEM( 29 );
-				D_ITEM( 31 ); // MAX_PATCH_SIZE is 32, so we should be able to do 31...
-#undef D_ITEM
-				form->addRow( "Width:", width );
-			}
-			{
-#define D_ITEM( x ) if ( x >= minrows && ( !maxrows || x <= maxrows ) ) height->addItem( # x )
-				D_ITEM( 3 );
-				D_ITEM( 5 );
-				D_ITEM( 7 );
-				D_ITEM( 9 );
-				D_ITEM( 11 );
-				D_ITEM( 13 );
-				D_ITEM( 15 );
-				D_ITEM( 17 );
-				D_ITEM( 19 );
-				D_ITEM( 21 );
-				D_ITEM( 23 );
-				D_ITEM( 25 );
-				D_ITEM( 27 );
-				D_ITEM( 29 );
-				D_ITEM( 31 ); // MAX_PATCH_SIZE is 32, so we should be able to do 31...
-#undef D_ITEM
-				form->addRow( "Height:", height );
-			}
-
-			if( prefab != EPatchPrefab::Plane ){
-				redisperseCheckBox->setToolTip( "Redisperse columns & rows" );
-				form->addWidget( redisperseCheckBox );
-			}
-		}
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			form->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-	// Initialize dialog
-	width->setCurrentIndex( ( defcols - mincols ) / 2 );
-	height->setCurrentIndex( ( defrows - minrows ) / 2 );
-
-	if ( dialog.exec() ) {
-		const int w = width->currentIndex() * 2 + mincols;
-		const int h = height->currentIndex() * 2 + minrows;
-		const bool redisperse = redisperseCheckBox->isChecked();
-		Scene_PatchConstructPrefab( GlobalSceneGraph(), PatchCreator_getBounds(), TextureBrowser_GetSelectedShader(), prefab, GlobalXYWnd_getCurrentViewType(), w, h, redisperse );
-	}
+	Unported_show( "Patch density" );
 }
-
 
 void DoPatchDeformDlg(){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Patch deform" );
-
-	auto *spin = new SpinBox( -9999, 9999, 64 );
-
-	RadioHBox radioBox = RadioHBox_new( (const char*[]){ "X", "Y", "Z" } );
-	radioBox.m_radio->button( 2 )->setChecked( true );
-
-	{
-		auto *form = new QFormLayout( &dialog );
-		form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		form->addRow( new SpinBoxLabel( "Max deform:", spin ), spin );
-		form->addRow( "", radioBox.m_hbox );
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			form->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-	if ( dialog.exec() ) {
-		const int deform = spin->value();
-		const int axis = radioBox.m_radio->checkedId();
-		Scene_PatchDeform( GlobalSceneGraph(), deform, axis );
-	}
+	Unported_show( "Patch deform" );
 }
-
-
 
 void DoCapDlg(){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Cap" );
-
-	auto *group = new QButtonGroup( &dialog );
-	{
-		auto *form = new QFormLayout( &dialog );
-		form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		{
-			const char* iconlabel[][2] = { { "cap_bevel.png", "Bevel" },
-			                               { "cap_endcap.png", "Endcap" },
-			                               { "cap_ibevel.png", "Inverted Bevel" },
-			                               { "cap_iendcap.png", "Inverted Endcap" },
-			                               { "cap_cylinder.png", "Cylinder" } };
-			for( size_t i = 0; i < std::size( iconlabel ); ++i ){
-				const auto [ stricon, strlabel ] = iconlabel[i];
-				auto *label = new QLabel;
-				const int iconSize = label->style()->pixelMetric( QStyle::PixelMetric::PM_LargeIconSize );
-				auto pixmap = new_local_image( stricon );
-				pixmap.setDevicePixelRatio( label->devicePixelRatio() );
-				label->setPixmap( pixmap.scaledToHeight( iconSize * label->devicePixelRatio(), Qt::TransformationMode::SmoothTransformation ) );
-				auto *button = new QRadioButton( strlabel );
-				group->addButton( button, i ); // set ids 0+, default ones are negative
-				form->addRow( label, button );
-			}
-			for( int i = 0; i < form->count(); ++i )
-				form->itemAt( i )->setAlignment( Qt::AlignmentFlag::AlignVCenter );
-		}
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			form->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-	// Initialize dialog
-	group->button( 0 )->setChecked( true );
-
-	if( dialog.exec() ){
-		Scene_PatchDoCap_Selected( GlobalSceneGraph(), TextureBrowser_GetSelectedShader(), static_cast<EPatchCap>( group->checkedId() ) );
-	}
+	Unported_show( "Cap" );
 }
-
 
 void DoPatchThickenDlg(){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Patch thicken" );
-
-	const int grid = std::max( GetGridSize(), 1.f );
-	auto *spin = new SpinBox( -9999, 9999, grid, 2, grid );
-
-	RadioHBox radioBox = RadioHBox_new( (const char*[]){ "X", "Y", "Z", "Normal" } );
-	radioBox.m_radio->button( 3 )->setChecked( true );
-
-	auto *check = new QCheckBox( "Side walls" );
-	check->setChecked( true );
-
-	{
-		auto *form = new QFormLayout( &dialog );
-		form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		form->addRow( new SpinBoxLabel( "Thickness:", spin ), spin );
-		form->addRow( "", radioBox.m_hbox );
-		form->addWidget( check );
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			form->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-	if ( dialog.exec() ) {
-		const int thickness = spin->value();
-		const bool seams = check->isChecked();
-		const int axis = radioBox.m_radio->checkedId(); // 3 == Extrude along normals
-
-		Scene_PatchThicken( GlobalSceneGraph(), thickness, seams, axis );
-	}
+	Unported_show( "Patch thicken" );
 }
+
 
 
 

@@ -592,8 +592,8 @@ void Scene_ExpandSelectionToLayers(){
 
 #include "commands.h"
 void Layers_registerCommands(){
-	GlobalCommands_insert( "ExpandSelectionToLayers", makeCallbackF( Scene_ExpandSelectionToLayers ), QKeySequence( "Ctrl+Q" ) );
-	GlobalCommands_insert( "LayersMenu", makeCallbackF( context_moveto_menu ), QKeySequence( "Shift+Q" ) );
+	GlobalCommands_insert( "ExpandSelectionToLayers", makeCallbackF( Scene_ExpandSelectionToLayers ), Accelerator( "Ctrl+Q" ) );
+	GlobalCommands_insert( "LayersMenu", makeCallbackF( context_moveto_menu ), Accelerator( "Shift+Q" ) );
 }
 
 void Layers_registerShortcuts(){

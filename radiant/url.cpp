@@ -21,17 +21,22 @@
 
 #include "url.h"
 
+#include <SDL3/SDL_misc.h>
+
+#include <cstring>
+#include <string>
+
 #include "mainframe.h"
 #include "gtkutil/messagebox.h"
-#include <QDesktopServices>
-#include <QUrl>
 
 void OpenURL( const char *url ){
 	// let's put a little comment
 	globalOutputStream() << "OpenURL: " << url << '\n';
-	// QUrl::fromUserInput appears to work well for urls and local paths with spaces
-	// alternatively can prepend file:/// to the latter and use default QUrl constructor
-	if ( !QDesktopServices::openUrl( QUrl::fromUserInput( url ) ) ) {
-		qt_MessageBox( MainFrame_getWindow(), "Failed to launch browser!" );
+	// local paths need the scheme, and spaces have to be escaped
+	std::string address = strstr( url, "://" ) != nullptr ? url : std::string( "file://" ) + ( url[0] == '/' ? "" : "/" ) + url;
+	for ( size_t i = 0; ( i = address.find( ' ', i ) ) != std::string::npos; )
+		address.replace( i, 1, "%20" );
+	if ( !SDL_OpenURL( address.c_str() ) ) {
+		message_box( "Failed to launch browser!" );
 	}
 }

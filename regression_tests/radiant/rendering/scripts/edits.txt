@@ -1,4 +1,5 @@
 window 1200 800
+views 1388 920 926 1398
 view XY 0 0 0 1.2
 wait 300
 command SetGrid8

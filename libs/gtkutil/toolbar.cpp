@@ -1,38 +1,108 @@
-/*
-   Copyright (C) 2001-2006, William Joseph.
-   All Rights Reserved.
-
-   This file is part of GtkRadiant.
-
-   GtkRadiant is free software; you can redistribute it and/or modify
-   it under the terms of the GNU General Public License as published by
-   the Free Software Foundation; either version 2 of the License, or
-   (at your option) any later version.
-
-   GtkRadiant is distributed in the hope that it will be useful,
-   but WITHOUT ANY WARRANTY; without even the implied warranty of
-   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-   GNU General Public License for more details.
-
-   You should have received a copy of the GNU General Public License
-   along with GtkRadiant; if not, write to the Free Software
-   Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- */
-
 #include "toolbar.h"
 
-#include "generic/callback.h"
+#include "ui/ui.h"
 
-#include "accelerator.h"
-#include "image.h"
+static std::vector<ToolBar*> g_toolbars;
 
-
-QAction* toolbar_append_button( QToolBar* toolbar, const char* description, const char* icon, const Callback<void()>& callback ){
-	return toolbar->addAction( new_local_icon( icon ), description, callback );
+ToolBar::ToolBar(){
+	g_toolbars.push_back( this );
 }
 
-QAction* toolbar_append_toggle_button( QToolBar* toolbar, const char* description, const char* icon, const Callback<void()>& callback ){
-	QAction *button = toolbar_append_button( toolbar, description, icon, callback );
-	button->setCheckable( true );
-	return button;
+ToolBar::~ToolBar(){
+	std::erase( g_toolbars, this );
+}
+
+const std::vector<ToolBar*>& ToolBar::all(){
+	return g_toolbars;
+}
+
+Action* ToolBar::addAction( const char* icon, const char* tooltip, std::function<void()> triggered ){
+	auto& action = actions.emplace_back( std::make_unique<Action>() );
+	action->icon = icon;
+	action->tooltip = tooltip;
+	action->triggered = std::move( triggered );
+	return action.get();
+}
+
+Action* ToolBar::addSeparator(){
+	auto& action = actions.emplace_back( std::make_unique<Action>() );
+	action->separator = true;
+	return action.get();
+}
+
+Action* toolbar_append_button( ToolBar* toolbar, const char* description, const char* icon, const Callback<void()>& callback ){
+	return toolbar->addAction( icon, description, [callback]{ callback(); } );
+}
+
+/// \brief Puts the shortcut behind the first line of the tooltip.
+static std::string tooltip( const Action& action ){
+	if ( action.accelerator == nullptr || !action.accelerator->valid() ) {
+		return action.tooltip;
+	}
+	const size_t line = std::min( action.tooltip.find( '\n' ), action.tooltip.size() );
+	return action.tooltip.substr( 0, line ) + " (" + action.accelerator->toString() + ")" + action.tooltip.substr( line );
+}
+
+int ToolBar_size( ui::Ui& ui ){
+	return ui.px( 28 );
+}
+
+bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rect& rect, bool vertical ){
+	const int size = ui.px( 26 );
+	const int gap = ui.px( 7 );
+	const int length = vertical ? rect.h : rect.w;
+	int position = ui.px( 1 );
+	bool separator = false, any = false;
+	ui.drawRect( rect, ui.theme().panel );
+	const bool hovered = ui::contains( rect, ui.mouseX(), ui.mouseY() );
+	if ( hovered && !std::exchange( toolbar.hovered, hovered ) && toolbar.entered ) {
+		toolbar.entered();
+	}
+	toolbar.hovered = hovered;
+	mu_push_id( &ui.mu(), name, int( strlen( name ) ) );
+	for ( size_t i = 0; i < toolbar.actions.size(); ++i )
+	{
+		Action& action = *toolbar.actions[i];
+		if ( !action.visible ) {
+			continue;
+		}
+		if ( action.separator ) {
+			separator = any;
+			continue;
+		}
+		if ( std::exchange( separator, false ) ) {
+			const int middle = position + gap / 2;
+			ui.drawRect( vertical ? ui::Rect{ rect.x + ui.px( 4 ), rect.y + middle, rect.w - ui.px( 8 ), 1 }
+			                      : ui::Rect{ rect.x + middle, rect.y + ui.px( 4 ), 1, rect.h - ui.px( 8 ) }, ui.theme().border );
+			position += gap;
+		}
+		if ( position + size > length ) {
+			break;
+		}
+		any = true;
+		const ui::Rect place = vertical ? ui::Rect{ rect.x + ( rect.w - size ) / 2, rect.y + position, size, size }
+		                                : ui::Rect{ rect.x + position, rect.y + ( rect.h - size ) / 2, size, size };
+		position += size;
+		if ( action.triggeredRight ) {
+			for ( ui::Event& event : ui.events() )
+				if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && ui::contains( place, event.x, event.y ) ) {
+					event.consumed = true;
+					ui.post( action.triggeredRight );
+				}
+		}
+		mu_push_id( &ui.mu(), &i, sizeof( i ) ); // icons may repeat
+		mu_layout_set_next( &ui.mu(), place, 0 );
+		if ( ui::iconButton( ui, action.icon, tooltip( action ), action.checked && action.checked(), action.enabled ) && action.triggered ) {
+			ui.post( action.triggered );
+		}
+		mu_pop_id( &ui.mu() );
+	}
+	mu_pop_id( &ui.mu() );
+
+	for ( ui::Event& event : ui.events() )
+		if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && ui::contains( rect, event.x, event.y ) ) {
+			event.consumed = true;
+			return true;
+		}
+	return false;
 }

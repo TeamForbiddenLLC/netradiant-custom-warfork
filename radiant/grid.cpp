@@ -31,6 +31,7 @@
 #include "stringio.h"
 
 #include "gtkmisc.h"
+#include "stream/stringstream.h"
 #include "commands.h"
 #include "preferences.h"
 
@@ -84,20 +85,12 @@ const char *const g_gridnames[] = {
 	"1024",
 };
 
-std::array<QAction *, std::size( g_gridnames )> g_gridActions{};
-
 inline GridPower GridPower_forGridDefault( int gridDefault ){
 	return static_cast<GridPower>( gridDefault - 3 );
 }
 
 inline int GridDefault_forGridPower( GridPower gridPower ){
 	return gridPower + 3;
-}
-
-inline void gridActions_setChecked( GridPower gridPower ){
-	auto *action = g_gridActions[GridDefault_forGridPower( gridPower )];
-	ASSERT_NOTNULL( action );
-	action->setChecked( true );
 }
 
 int g_grid_default = GridDefault_forGridPower( GRIDPOWER_16 );
@@ -141,7 +134,6 @@ void GridPrev(){
 	g_grid_snap = true;
 	if ( g_grid_power > GRIDPOWER_0125 ) {
 		setGridPower( static_cast<GridPower>( --g_grid_power ) );
-		gridActions_setChecked( static_cast<GridPower>( g_grid_power ) );
 	}
 }
 
@@ -149,7 +141,6 @@ void GridNext(){
 	g_grid_snap = true;
 	if ( g_grid_power < GRIDPOWER_1024 ) {
 		setGridPower( static_cast<GridPower>( ++g_grid_power ) );
-		gridActions_setChecked( static_cast<GridPower>( g_grid_power ) );
 	}
 }
 
@@ -181,53 +172,34 @@ typedef FreeCaller<void(const IntImportCallback&), maxGridCoordPowerExport> maxG
 
 
 void Grid_registerCommands(){
-	GlobalCommands_insert( "GridDown", makeCallbackF( GridPrev ), QKeySequence( "[" ) );
-	GlobalCommands_insert( "GridUp", makeCallbackF( GridNext ), QKeySequence( "]" ) );
+	GlobalCommands_insert( "GridDown", makeCallbackF( GridPrev ), Accelerator( "[" ) );
+	GlobalCommands_insert( "GridUp", makeCallbackF( GridNext ), Accelerator( "]" ) );
 
 	GlobalCommands_insert( "ToggleGridSnap", makeCallbackF( ToggleGridSnap ) );
 
 	GlobalCommands_insert( "SetGrid0.125", makeCallbackF( setGridPower<GRIDPOWER_0125> ) );
 	GlobalCommands_insert( "SetGrid0.25", makeCallbackF( setGridPower<GRIDPOWER_025> ) );
 	GlobalCommands_insert( "SetGrid0.5", makeCallbackF( setGridPower<GRIDPOWER_05> ) );
-	GlobalCommands_insert( "SetGrid1", makeCallbackF( setGridPower<GRIDPOWER_1> ), QKeySequence( "1" ) );
-	GlobalCommands_insert( "SetGrid2", makeCallbackF( setGridPower<GRIDPOWER_2> ), QKeySequence( "2" ) );
-	GlobalCommands_insert( "SetGrid4", makeCallbackF( setGridPower<GRIDPOWER_4> ), QKeySequence( "3" ) );
-	GlobalCommands_insert( "SetGrid8", makeCallbackF( setGridPower<GRIDPOWER_8> ), QKeySequence( "4" ) );
-	GlobalCommands_insert( "SetGrid16", makeCallbackF( setGridPower<GRIDPOWER_16> ), QKeySequence( "5" ) );
-	GlobalCommands_insert( "SetGrid32", makeCallbackF( setGridPower<GRIDPOWER_32> ), QKeySequence( "6" ) );
-	GlobalCommands_insert( "SetGrid64", makeCallbackF( setGridPower<GRIDPOWER_64> ), QKeySequence( "7" ) );
-	GlobalCommands_insert( "SetGrid128", makeCallbackF( setGridPower<GRIDPOWER_128> ), QKeySequence( "8" ) );
-	GlobalCommands_insert( "SetGrid256", makeCallbackF( setGridPower<GRIDPOWER_256> ), QKeySequence( "9" ) );
+	GlobalCommands_insert( "SetGrid1", makeCallbackF( setGridPower<GRIDPOWER_1> ), Accelerator( "1" ) );
+	GlobalCommands_insert( "SetGrid2", makeCallbackF( setGridPower<GRIDPOWER_2> ), Accelerator( "2" ) );
+	GlobalCommands_insert( "SetGrid4", makeCallbackF( setGridPower<GRIDPOWER_4> ), Accelerator( "3" ) );
+	GlobalCommands_insert( "SetGrid8", makeCallbackF( setGridPower<GRIDPOWER_8> ), Accelerator( "4" ) );
+	GlobalCommands_insert( "SetGrid16", makeCallbackF( setGridPower<GRIDPOWER_16> ), Accelerator( "5" ) );
+	GlobalCommands_insert( "SetGrid32", makeCallbackF( setGridPower<GRIDPOWER_32> ), Accelerator( "6" ) );
+	GlobalCommands_insert( "SetGrid64", makeCallbackF( setGridPower<GRIDPOWER_64> ), Accelerator( "7" ) );
+	GlobalCommands_insert( "SetGrid128", makeCallbackF( setGridPower<GRIDPOWER_128> ), Accelerator( "8" ) );
+	GlobalCommands_insert( "SetGrid256", makeCallbackF( setGridPower<GRIDPOWER_256> ), Accelerator( "9" ) );
 	GlobalCommands_insert( "SetGrid512", makeCallbackF( setGridPower<GRIDPOWER_512> ) );
 	GlobalCommands_insert( "SetGrid1024", makeCallbackF( setGridPower<GRIDPOWER_1024> ) );
 }
 
 
-void Grid_constructMenu( QMenu* menu ){
-	g_gridActions = std::array{ // verify arrays size match this way
-		create_menu_item_with_mnemonic( menu, "Grid0.125", "SetGrid0.125" ),
-		create_menu_item_with_mnemonic( menu, "Grid0.25", "SetGrid0.25" ),
-		create_menu_item_with_mnemonic( menu, "Grid0.5", "SetGrid0.5" ),
-		create_menu_item_with_mnemonic( menu, "Grid1", "SetGrid1" ),
-		create_menu_item_with_mnemonic( menu, "Grid2", "SetGrid2" ),
-		create_menu_item_with_mnemonic( menu, "Grid4", "SetGrid4" ),
-		create_menu_item_with_mnemonic( menu, "Grid8", "SetGrid8" ),
-		create_menu_item_with_mnemonic( menu, "Grid16", "SetGrid16" ),
-		create_menu_item_with_mnemonic( menu, "Grid32", "SetGrid32" ),
-		create_menu_item_with_mnemonic( menu, "Grid64", "SetGrid64" ),
-		create_menu_item_with_mnemonic( menu, "Grid128", "SetGrid128" ),
-		create_menu_item_with_mnemonic( menu, "Grid256", "SetGrid256" ),
-		create_menu_item_with_mnemonic( menu, "Grid512", "SetGrid512" ),
-		create_menu_item_with_mnemonic( menu, "Grid1024", "SetGrid1024" )
-	};
-	// make them radio
-	auto *group = new QActionGroup( menu );
-	for( auto *action : g_gridActions ){
-		action->setCheckable( true );
-		action->setActionGroup( group );
+void Grid_constructMenu( Menu* menu ){
+	for ( std::size_t i = 0; i < std::size( g_gridnames ); ++i )
+	{
+		Action* action = create_menu_item_with_mnemonic( menu, StringStream<32>( "Grid", g_gridnames[i] ), StringStream<32>( "SetGrid", g_gridnames[i] ) );
+		action->checked = [i]{ return GridDefault_forGridPower( static_cast<GridPower>( g_grid_power ) ) == int( i ); };
 	}
-	// activate current
-	gridActions_setChecked( static_cast<GridPower>( g_grid_power ) );
 }
 
 void Grid_registerShortcuts(){

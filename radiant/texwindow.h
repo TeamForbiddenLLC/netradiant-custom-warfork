@@ -25,12 +25,13 @@
 #include "signal/signalfwd.h"
 #include "math/vectorfwd.h"
 
-class QWidget;
-QWidget* TextureBrowser_constructWindow( QWidget* toplevel );
+class Panel;
+Panel* TextureBrowser_constructWindow();
 void TextureBrowser_destroyWindow();
 
 
 const char* TextureBrowser_GetSelectedShader();
+void TextureBrowser_SetSelectedShader( const char* shader );
 void TextureBrowser_show();
 
 void TextureBrowser_Construct();
@@ -39,7 +40,7 @@ void TextureBrowser_Destroy();
 
 typedef Callback<void(const char*)> StringImportCallback;
 
-extern QWidget* g_page_textures;
+extern Panel* g_page_textures;
 void TextureBrowser_exportTitle( const StringImportCallback& importer );
 typedef FreeCaller<void(const StringImportCallback&), TextureBrowser_exportTitle> TextureBrowserExportTitleCaller;
 

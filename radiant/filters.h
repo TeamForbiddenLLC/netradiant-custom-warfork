@@ -21,4 +21,4 @@
 
 #pragma once
 
-void Filters_constructMenu( class QMenu* menu );
+void Filters_constructMenu( class Menu* menu );

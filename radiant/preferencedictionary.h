@@ -64,6 +64,10 @@ public:
 	iterator find( const char* name ){
 		return m_preferences.find( name );
 	}
+	/// \brief Loaded values that nothing has registered, like those of a plugin that isn't there. They are saved unchanged.
+	const std::map<CopiedString, CopiedString>& unknown() const {
+		return m_cache;
+	}
 
 	void registerPreference( const char* name, const StringImportCallback& importer, const StringExportCallback& exporter ) override {
 		m_preferences.insert( PreferenceEntries::value_type( name, PreferenceEntry( importer, exporter ) ) );
@@ -160,7 +164,16 @@ public:
 
 			importer.popElement( epair_element.name() );
 			importer.write( "\n", 1 );
+		}		for ( const auto& [ key, value ] : m_preferences.unknown() )
+		{
+			XMLPreferenceElement epair_element( key.c_str() );
+
+			importer.pushElement( epair_element );
+			importer.write( value.c_str(), string_length( value.c_str() ) );
+			importer.popElement( epair_element.name() );
+			importer.write( "\n", 1 );
 		}
+
 
 		importer.popElement( qpref_element.name() );
 		importer.write( "\n", 1 );

@@ -24,7 +24,6 @@
 
 #include "itoolbar.h"
 #include "gtkmisc.h"
-#include "gtkutil/image.h"
 #include "modulesystem.h"
 
 #include "stream/stringstream.h"
@@ -35,7 +34,7 @@
 #include "plugin.h"
 #include "pluginmanager.h"
 
-QIcon new_plugin_icon( const char* filename ){
+std::string new_plugin_icon( const char* filename ){
 	StringOutputStream fullpath( 256 );
 
 	const char *rootdir[][ 2 ] = { { AppPath_get(), g_pluginsDir }, { GameToolsPath_get(), g_pluginsDir }, { AppPath_get(), g_modulesDir } };
@@ -43,12 +42,12 @@ QIcon new_plugin_icon( const char* filename ){
 	for( const auto [ root, dir ] : rootdir )
 		for( const auto *ext : { ".svg", ".png" } )
 			if( file_exists( fullpath( root, dir, "bitmaps/", PathExtensionless( filename ), ext ) ) )
-				return QIcon( fullpath.c_str() );
+				return fullpath.c_str();
 
 	return {};
 }
 
-void toolbar_insert( QToolBar *toolbar, const char* icon, const char* text, const char* tooltip, IToolbarButton::EType type, const IToolbarButton* ibutton, const char *pluginName ){
+void toolbar_insert( ToolBar *toolbar, const char* icon, const char* text, const char* tooltip, IToolbarButton::EType type, const IToolbarButton* ibutton, const char *pluginName ){
 	switch ( type )
 	{
 	case IToolbarButton::eSpace:
@@ -56,8 +55,8 @@ void toolbar_insert( QToolBar *toolbar, const char* icon, const char* text, cons
 		return;
 	case IToolbarButton::eButton:
 		{
-			toolbar_append_button( toolbar, tooltip, new_local_icon( icon ), plugin_construct_command_name( pluginName, text ).c_str() );
-			// QAction *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
+			toolbar_append_button( toolbar, tooltip, icon, plugin_construct_command_name( pluginName, text ).c_str() );
+			// Action *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
 			// button->setToolTip( tooltip );
 		}
 		return;
@@ -66,9 +65,9 @@ void toolbar_insert( QToolBar *toolbar, const char* icon, const char* text, cons
 			//. fixme need consistent plugin command names (same in menu and toolbar) for the current command system
 			// now they are defined in 3 places, also must be used in menu to work in toolbar
 			// also no defined toggle menu item support (->setCheckable( true ) is some workaround now)
-			toolbar_append_button( toolbar, tooltip, new_local_icon( icon ), plugin_construct_command_name( pluginName, text ).c_str() )->setCheckable( true );
+			toolbar_append_button( toolbar, tooltip, icon, plugin_construct_command_name( pluginName, text ).c_str() );
 			// toolbar_append_toggle_button( toolbar, tooltip, new_plugin_icon( icon ), plugin_construct_command_name( pluginName, text ).c_str() );
-			// QAction *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
+			// Action *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
 			// button->setToolTip( tooltip );
 			// button->setCheckable( true );
 		}
@@ -82,18 +81,18 @@ void toolbar_insert( QToolBar *toolbar, const char* icon, const char* text, cons
 	}
 }
 
-void PlugInToolbar_AddButton( QToolBar* toolbar, const IToolbarButton* button, const char *pluginName ){
+void PlugInToolbar_AddButton( ToolBar* toolbar, const IToolbarButton* button, const char *pluginName ){
 	toolbar_insert( toolbar, button->getImage(), button->getText(), button->getTooltip(), button->getType(), button, pluginName );
 }
 
-QToolBar* g_plugin_toolbar = 0;
+ToolBar* g_plugin_toolbar = 0;
 
 void PluginToolbar_populate(){
 	class AddToolbarItemVisitor : public ToolbarModules::Visitor
 	{
-		QToolBar* m_toolbar;
+		ToolBar* m_toolbar;
 	public:
-		AddToolbarItemVisitor( QToolBar* toolbar )
+		AddToolbarItemVisitor( ToolBar* toolbar )
 			: m_toolbar( toolbar ){
 		}
 		void visit( const char* name, const _QERPlugToolbarTable& table ) const override {
@@ -114,7 +113,7 @@ void PluginToolbar_clear(){
 #endif
 }
 
-void create_plugin_toolbar( QToolBar *toolbar ){
+void create_plugin_toolbar( ToolBar *toolbar ){
 	g_plugin_toolbar = toolbar;
 	PluginToolbar_populate();
 }

@@ -322,8 +322,8 @@ public:
 class TextureKeyHashNoCase
 {
 public:
-	typedef hash_t hash_type;
-	hash_t operator()( const TextureKey& key ) const {
+	typedef hash32_t hash_type;
+	hash32_t operator()( const TextureKey& key ) const {
 		return hash_combine( string_hash_nocase( key.second.c_str() ), pod_hash( key.first ) );
 	}
 };
@@ -653,8 +653,6 @@ void TextureModeExport( ETexturesMode& self, const IntImportCallback& importer )
 }
 typedef ReferenceCaller<ETexturesMode, void(const IntImportCallback&), TextureModeExport> TextureModeExportCaller;
 
-#include <QComboBox>
-#include <QEvent>
 
 void Textures_constructPreferences( PreferencesPage& page ){
 	{
@@ -681,45 +679,6 @@ void Textures_constructPreferences( PreferencesPage& page ){
 		    IntImportCallback( TextureModeImportCaller( g_texture_mode ) ),
 		    IntExportCallback( TextureModeExportCaller( g_texture_mode ) )
 		);
-	}
-	{
-		//. note workaround: openGL is initialised after prefs dlg is constructed
-		//. solution for now is to defer dependent preference construction
-		class Filter : public QObject
-		{
-			using QObject::QObject;
-		protected:
-			bool eventFilter( QObject *obj, QEvent *event ) override {
-				if( event->type() == QEvent::Polish ) {
-					const char* compression_none[] = { "None" };
-					const char* compression_opengl[] = { "None", "OpenGL ARB" };
-					const char* compression_s3tc[] = { "None", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
-					const char* compression_opengl_s3tc[] = { "None", "OpenGL ARB", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
-					const StringArrayRange compression(
-					    ( g_texture_globals.m_bOpenGLCompressionSupported )
-					    ? ( g_texture_globals.m_bS3CompressionSupported )
-					      ? StringArrayRange( compression_opengl_s3tc )
-					      : StringArrayRange( compression_opengl )
-					    : ( g_texture_globals.m_bS3CompressionSupported )
-					      ? StringArrayRange( compression_s3tc )
-					      : StringArrayRange( compression_none )
-					);
-					QComboBox *combo = static_cast<QComboBox *>( obj );
-					for( const char *c : compression )
-						combo->addItem( c );
-					obj->removeEventFilter( this );
-				}
-				return QObject::eventFilter( obj, event ); // standard event processing
-			}
-		};
-
-		QComboBox *combo = page.appendCombo(
-		    "Hardware Texture Compression",
-		    StringArrayRange(),
-		    TextureCompressionImportCaller( g_texture_globals.m_nTextureCompressionFormat ),
-		    IntExportCaller( reinterpret_cast<int&>( g_texture_globals.m_nTextureCompressionFormat ) )
-		);
-		combo->installEventFilter( new Filter( combo ) );
 	}
 	page.appendCheckBox( "", "Anisotropy",
 	                     FreeCaller<void(bool), Textures_SetAnisotropy>(),

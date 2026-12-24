@@ -302,8 +302,8 @@ void Pointfile_Construct(){
 	GlobalShaderCache().attachRenderable( s_pointfile );
 
 	GlobalCommands_insert( "TogglePointfile", makeCallbackF( Pointfile_Toggle ) );
-	GlobalCommands_insert( "NextLeakSpot", makeCallbackF( Pointfile_Next ), QKeySequence( "Ctrl+Shift+K" ) );
-	GlobalCommands_insert( "PrevLeakSpot", makeCallbackF( Pointfile_Prev ), QKeySequence( "Ctrl+Shift+L" ) );
+	GlobalCommands_insert( "NextLeakSpot", makeCallbackF( Pointfile_Next ), Accelerator( "Ctrl+Shift+K" ) );
+	GlobalCommands_insert( "PrevLeakSpot", makeCallbackF( Pointfile_Prev ), Accelerator( "Ctrl+Shift+L" ) );
 }
 
 void Pointfile_Destroy(){

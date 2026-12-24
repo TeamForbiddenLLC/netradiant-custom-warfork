@@ -26,7 +26,7 @@ void ModelBrowser_Construct();
 void ModelBrowser_Destroy();
 
 
-class QWidget* ModelBrowser_constructWindow( QWidget* toplevel );
+class Panel* ModelBrowser_constructWindow();
 void ModelBrowser_destroyWindow();
 
 void ModelBrowser_flushReferences();

@@ -1,0 +1,19 @@
+window 1200 800
+expect Texture browser is not ported yet
+press Edit
+expect Undo
+expect Ctrl+Z
+key Escape
+expect-not Ctrl+Z
+press Grid
+press Grid64
+expect G:64
+press Grid
+press Grid8
+expect G:8
+key 7
+expect G:64
+press Help
+expect About
+grab help main
+key Escape

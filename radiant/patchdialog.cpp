@@ -190,26 +190,3 @@ void patch_tesselation_update(){
 		g_subdivisions->update();
 	}
 }
-
-
-void Scene_PatchRotateTexture_Selected( scene::Graph& graph, float angle ){
-	Scene_forEachVisibleSelectedPatch( [angle]( Patch& patch ){ patch.RotateTexture( angle ); } );
-}
-
-inline float Patch_convertScale( float scale ){
-	if ( scale > 0 ) {
-		return scale;
-	}
-	if ( scale < 0 ) {
-		return -1 / scale;
-	}
-	return 1;
-}
-
-void Scene_PatchScaleTexture_Selected( scene::Graph& graph, float s, float t ){
-	Scene_forEachVisibleSelectedPatch( [s = Patch_convertScale( s ), t = Patch_convertScale( t )]( Patch& patch ){ patch.ScaleTexture( s, t ); } );
-}
-
-void Scene_PatchTranslateTexture_Selected( scene::Graph& graph, float s, float t ){
-	Scene_forEachVisibleSelectedPatch( [s, t]( Patch& patch ){ patch.TranslateTexture( s, t ); } );
-}

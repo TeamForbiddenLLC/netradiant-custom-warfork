@@ -21,4 +21,4 @@
 
 #pragma once
 
-void create_game_help_menu( class QMenu *menu );
+void create_game_help_menu( class Menu *menu );

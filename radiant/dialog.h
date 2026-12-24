@@ -21,10 +21,16 @@
 
 #pragma once
 
+#include "ui/ui.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include <list>
 
 #include "generic/callback.h"
-#include "gtkutil/dialog.h"
 #include "string/string.h"
 
 inline void BoolImport( bool& self, bool value ){
@@ -81,95 +87,101 @@ inline void StringExport( CopiedString& self, const StringImportCallback& import
 typedef ReferenceCaller<CopiedString, void(const StringImportCallback&), StringExport> StringExportCaller;
 
 
-struct DLG_DATA
+/// \brief One line of a form. Its value is a copy, which the import and export functions exchange with the setting.
+struct DialogItem
 {
-	virtual void release() = 0;
-	virtual void importData() const = 0;
-	virtual void exportData() const = 0;
+	enum Type { CheckBox, Combo, Slider, Radio, RadioIcons, Text, Path, Spinner } type{};
+	std::string name; ///< label on the left
+	std::string text; ///< of the check box
+	std::vector<std::string> options; ///< names, or icon files with RadioIcons
+	double min{}, max{}, step{ 1 };
+	int decimals{};
+	bool directory{}; ///< Path: browse for a directory
+
+	bool checked{};
+	int index{}; ///< Combo, Radio, RadioIcons
+	double number{}; ///< Slider, Spinner
+	std::string string; ///< Text, Path
+
+	std::function<void( DialogItem& )> importData; ///< setting to value
+	std::function<void( const DialogItem& )> exportData; ///< value to setting
+
+	const DialogItem* dependsOn{}; ///< check box that enables this item
+	bool enabled() const {
+		return dependsOn == nullptr || ( dependsOn->checked && dependsOn->enabled() );
+	}
 };
 
-template<typename FirstArgument>
-class CallbackDialogData;
+/// \brief Lines below each other. Items stay at their address.
+class DialogForm
+{
+public:
+	std::string title;
+	std::vector<std::unique_ptr<DialogItem>> items;
 
-typedef std::list<DLG_DATA*> DialogDataList;
+	void importData();
+	void exportData() const;
+	/// \brief Builds the lines at the current place of the layout.
+	void build( ui::Ui& ui );
+};
 
-#include <QDialog>
-class QGridLayout;
-class QCheckBox;
-class QComboBox;
-class QSlider;
-class QButtonGroup;
-class QLineEdit;
-class QSpinBox;
-class QDoubleSpinBox;
+enum class DialogCode { Rejected, Accepted };
 
+/// \brief Dialog that consists of forms. Changes have no effect until it is accepted.
 class Dialog
 {
-	QDialog* m_window{};
-	DialogDataList m_data;
+	std::vector<std::unique_ptr<DialogForm>> m_forms;
+	bool m_running{};
+	DialogCode m_code{};
 public:
-	virtual ~Dialog();
+	std::string title;
+	int width{ 560 }, height{ 200 };
 
-	/*!
-	   start modal dialog box
-	   you need to use AddModalButton to select eIDOK eIDCANCEL buttons
-	 */
-	QDialog::DialogCode DoModal();
-	void EndModal( QDialog::DialogCode code );
+	virtual ~Dialog() = default;
+
+	/// \brief Must not be called from a build function.
+	DialogCode DoModal();
+	void EndModal( DialogCode code ){
+		m_running = false;
+		m_code = code;
+	}
+	/// \brief Adds the forms. Called once, before the dialog is shown for the first time.
 	virtual void BuildDialog() = 0;
-	virtual void exportData();
-	virtual void importData();
-	virtual void PreModal() { };
-	virtual void PostModal( QDialog::DialogCode code ) { };
-	virtual void ShowDlg();
-	virtual void HideDlg();
-	void Create( QWidget *parent );
-	void Destroy();
-	QDialog* GetWidget(){
-		return m_window;
+	/// \brief Builds the content. Call EndModal() to close.
+	virtual void build( ui::Ui& ui );
+	virtual void PostModal( DialogCode code ) { };
+	void Create(){
+		if ( m_forms.empty() ) {
+			BuildDialog();
+		}
 	}
-	const QDialog* GetWidget() const {
-		return m_window;
+	void Destroy(){
+		m_forms.clear();
 	}
 
-	QCheckBox* addCheckBox( QGridLayout *grid, const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback );
-	QCheckBox* addCheckBox( QGridLayout *grid, const char* name, const char* flag, bool& data );
-	QComboBox* addCombo   ( QGridLayout *grid, const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
-	QComboBox* addCombo   ( QGridLayout *grid, const char* name, int& data, StringArrayRange values );
-	void addSlider        ( QGridLayout *grid, const char* name, int& data, int lower, int upper, int step_increment, int page_increment );
-	void addSlider        ( QGridLayout *grid, const char* name, float& data, double lower, double upper, double step_increment, double page_increment );
-	void addRadio         ( QGridLayout *grid, const char* name, StringArrayRange names, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
-	void addRadio         ( QGridLayout *grid, const char* name, int& data, StringArrayRange names );
-	void addRadioIcons    ( QGridLayout *grid, const char* name, StringArrayRange icons, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
-	void addRadioIcons    ( QGridLayout *grid, const char* name, int& data, StringArrayRange icons );
-	QWidget* addTextEntry ( QGridLayout *grid, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
-	QWidget* addEntry     ( QGridLayout *grid, const char* name, CopiedString& data ){
-		return addTextEntry( grid, name, StringImportCallback( StringImportCaller( data ) ), StringExportCallback( StringExportCaller( data ) ) );
+	DialogForm* addForm( const char* title );
+	const std::vector<std::unique_ptr<DialogForm>>& forms() const {
+		return m_forms;
 	}
-	void addPathEntry     ( QGridLayout *grid, const char* name, bool browse_directory, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
-	void addPathEntry     ( QGridLayout *grid, const char* name, CopiedString& data, bool directory );
-	QWidget* addSpinner   ( QGridLayout *grid, const char* name, int& data, int lower, int upper );
-	QWidget* addSpinner   ( QGridLayout *grid, const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
-	QWidget* addSpinner   ( QGridLayout *grid, const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals );
-	QWidget* addSpinner   ( QGridLayout* grid, const char* name, float& data, double lower, double upper, int decimals );
 
-protected:
-
-	void AddBoolToggleData  ( QCheckBox      &widget, const BoolImportCallback   &importCallback, const BoolExportCallback   &exportCallback );
-	void AddIntRadioData    ( QButtonGroup   &widget, const IntImportCallback    &importCallback, const IntExportCallback    &exportCallback );
-	void AddTextEntryData   ( QLineEdit      &widget, const StringImportCallback &importCallback, const StringExportCallback &exportCallback );
-	void AddFloatSpinnerData( QDoubleSpinBox &widget, const FloatImportCallback  &importCallback, const FloatExportCallback  &exportCallback );
-	void AddIntSpinnerData  ( QSpinBox       &widget, const IntImportCallback    &importCallback, const IntExportCallback    &exportCallback );
-	void AddIntSliderData   ( QSlider        &widget, const IntImportCallback    &importCallback, const IntExportCallback    &exportCallback );
-	void AddFloatSliderData ( QSlider        &widget, const FloatImportCallback  &importCallback, const FloatExportCallback  &exportCallback );
-	void AddIntComboData    ( QComboBox      &widget, const IntImportCallback    &importCallback, const IntExportCallback    &exportCallback );
-
-	void AddDialogData( QCheckBox      &widget, bool         &data );
-	void AddDialogData( QButtonGroup   &widget, int          &data );
-	void AddDialogData( QLineEdit      &widget, CopiedString &data );
-	void AddDialogData( QDoubleSpinBox &widget, float        &data );
-	void AddDialogData( QSpinBox       &widget, int          &data );
-	void AddDialogData( QSlider        &widget, int          &data );
-	void AddDialogData( QSlider        &widget, float        &data );
-	void AddDialogData( QComboBox      &widget, int          &data );
+	DialogItem* addCheckBox( DialogForm* form, const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback );
+	DialogItem* addCheckBox( DialogForm* form, const char* name, const char* flag, bool& data );
+	DialogItem* addCombo( DialogForm* form, const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
+	DialogItem* addCombo( DialogForm* form, const char* name, int& data, StringArrayRange values );
+	DialogItem* addSlider( DialogForm* form, const char* name, int& data, int lower, int upper, int step_increment, int page_increment );
+	DialogItem* addSlider( DialogForm* form, const char* name, float& data, double lower, double upper, double step_increment, double page_increment );
+	DialogItem* addRadio( DialogForm* form, const char* name, StringArrayRange names, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
+	DialogItem* addRadio( DialogForm* form, const char* name, int& data, StringArrayRange names );
+	DialogItem* addRadioIcons( DialogForm* form, const char* name, StringArrayRange icons, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
+	DialogItem* addRadioIcons( DialogForm* form, const char* name, int& data, StringArrayRange icons );
+	DialogItem* addTextEntry( DialogForm* form, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
+	DialogItem* addEntry( DialogForm* form, const char* name, CopiedString& data ){
+		return addTextEntry( form, name, StringImportCallback( StringImportCaller( data ) ), StringExportCallback( StringExportCaller( data ) ) );
+	}
+	DialogItem* addPathEntry( DialogForm* form, const char* name, bool browse_directory, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
+	DialogItem* addPathEntry( DialogForm* form, const char* name, CopiedString& data, bool directory );
+	DialogItem* addSpinner( DialogForm* form, const char* name, int& data, int lower, int upper );
+	DialogItem* addSpinner( DialogForm* form, const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
+	DialogItem* addSpinner( DialogForm* form, const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals );
+	DialogItem* addSpinner( DialogForm* form, const char* name, float& data, double lower, double upper, int decimals );
 };

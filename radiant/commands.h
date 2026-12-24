@@ -24,19 +24,19 @@
 #include "gtkutil/accelerator.h"
 
 
-const QKeySequence& GlobalShortcuts_insert( const char* name, const QKeySequence& accelerator = {} );
+const Accelerator& GlobalShortcuts_insert( const char* name, const Accelerator& accelerator = {} );
 void GlobalShortcuts_register( const char* name, int type ); // 1 = command, 2 = toggle
 void GlobalShortcuts_reportUnregistered();
 
-void GlobalCommands_insert( const char* name, const Callback<void()>& callback, const QKeySequence& accelerator = {} );
+void GlobalCommands_insert( const char* name, const Callback<void()>& callback, const Accelerator& accelerator = {} );
 const Command& GlobalCommands_find( const char* name );
 const Command* GlobalCommands_tryFind( const char* name ); // null if there is none
 
-void GlobalToggles_insert( const char* name, const Callback<void()>& callback, const BoolExportCallback& exportCallback, const QKeySequence& accelerator = {} );
+void GlobalToggles_insert( const char* name, const Callback<void()>& callback, const BoolExportCallback& exportCallback, const Accelerator& accelerator = {} );
 const Toggle& GlobalToggles_find( const char* name );
 const Toggle* GlobalToggles_tryFind( const char* name ); // null if there is none
 
-void GlobalKeyEvents_insert( const char* name, const Callback<void()>& keyDown, const Callback<void()>& keyUp, const QKeySequence& accelerator = {} );
+void GlobalKeyEvents_insert( const char* name, const Callback<void()>& keyDown, const Callback<void()>& keyUp, const Accelerator& accelerator = {} );
 const KeyEvent& GlobalKeyEvents_find( const char* name );
 
 

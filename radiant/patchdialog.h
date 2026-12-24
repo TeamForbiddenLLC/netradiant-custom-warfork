@@ -21,8 +21,6 @@
 
 #pragma once
 
-class QGroupBox* patch_tesselation_create();
-void patch_tesselation_update();
 
 namespace scene
 {

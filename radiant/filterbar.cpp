@@ -10,8 +10,6 @@
 #include "generic/callback.h"
 #include "math/vector.h"
 
-#include <QEvent>
-#include <QMouseEvent>
 
 #include "entity.h"
 
@@ -94,59 +92,25 @@ public:
 };
 
 
-class FilterToolbarHandler : public QObject
-{
-	std::optional<CommonFunc*> findFunc( const QPoint pos ){
-		if( QAction *action = m_toolbar->actionAt( pos ) )
-			if( auto it = m_actions.find( action ); it != m_actions.end() )
-				return it->second.get();
-		return {};
-	}
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick ){
-			auto *mouseEvent = static_cast<QMouseEvent *>( event );
-			if( mouseEvent->button() == Qt::MouseButton::RightButton ){
-				if( auto func = findFunc( mouseEvent->pos() ) ){
-					func.value()->exec();
-					return true;
-				}
-			}
-		}
-		else if( event->type() == QEvent::ContextMenu ){ // suppress context menu on special buttons
-			auto *contextEvent = static_cast<QContextMenuEvent *>( event );
-			if( contextEvent->reason() == QContextMenuEvent::Reason::Mouse && findFunc( contextEvent->pos() ) )
-				return true;
-		}
-		else if( event->type() == QEvent::Enter ){
-			CommonFunc::m_recentFunc = nullptr;
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-	const QToolBar *m_toolbar;
-public:
-	FilterToolbarHandler( QToolBar *toolbar ) : QObject( toolbar ), m_toolbar( toolbar ){
-	}
-	std::map<QAction*, std::unique_ptr<CommonFunc>> m_actions;
-};
+void create_filter_toolbar( ToolBar *toolbar ){
+	Action* button;
 
-
-void create_filter_toolbar( QToolBar *toolbar ){
-	auto *handler = new FilterToolbarHandler( toolbar );
-	toolbar->installEventFilter( handler );
-
-	QAction* button;
+	/* the first right click after the mouse has entered starts with the first texture */
+	toolbar->entered = []{ CommonFunc::m_recentFunc = nullptr; };
+	const auto rightClick = []( Action* action, CommonFunc* func ){
+		action->triggeredRight = [func = std::shared_ptr<CommonFunc>( func )]{ func->exec(); };
+	};
 
 	toolbar_append_toggle_button( toolbar, "World", "f-world.png", "FilterWorldBrushes" );
 
 	button = toolbar_append_toggle_button( toolbar, "Structural\nRightClick: MakeStructural", "f-structural.png", "FilterStructural" );
-	handler->m_actions.emplace( button, new CommonFunc_command( "MakeStructural" ) );
+	rightClick( button, new CommonFunc_command( "MakeStructural" ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Details\nRightClick: MakeDetail", "f-details.png", "FilterDetails" );
-	handler->m_actions.emplace( button, new CommonFunc_command( "MakeDetail" ) );
+	rightClick( button, new CommonFunc_command( "MakeDetail" ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Func_Groups\nRightClick: create func_group", "f-funcgroups.png", "FilterFuncGroups" );
-	handler->m_actions.emplace( button, new CommonFunc_group );
+	rightClick( button, new CommonFunc_group );
 
 	toolbar_append_toggle_button( toolbar, "Patches", "f-patches.png", "FilterPatches" );
 	toolbar_append_separator( toolbar );
@@ -159,19 +123,19 @@ void create_filter_toolbar( QToolBar *toolbar ){
 //	}
 
 	button = toolbar_append_toggle_button( toolbar, "Translucent\nRightClick: toggle tex\n\tnoDraw\n\tnoDrawNonSolid", "f-translucent.png", "FilterTranslucent" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "nodraw", "nodrawnonsolid" } ) );
+	rightClick( button, new CommonFunc_tex( { "nodraw", "nodrawnonsolid" } ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Liquids\nRightClick: toggle tex\n\twaterCaulk\n\tlavaCaulk\n\tslimeCaulk", "f-liquids.png", "FilterLiquids" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "watercaulk", "lavacaulk", "slimecaulk" } ) );
+	rightClick( button, new CommonFunc_tex( { "watercaulk", "lavacaulk", "slimecaulk" } ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Caulk\nRightClick: tex Caulk", "f-caulk.png", "FilterCaulk" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "caulk" } ) );
+	rightClick( button, new CommonFunc_tex( { "caulk" } ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Clips\nRightClick: toggle tex\n\tplayerClip\n\tweapClip", "f-clip.png", "FilterClips" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "clip", "weapclip" } ) );
+	rightClick( button, new CommonFunc_tex( { "clip", "weapclip" } ) );
 
 	button = toolbar_append_toggle_button( toolbar, "HintsSkips\nRightClick: toggle tex\n\thint\n\thintLocal\n\thintSkip", "f-hint.png", "FilterHintsSkips" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "hint", "hintlocal", "hintskip" } ) );
+	rightClick( button, new CommonFunc_tex( { "hint", "hintlocal", "hintskip" } ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Sky", "f-sky.png", "FilterSky" );
 
@@ -184,7 +148,7 @@ void create_filter_toolbar( QToolBar *toolbar ){
 	toolbar_append_toggle_button( toolbar, "Prefabs", "f-prefabs.png", "FilterPrefabs" );
 
 	button = toolbar_append_toggle_button( toolbar, "Triggers\nRightClick: tex Trigger", "f-triggers.png", "FilterTriggers" );
-	handler->m_actions.emplace( button, new CommonFunc_tex( { "trigger" } ) );
+	rightClick( button, new CommonFunc_tex( { "trigger" } ) );
 
 	//toolbar_append_toggle_button( toolbar, "Decals", "f-decals.png", "FilterDecals" );
 	toolbar_append_separator( toolbar );
@@ -194,8 +158,8 @@ void create_filter_toolbar( QToolBar *toolbar ){
 
 	toolbar_append_separator( toolbar );
 	button = toolbar_append_toggle_button( toolbar, "Region Set Selection\nRightClick: Region Off", "f-region.png", "RegionSetSelection" );
-	handler->m_actions.emplace( button, new CommonFunc_command( "RegionOff" ) );
+	rightClick( button, new CommonFunc_command( "RegionOff" ) );
 
 	button = toolbar_append_toggle_button( toolbar, "Hide Selected\nRightClick: Show Hidden", "f-hide.png", "HideSelected" );
-	handler->m_actions.emplace( button, new CommonFunc_command( "ShowHidden" ) );
+	rightClick( button, new CommonFunc_command( "ShowHidden" ) );
 }

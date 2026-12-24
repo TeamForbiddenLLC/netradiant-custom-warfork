@@ -35,26 +35,26 @@
 #include <list>
 #include <map>
 
-void Widget_connectToggleDependency( QWidget* self, QCheckBox* toggleButton );
-void Widget_connectToggleDependency( QCheckBox* self, QCheckBox* toggleButton );
+/// \brief Enables \p self only while \p toggleButton is checked and enabled.
+void Widget_connectToggleDependency( DialogItem* self, const DialogItem* toggleButton );
 
 class PreferencesPage
 {
 	Dialog& m_dialog;
-	class QGridLayout* m_grid;
+	DialogForm* m_grid;
 public:
-	PreferencesPage( Dialog& dialog, QGridLayout* grid ) : m_dialog( dialog ), m_grid( grid ){
+	PreferencesPage( Dialog& dialog, DialogForm* grid ) : m_dialog( dialog ), m_grid( grid ){
 	}
-	QCheckBox* appendCheckBox( const char* name, const char* flag, bool& data ){
+	DialogItem* appendCheckBox( const char* name, const char* flag, bool& data ){
 		return m_dialog.addCheckBox( m_grid, name, flag, data );
 	}
-	QCheckBox* appendCheckBox( const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback ){
+	DialogItem* appendCheckBox( const char* name, const char* flag, const BoolImportCallback& importCallback, const BoolExportCallback& exportCallback ){
 		return m_dialog.addCheckBox( m_grid, name, flag, importCallback, exportCallback );
 	}
-	QComboBox* appendCombo( const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	DialogItem* appendCombo( const char* name, StringArrayRange values, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
 		return m_dialog.addCombo( m_grid, name, values, importCallback, exportCallback );
 	}
-	QComboBox* appendCombo( const char* name, int& data, StringArrayRange values ){
+	DialogItem* appendCombo( const char* name, int& data, StringArrayRange values ){
 		return m_dialog.addCombo( m_grid, name, data, values );
 	}
 	void appendSlider( const char* name, int& data, int lower, int upper, int step_increment, int page_increment ){
@@ -75,10 +75,10 @@ public:
 	void appendRadioIcons( const char* name, int& data, StringArrayRange icons ){
 		m_dialog.addRadioIcons( m_grid, name, data, icons );
 	}
-	QWidget* appendEntry( const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
+	DialogItem* appendEntry( const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
 		return m_dialog.addTextEntry( m_grid, name, importCallback, exportCallback );
 	}
-	QWidget* appendEntry( const char* name, CopiedString& data ){
+	DialogItem* appendEntry( const char* name, CopiedString& data ){
 		return m_dialog.addEntry( m_grid, name, data );
 	}
 	void appendPathEntry( const char* name, bool browse_directory, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
@@ -87,16 +87,16 @@ public:
 	void appendPathEntry( const char* name, CopiedString& data, bool directory ){
 		m_dialog.addPathEntry( m_grid, name, data, directory );
 	}
-	QWidget* appendSpinner( const char* name, int& data, int lower, int upper ){
+	DialogItem* appendSpinner( const char* name, int& data, int lower, int upper ){
 		return m_dialog.addSpinner( m_grid, name, data, lower, upper );
 	}
-	QWidget* appendSpinner( const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
+	DialogItem* appendSpinner( const char* name, int lower, int upper, const IntImportCallback& importCallback, const IntExportCallback& exportCallback ){
 		return m_dialog.addSpinner( m_grid, name, lower, upper, importCallback, exportCallback );
 	}
-	QWidget* appendSpinner( const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals = 2 ){
+	DialogItem* appendSpinner( const char* name, double lower, double upper, const FloatImportCallback& importCallback, const FloatExportCallback& exportCallback, int decimals = 2 ){
 		return m_dialog.addSpinner( m_grid, name, lower, upper, importCallback, exportCallback, decimals );
 	}
-	QWidget* appendSpinner( const char* name, float& data, double lower, double upper, int decimals = 2 ){
+	DialogItem* appendSpinner( const char* name, float& data, double lower, double upper, int decimals = 2 ){
 		return m_dialog.addSpinner( m_grid, name, data, lower, upper, decimals );
 	}
 };
@@ -242,7 +242,7 @@ public:
 		m_sGameFile( "", "Selected Game" ),
 		m_bGamePrompt( false ){
 	}
-	virtual ~CGameDialog();
+	~CGameDialog() override;
 
 	void AddPacksURL( StringOutputStream &URL );
 
@@ -321,10 +321,6 @@ class PrefsDlg : public Dialog
 {
 public:
 
-	class QStackedWidget *m_notebook;
-	class QTreeView *m_treeview;
-
-	virtual ~PrefsDlg() = default;
 
 	/*!
 	   path for global settings
@@ -355,7 +351,19 @@ protected:
 
 	/*! Dialog API */
 	void BuildDialog() override;
-	void PostModal( QDialog::DialogCode code ) override;
+	void build( ui::Ui& ui ) override;
+	void PostModal( DialogCode code ) override;
+
+private:
+	friend class PreferenceTreeGroup;
+	DialogForm* addPage( const char* treeName, const char* frameName, bool child );
+	struct Page
+	{
+		std::string name;
+		bool child;
+	};
+	std::vector<Page> m_pages; ///< one for each form
+	int m_page{};
 };
 
 extern PrefsDlg g_Preferences;
@@ -367,8 +375,6 @@ struct preferences_globals_t
 };
 extern preferences_globals_t g_preferences_globals;
 
-void PreferencesDialog_constructWindow( QWidget* main_window );
-void PreferencesDialog_destroyWindow();
 
 void PreferencesDialog_showDialog();
 

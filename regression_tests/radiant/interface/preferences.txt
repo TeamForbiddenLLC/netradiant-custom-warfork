@@ -1,0 +1,16 @@
+window 1200 800
+key P
+expect NetRadiant Preferences
+press Camera
+expect Camera View Preferences
+grab camera main
+press Textures
+expect Texture Settings
+press Cancel
+expect-not NetRadiant Preferences
+command Preferences
+press Autosave
+expect Autosave Preferences
+grab autosave main
+press OK
+expect-not NetRadiant Preferences

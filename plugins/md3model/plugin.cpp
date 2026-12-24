@@ -26,7 +26,6 @@
 #include "iselection.h"
 #include "iimage.h"
 #include "imodel.h"
-#include "igl.h"
 #include "ifilesystem.h"
 #include "iundo.h"
 #include "ifiletypes.h"

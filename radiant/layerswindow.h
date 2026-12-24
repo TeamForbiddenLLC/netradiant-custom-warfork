@@ -21,13 +21,14 @@
 
 #pragma once
 
-class QWidget;
-class QMenu;
+class Panel;
+class Menu;
 
-class QWidget* LayersBrowser_constructWindow( QWidget* toplevel );
+Panel* LayersBrowser_constructWindow();
 void LayersBrowser_destroyWindow();
 
-QMenu* LayersBrowser_createMoveSelectionMenu( QMenu* parent );
+/// \brief Appends the submenu to \p parent.
+Menu* LayersBrowser_createMoveSelectionMenu( Menu* parent );
 
 void Layers_registerCommands();
 void Layers_registerShortcuts();

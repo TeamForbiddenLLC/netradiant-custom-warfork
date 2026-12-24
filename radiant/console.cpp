@@ -30,12 +30,11 @@
 #include "version.h"
 #include "aboutmsg.h"
 #include "mainframe.h"
+#include "panel.h"
+#include "shell/shell.h"
 
-#include <QPlainTextEdit>
-#include <QContextMenuEvent>
-#include <QMenu>
-#include <QApplication>
-#include <QClipboard>
+#include <deque>
+
 
 #ifndef WIN32
 #include <unistd.h> // write()
@@ -67,7 +66,7 @@ void Sys_LogFile( bool enable ){
 			                     << "This is NetRadiant '" RADIANT_VERSION "' compiled " __DATE__ "\n" RADIANT_ABOUTMSG "\n";
 		}
 		else{
-			qt_MessageBox( 0, "Failed to create log file, check write permissions in Radiant directory.\n",
+			message_box( "Failed to create log file, check write permissions in Radiant directory.\n",
 			                "Console logging", EMessageBoxType::Error );
 		}
 	}
@@ -81,59 +80,83 @@ void Sys_LogFile( bool enable ){
 	}
 }
 
-QPlainTextEdit* g_console = 0;
-
-class QPlainTextEdit_console : public QPlainTextEdit
+class ConsolePanel final : public Panel
 {
-protected:
-	void contextMenuEvent( QContextMenuEvent *event ) override {
-		QMenu *menu = createStandardContextMenu();
-		connect( menu->addAction( "Copy All" ), &QAction::triggered, [this](){ QApplication::clipboard()->setText( toPlainText() ); } );
-		connect( menu->addAction( "Clear" ), &QAction::triggered, this, &QPlainTextEdit::clear );
-		menu->exec( event->globalPos() );
-		delete menu;
+	struct Line
+	{
+		std::string text;
+		int level;
+	};
+	std::deque<Line> m_lines{ { "", SYS_STD } }; // the last one is not finished
+	int m_selected = -1;
+	bool m_scroll{};
+	static constexpr size_t c_maxLines = 20000;
+
+	std::string text() const {
+		std::string all;
+		for ( const Line& line : m_lines )
+			all += line.text + '\n';
+		return all;
+	}
+public:
+	void print( int level, const char* buf, std::size_t length ){
+		for ( const char* end = buf + length; buf != end; )
+		{
+			const char* newline = std::find( buf, end, '\n' );
+			Line& line = m_lines.back();
+			if ( line.text.empty() || level == SYS_ERR ) {
+				line.level = level;
+			}
+			line.text.append( buf, newline );
+			buf = newline;
+			if ( buf != end ) {
+				++buf;
+				m_lines.push_back( { "", level } );
+				if ( m_lines.size() > c_maxLines ) {
+					m_lines.pop_front();
+				}
+			}
+		}
+		m_scroll = true;
+	}
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		ui::Font& font = ui.monoFont();
+		const int height = font.height() + ui.px( 1 );
+		const int count = int( m_lines.size() ) - ( m_lines.back().text.empty() ? 1 : 0 );
+		if ( std::exchange( m_scroll, false ) ) {
+			ui::listScrollTo( ui, "!lines", count - 1, height );
+		}
+		const ui::ListEvent event = ui::list( ui, "!lines", rect, count, m_selected, [&]( const ui::ListRow& row ){
+			const Line& line = m_lines[row.index];
+			const ui::Color colour = line.level == SYS_ERR ? ui::rgb( 255, 60, 60 ) : line.level == SYS_WRN ? ui::rgb( 255, 127, 0 ) : ui.theme().text;
+			ui.drawTextAt( font, line.text, row.rect.x + ui.px( 4 ), row.rect.y, colour );
+		}, height );
+		if ( event.clicked >= 0 && event.button == ui::MouseRight ) {
+			ui.openPopup( "!menu", { ui.mouseX(), ui.mouseY(), 0, 0 } );
+		}
+		if ( ui.beginPopup( ui.id( "!menu" ) ) ) {
+			if ( ui::menuItem( ui, "Copy Line", { .enabled = m_selected >= 0 && m_selected < count } ) ) {
+				ui.clipboard.set( m_lines[m_selected].text );
+			}
+			if ( ui::menuItem( ui, "Copy All" ) ) {
+				ui.clipboard.set( text() );
+			}
+			if ( ui::menuItem( ui, "Clear" ) ) {
+				ui.post( [this]{ m_lines.assign( 1, { "", SYS_STD } ); } );
+			}
+			ui.endPopup();
+		}
 	}
 };
 
-
-QWidget* Console_constructWindow(){
-	QPlainTextEdit *text = new QPlainTextEdit_console();
-	text->setReadOnly( true );
-	text->setUndoRedoEnabled( false );
-	text->setMinimumHeight( 10 );
-	text->setFocusPolicy( Qt::FocusPolicy::NoFocus );
-
-	{
-		g_console = text;
-
-		//globalExtendedASCIICharacterSet().print();
-
-		text->connect( text, &QObject::destroyed, [](){ g_console = nullptr; } );
-	}
-
-	return text;
+static ConsolePanel& Console_get(){
+	static ConsolePanel* console = new ConsolePanel; // never destroyed, as anything may print at exit
+	return *console;
 }
 
-//#pragma GCC push_options
-//#pragma GCC optimize ("O0")
-
-class GtkTextBufferOutputStream : public TextOutputStream
-{
-	QPlainTextEdit* textBuffer;
-public:
-	GtkTextBufferOutputStream( QPlainTextEdit* textBuffer ) : textBuffer( textBuffer ) {
-	}
-	std::size_t
-#ifdef __GNUC__
-//__attribute__((optimize("O0")))
-#endif
-	write( const char* buffer, std::size_t length ) override {
-		textBuffer->insertPlainText( QString::fromLatin1( buffer, length ) );
-		return length;
-	}
-};
-
-//#pragma GCC pop_options
+Panel* Console_constructWindow(){
+	return &Console_get();
+}
 
 std::size_t Sys_Print( int level, const char* buf, std::size_t length ){
 	const bool contains_newline = std::find( buf, buf + length, '\n' ) != buf + length;
@@ -167,42 +190,14 @@ std::size_t Sys_Print( int level, const char* buf, std::size_t length ){
 		}
 #endif
 
-		if ( g_console != 0 ) {
-			g_console->moveCursor( QTextCursor::End ); // must go before setCurrentCharFormat() & insertPlainText()
-
-			{
-				QTextCharFormat format = g_console->currentCharFormat();
-				switch ( level )
-				{
-				case SYS_WRN:
-					format.setForeground( QColor( 255, 127, 0 ) );
-					break;
-				case SYS_ERR:
-					format.setForeground( QColor( 255, 0, 0 ) );
-					break;
-				case SYS_STD:
-				case SYS_VRB:
-				default:
-					format.clearForeground();
-					break;
-				}
-				g_console->setCurrentCharFormat( format );
+		Console_get().print( level, buf, length );
+		if ( contains_newline && shell::globalShell().initialized() ) {
+			shell::globalShell().ui().requestRedraw();
+			// update the console immediately if we're doing something time-consuming
+			if ( !ScreenUpdates_Enabled() ) {
+				ScreenUpdates_process();
 			}
-
-			{
-				GtkTextBufferOutputStream textBuffer( g_console );
-				textBuffer << StringRange( buf, length );
-			}
-
- 			if ( contains_newline ) {
-				g_console->ensureCursorVisible();
-
-				// update console widget immediately if we're doing something time-consuming
-				if ( !ScreenUpdates_Enabled() && g_console->isVisible() ) {
-					ScreenUpdates_process();
-				}
-			}
- 		}
+		}
 	}
 	return length;
 }

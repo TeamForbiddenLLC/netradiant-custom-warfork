@@ -24,7 +24,7 @@
 #include "generic/vector.h"
 #include "signal/signalfwd.h"
 
-class QWidget;
+class ViewWidget;
 
 class CamWnd;
 CamWnd* NewCamWnd();
@@ -34,13 +34,12 @@ void AddCameraMovedCallback( const SignalHandler& handler );
 
 void CamWnd_Update( CamWnd& camwnd );
 
-QWidget* CamWnd_getWidget( CamWnd& camwnd );
-void CamWnd_setParent( CamWnd& camwnd, QWidget* parent );
-void CamWnd_Shown_Construct( QWidget* parent );
+ViewWidget& CamWnd_getWidget( CamWnd& camwnd );
+extern class ToggleShown g_camera_shown; ///< in the floating layout
 
 void GlobalCamera_setCamWnd( CamWnd& camwnd );
 
-void CamWnd_constructToolbar( class QToolBar* toolbar );
+void CamWnd_constructToolbar( class ToolBar* toolbar );
 void CamWnd_registerShortcuts();
 
 void GlobalCamera_Benchmark();

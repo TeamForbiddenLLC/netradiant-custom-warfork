@@ -45,18 +45,8 @@
 #include "camwindow.h"
 #include "gtkdlgs.h"
 #include "theme.h"
+#include "shell/shell.h"
 
-#include <QCoreApplication>
-#include <QGridLayout>
-#include <QDialogButtonBox>
-#include <QPushButton>
-#include <QStackedWidget>
-#include <QTreeView>
-#include <QStandardItemModel>
-#include <QGroupBox>
-#include <QCheckBox>
-#include <QHeaderView>
-#include <QSpinBox>
 
 
 void Global_constructPreferences( PreferencesPage& page ){
@@ -64,11 +54,7 @@ void Global_constructPreferences( PreferencesPage& page ){
 
 void Interface_constructPreferences( PreferencesPage& page ){
 	page.appendPathEntry( "Shader Editor Command", g_TextEditor_editorCommand, false );
-	auto *fontSize = page.appendSpinner( "Input widgets font size", g_GuiFontOffset, 0, 8 );
-	fontSize->setToolTip( "Point-size offset from the theme/default font. 0 keeps the theme size." );
-	if( auto *spin = qobject_cast<QSpinBox*>( fontSize ) ){
-		spin->setSuffix( " pt" );
-	}
+	page.appendSpinner( "Input widgets font size", g_GuiFontOffset, 0, 8 );
 	page.appendSpinner( "Context menu hold delay", g_camwindow_globals.m_contextMenuHoldDelayMs, 25, 1000 );
 }
 
@@ -276,29 +262,10 @@ void CGameDialog::CreateGlobalFrame( PreferencesPage& page, bool global ){
 }
 
 void CGameDialog::BuildDialog(){
-	GetWidget()->setWindowTitle( "Global Preferences" );
-
-	auto *vbox = new QVBoxLayout( GetWidget() );
-	vbox->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-	{
-		auto *frame = new QGroupBox( "Game settings" );
-		vbox->addWidget( frame );
-
-		auto *grid = new QGridLayout( frame );
-		grid->setAlignment( Qt::AlignmentFlag::AlignTop );
-		grid->setColumnStretch( 0, 111 );
-		grid->setColumnStretch( 1, 333 );
-		{
-			PreferencesPage preferencesPage( *this, grid );
-			Global_constructPreferences( preferencesPage );
-			CreateGlobalFrame( preferencesPage, true );
-		}
-	}
-	{
-		auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok );
-		vbox->addWidget( buttons );
-		QObject::connect( buttons, &QDialogButtonBox::accepted, GetWidget(), &QDialog::accept );
-	}
+	title = "Global Preferences";
+	PreferencesPage preferencesPage( *this, addForm( "Game settings" ) );
+	Global_constructPreferences( preferencesPage );
+	CreateGlobalFrame( preferencesPage, true );
 }
 
 void CGameDialog::ScanForGames(){
@@ -366,9 +333,13 @@ void CGameDialog::Init(){
 			currentGameDescription = *found;
 	}
 	if ( !currentGameDescription ) {
-		Create( nullptr );
-		DoGameDialog();
-		Destroy(); // destroy the window immediately, doing so in destructor of static object is too late
+		if ( shell::globalShell().offscreen() ) {
+			GameFileAssign( 0 );
+		}
+		else{
+			DoGameDialog();
+			Destroy();
+		}
 		// use m_nComboSelect to identify the game to run as and set the globals
 		currentGameDescription = GameDescriptionForComboItem();
 		ASSERT_NOTNULL( currentGameDescription );
@@ -383,9 +354,6 @@ CGameDialog::~CGameDialog(){
 	for ( auto& game : mGames )
 	{
 		delete std::exchange( game, nullptr );
-	}
-	if ( GetWidget() != 0 ) {
-		Destroy();
 	}
 }
 
@@ -414,15 +382,14 @@ CGameDialog g_GamesDialog;
 
 static void OnButtonClean( PrefsDlg *dlg ){
 	// make sure this is what the user wants
-	if ( qt_MessageBox( g_Preferences.GetWidget(),
-	                     "This will close Radiant and clean the corresponding registry entries.\n"
+	if ( message_box( "This will close Radiant and clean the corresponding registry entries.\n"
 	                     "Next time you start Radiant it will be good as new. Do you wish to continue?",
 	                     "Reset Registry", EMessageBoxType::Warning, eIDYES | eIDNO ) == eIDYES ) {
-		dlg->EndModal( QDialog::DialogCode::Rejected );
+		dlg->EndModal( DialogCode::Rejected );
 
 		g_preferences_globals.disable_ini = true;
 		Preferences_Reset();
-		QCoreApplication::quit();
+		shell::globalShell().quit();
 	}
 }
 
@@ -522,203 +489,111 @@ void PreferencesDialog_addSettingsPage( const PreferenceGroupCallback& callback 
 	PreferenceGroupCallbacks_pushBack( g_settingsCallbacks, callback );
 }
 
-void Widget_connectToggleDependency( QWidget* self, QCheckBox* toggleButton ){
-	class EnabledTracker : public QObject
-	{
-		QCheckBox *const m_checkbox;
-		QWidget *const m_dependent;
-	public:
-		EnabledTracker( QCheckBox *checkbox, QWidget *dependent ) : QObject( checkbox ), m_checkbox( checkbox ), m_dependent( dependent ){
-			m_checkbox->installEventFilter( this );
-		}
-	protected:
-		bool eventFilter( QObject *obj, QEvent *event ) override {
-			if( event->type() == QEvent::EnabledChange ) {
-				m_dependent->setEnabled( m_checkbox->checkState() && m_checkbox->isEnabled() );
-			}
-			return QObject::eventFilter( obj, event ); // standard event processing
-		}
-	};
-	new EnabledTracker( toggleButton, self ); // track graying out for chained dependencies
-	QObject::connect( toggleButton, &QCheckBox::stateChanged, [self, toggleButton]( int state ){ // track being checked
-		self->setEnabled( state && toggleButton->isEnabled() );
-	} );
-	self->setEnabled( toggleButton->checkState() && toggleButton->isEnabled() ); // apply dependency effect right away
-}
-void Widget_connectToggleDependency( QCheckBox* self, QCheckBox* toggleButton ){
-	Widget_connectToggleDependency( static_cast<QWidget*>( self ), toggleButton );
+void Widget_connectToggleDependency( DialogItem* self, const DialogItem* toggleButton ){
+	self->dependsOn = toggleButton;
 }
 
 
-QStandardItem* PreferenceTree_appendPage( QStandardItemModel* model, QStandardItem* parent, const char* name, int pageIndex ){
-	auto *item = new QStandardItem( name );
-	item->setData( pageIndex, Qt::ItemDataRole::UserRole );
-	parent->appendRow( item );
-	return item;
-}
-
-auto PreferencePages_addPage( QStackedWidget* notebook, const char* name ){
-	auto *frame = new QGroupBox( name );
-	auto *grid = new QGridLayout( frame );
-	grid->setAlignment( Qt::AlignmentFlag::AlignTop );
-	grid->setColumnStretch( 0, 111 );
-	grid->setColumnStretch( 1, 333 );
-	return std::pair( notebook->addWidget( frame ), grid );
+DialogForm* PrefsDlg::addPage( const char* treeName, const char* frameName, bool child ){
+	m_pages.push_back( { treeName, child } );
+	return addForm( frameName );
 }
 
 class PreferenceTreeGroup : public PreferenceGroup
 {
-	Dialog& m_dialog;
-	QStackedWidget* m_notebook;
-	QStandardItemModel* m_model;
-	QStandardItem *m_group;
+	PrefsDlg& m_dialog;
 public:
-	PreferenceTreeGroup( Dialog& dialog, QStackedWidget* notebook, QStandardItemModel* model, QStandardItem *group ) :
-		m_dialog( dialog ),
-		m_notebook( notebook ),
-		m_model( model ),
-		m_group( group ){
+	PreferenceTreeGroup( PrefsDlg& dialog ) : m_dialog( dialog ){
 	}
 	PreferencesPage createPage( const char* treeName, const char* frameName ) override {
-		const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, frameName );
-		PreferenceTree_appendPage( m_model, m_group, treeName, pageIndex );
-		return PreferencesPage( m_dialog, layout );
+		return PreferencesPage( m_dialog, m_dialog.addPage( treeName, frameName, true ) );
 	}
 };
 
 void PrefsDlg::BuildDialog(){
 	PreferencesDialog_addInterfacePreferences( makeCallbackF( Interface_constructPreferences ) );
 
-	GetWidget()->setWindowTitle( "NetRadiant Preferences" );
+	title = "NetRadiant Preferences";
+	width = 860;
+	height = 620;
+	m_pages.clear();
 
 	{
-		auto *grid = new QGridLayout( GetWidget() );
-		grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			grid->addWidget( buttons, 1, 1 );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, GetWidget(), &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, GetWidget(), &QDialog::reject );
-			QObject::connect( buttons->addButton( "Clean", QDialogButtonBox::ButtonRole::ResetRole ), &QPushButton::clicked, [this](){ OnButtonClean( this ); } );
+		PreferencesPage page( *this, addPage( "Global", "Global Preferences", false ) );
+		Global_constructPreferences( page );
+		PreferencesPage gamePage( *this, addPage( "Game", "Game", true ) );
+		g_GamesDialog.CreateGlobalFrame( gamePage, false );
+	}
+	PreferenceTreeGroup group( *this );
+	{
+		PreferencesPage page( *this, addPage( "Game", "Game Settings", false ) );
+		Game_constructPreferences( page );
+		PreferencesPageCallbacks_constructPage( g_gamePreferences, page );
+		PreferenceGroupCallbacks_constructGroup( g_gameCallbacks, group );
+	}
+	const auto add = [&]( const char* treeName, const char* frameName, const PreferencesPageCallbacks& pageCallbacks, const PreferenceGroupCallbacks& groupCallbacks ){
+		PreferencesPage page( *this, addPage( treeName, frameName, false ) );
+		PreferencesPageCallbacks_constructPage( pageCallbacks, page );
+		PreferenceGroupCallbacks_constructGroup( groupCallbacks, group );
+	};
+	add( "Interface", "Interface Preferences", g_interfacePreferences, g_interfaceCallbacks );
+	add( "Display", "Display Preferences", g_displayPreferences, g_displayCallbacks );
+	add( "Settings", "General Settings", g_settingsPreferences, g_settingsCallbacks );
+}
+
+void PrefsDlg::build( ui::Ui& ui ){
+	ui::Rect area = ui::inset( mu_get_current_container( &ui.mu() )->body, ui.px( 6 ) );
+	const ui::Rect tree = ui::cutLeft( area, ui.px( 160 ) );
+	ui::cutLeft( area, ui.px( 6 ) );
+	ui::Rect buttons = ui::cutBottom( area, ui.px( 26 ) );
+	ui::cutBottom( area, ui.px( 6 ) );
+
+	ui::beginRegion( ui, "!pages", tree );
+	for ( size_t i = 0; i < m_pages.size(); ++i )
+	{
+		mu_push_id( &ui.mu(), &i, sizeof( i ) ); // names repeat
+		ui::row( ui, { -1 } );
+		ui::Rect rect = ui::next( ui );
+		const ui::Id id = ui.id( "!page" );
+		mu_update_control( &ui.mu(), id, rect, 0 );
+		if ( ui.pressed( id ) ) {
+			m_page = int( i );
 		}
-
-		{
-			{
-				// prefs pages notebook
-				m_notebook = new QStackedWidget;
-				grid->addWidget( m_notebook, 0, 1 );
-				{
-					m_treeview = new QTreeView;
-					m_treeview->setHeaderHidden( true );
-					m_treeview->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-					m_treeview->setUniformRowHeights( true ); // optimization
-					m_treeview->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-					m_treeview->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents ); // scroll area will inherit column size
-					m_treeview->setSizePolicy( QSizePolicy::Policy::Fixed, m_treeview->sizePolicy().verticalPolicy() );
-					m_treeview->header()->setStretchLastSection( false ); // non greedy column sizing; + QHeaderView::ResizeMode::ResizeToContents = no text elision 🤷‍♀️
-					m_treeview->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents );
-					grid->addWidget( m_treeview, 0, 0, 2, 1 );
-
-					// store display name in column #0 and page index in data( Qt::ItemDataRole::UserRole )
-					auto *model = new QStandardItemModel( m_treeview );
-					m_treeview->setModel( model );
-
-					QObject::connect( m_treeview->selectionModel(), &QItemSelectionModel::currentChanged, [this]( const QModelIndex& current ){
-						m_notebook->setCurrentIndex( current.data( Qt::ItemDataRole::UserRole ).toInt() );
-					} );
-
-					{
-						/********************************************************************/
-						/* Add preference tree options                                      */
-						/********************************************************************/
-						{
-							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "Global Preferences" );
-							{
-								PreferencesPage preferencesPage( *this, layout );
-								Global_constructPreferences( preferencesPage );
-							}
-							QStandardItem *group = PreferenceTree_appendPage( model, model->invisibleRootItem(), "Global", pageIndex );
-							{
-								const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "Game" );
-								PreferencesPage preferencesPage( *this, layout );
-								g_GamesDialog.CreateGlobalFrame( preferencesPage, false );
-
-								PreferenceTree_appendPage( model, group, "Game", pageIndex );
-							}
-						}
-
-						{
-							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "Game Settings" );
-							{
-								PreferencesPage preferencesPage( *this, layout );
-								Game_constructPreferences( preferencesPage );
-								PreferencesPageCallbacks_constructPage( g_gamePreferences, preferencesPage );
-							}
-
-							QStandardItem *group = PreferenceTree_appendPage( model, model->invisibleRootItem(), "Game", pageIndex );
-							PreferenceTreeGroup preferenceGroup( *this, m_notebook, model, group );
-
-							PreferenceGroupCallbacks_constructGroup( g_gameCallbacks, preferenceGroup );
-						}
-
-						{
-							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "Interface Preferences" );
-							{
-								PreferencesPage preferencesPage( *this, layout );
-								PreferencesPageCallbacks_constructPage( g_interfacePreferences, preferencesPage );
-							}
-
-							QStandardItem *group = PreferenceTree_appendPage( model, model->invisibleRootItem(), "Interface", pageIndex );
-							PreferenceTreeGroup preferenceGroup( *this, m_notebook, model, group );
-
-							PreferenceGroupCallbacks_constructGroup( g_interfaceCallbacks, preferenceGroup );
-						}
-
-						{
-							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "Display Preferences" );
-							{
-								PreferencesPage preferencesPage( *this, layout );
-								PreferencesPageCallbacks_constructPage( g_displayPreferences, preferencesPage );
-							}
-							QStandardItem *group = PreferenceTree_appendPage( model, model->invisibleRootItem(), "Display", pageIndex );
-							PreferenceTreeGroup preferenceGroup( *this, m_notebook, model, group );
-
-							PreferenceGroupCallbacks_constructGroup( g_displayCallbacks, preferenceGroup );
-						}
-
-						{
-							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "General Settings" );
-							{
-								PreferencesPage preferencesPage( *this, layout );
-								PreferencesPageCallbacks_constructPage( g_settingsPreferences, preferencesPage );
-							}
-
-							QStandardItem *group = PreferenceTree_appendPage( model, model->invisibleRootItem(), "Settings", pageIndex );
-							PreferenceTreeGroup preferenceGroup( *this, m_notebook, model, group );
-
-							PreferenceGroupCallbacks_constructGroup( g_settingsCallbacks, preferenceGroup );
-						}
-					}
-					// convenience calls
-					m_treeview->expandAll();
-					m_treeview->setCurrentIndex( m_treeview->model()->index( 0, 0 ) );
-				}
-			}
+		if ( m_page == int( i ) ) {
+			ui.drawRect( rect, ui.theme().selection );
 		}
+		ui::cutLeft( rect, ui.px( m_pages[i].child ? 20 : 4 ) );
+		ui.drawText( rect, m_pages[i].name, ui.theme().text );
+		mu_pop_id( &ui.mu() );
+	}
+	ui::endRegion( ui );
+
+	mu_push_id( &ui.mu(), &m_page, sizeof( m_page ) ); // own scroll position
+	ui::beginRegion( ui, "!page", area );
+	ui::heading( ui, forms()[m_page]->title );
+	forms()[m_page]->build( ui );
+	ui::endRegion( ui );
+	mu_pop_id( &ui.mu() );
+
+	const auto button = [&]( const char* text, bool left ){
+		mu_layout_set_next( &ui.mu(), left ? ui::cutLeft( buttons, ui.px( 80 ) ) : ui::cutRight( buttons, ui.px( 80 ) ), 0 );
+		ui::cutRight( buttons, ui.px( 6 ) );
+		return ui::button( ui, text );
+	};
+	if ( button( "Clean", true ) ) {
+		ui.post( [this]{ OnButtonClean( this ); } );
+	}
+	if ( button( "Cancel", false ) ) {
+		EndModal( DialogCode::Rejected );
+	}
+	if ( button( "OK", false ) ) {
+		EndModal( DialogCode::Accepted );
 	}
 }
 
 preferences_globals_t g_preferences_globals;
 
 PrefsDlg g_Preferences;               // global prefs instance
-
-
-void PreferencesDialog_constructWindow( QWidget* main_window ){
-	g_Preferences.Create( main_window );
-}
-void PreferencesDialog_destroyWindow(){
-	g_Preferences.Destroy();
-}
 
 
 PreferenceDictionary g_preferences;
@@ -777,10 +652,9 @@ void Preferences_Reset(){
 }
 
 
-void PrefsDlg::PostModal( QDialog::DialogCode code ){
-	if ( code == QDialog::DialogCode::Accepted ) {
+void PrefsDlg::PostModal( DialogCode code ){
+	if ( code == DialogCode::Accepted ) {
 		Preferences_Save();
-		gui_font_apply();
 		UpdateAllWindows();
 	}
 }
@@ -793,8 +667,7 @@ void PreferencesDialog_restartRequired( const char* staticName ){
 
 void PreferencesDialog_showDialog(){
 	//if ( ConfirmModified( "Edit Preferences" ) && g_Preferences.DoModal() == eIDOK ) {
-	g_Preferences.m_treeview->setFocus(); // focus tree to have it immediately available for text search
-	if ( g_Preferences.DoModal() == QDialog::DialogCode::Accepted ) {
+	if ( g_Preferences.DoModal() == DialogCode::Accepted ) {
 		if ( !g_restart_required.empty() ) {
 			auto message = StringStream( "Preference changes require a restart:\n\n" );
 			for ( const auto *i : g_restart_required )
@@ -802,7 +675,7 @@ void PreferencesDialog_showDialog(){
 			g_restart_required.clear();
 			message << "\nRestart now?";
 
-			if( qt_MessageBox( MainFrame_getWindow(), message, "Restart is required", EMessageBoxType::Question ) == eIDYES )
+			if( message_box( message, "Restart is required", EMessageBoxType::Question ) == eIDYES )
 				Radiant_Restart();
 		}
 	}

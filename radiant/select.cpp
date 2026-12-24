@@ -21,6 +21,8 @@
 
 #include "select.h"
 
+#include "unported.h"
+
 #include "debugging/debugging.h"
 
 #include "ientity.h"
@@ -1578,193 +1580,14 @@ void Selection_SnapToGrid(){
 
 
 
-#include <QWidget>
-#include <QGridLayout>
-#include <QDialogButtonBox>
-#include <QPushButton>
-#include "gtkutil/spinbox.h"
-
-
-class RotateDialog : public QObject
-{
-	QWidget *m_window{};
-	QDoubleSpinBox *m_x;
-	QDoubleSpinBox *m_y;
-	QDoubleSpinBox *m_z;
-	void construct(){
-		m_window = new QWidget( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-		m_window->setWindowTitle( "Arbitrary rotation" );
-		m_window->installEventFilter( this );
-
-		auto *grid = new QGridLayout( m_window );
-		grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-
-		{
-			grid->addWidget( m_x = new DoubleSpinBox( -360, 360, 0, 6, 1, true ), 0, 1 );
-			grid->addWidget( m_y = new DoubleSpinBox( -360, 360, 0, 6, 1, true ), 1, 1 );
-			grid->addWidget( m_z = new DoubleSpinBox( -360, 360, 0, 6, 1, true ), 2, 1 );
-		}
-		{
-			grid->addWidget( new SpinBoxLabel( "  X  ", m_x ), 0, 0 );
-			grid->addWidget( new SpinBoxLabel( "  Y  ", m_y ), 1, 0 );
-			grid->addWidget( new SpinBoxLabel( "  Z  ", m_z ), 2, 0 );
-		}
-		{
-			auto *buttons = new QDialogButtonBox( Qt::Orientation::Vertical );
-			grid->addWidget( buttons, 0, 2, 3, 1 );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Ok ), &QPushButton::clicked, [this](){ ok(); } );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ), &QPushButton::clicked, [this](){ cancel(); } );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Apply ), &QPushButton::clicked, [this](){ apply(); } );
-		}
-	}
-	void apply(){
-		const Vector3 eulerXYZ( m_x->value(), m_y->value(), m_z->value() );
-
-		const auto command = StringStream<64>( "rotateSelectedEulerXYZ -x ", eulerXYZ[0], " -y ", eulerXYZ[1], " -z ", eulerXYZ[2] );
-		UndoableCommand undo( command );
-
-		GlobalSelectionSystem().rotateSelected( quaternion_for_euler_xyz_degrees( eulerXYZ ) );
-	}
-	void cancel(){
-		m_window->hide();
-
-		m_x->setValue( 0 ); // reset to 0 on close
-		m_y->setValue( 0 );
-		m_z->setValue( 0 );
-	}
-	void ok(){
-		apply();
-	//	cancel();
-		m_window->hide();
-	}
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ) {
-			auto *keyEvent = static_cast<QKeyEvent*>( event );
-			if( keyEvent->key() == Qt::Key_Escape ){
-				cancel();
-				event->accept();
-			}
-			else if( keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter ){
-				ok();
-				event->accept();
-			}
-			else if( keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Space ){
-				event->accept();
-			}
-		}
-		else if( event->type() == QEvent::Close ) {
-			event->ignore();
-			cancel();
-			return true;
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-public:
-	void show(){
-		if( m_window == nullptr )
-			construct();
-		m_window->show();
-		m_window->raise();
-		m_window->activateWindow();
-	}
-}
-g_rotate_dialog;
-
 void DoRotateDlg(){
-	g_rotate_dialog.show();
+	Unported_show( "Arbitrary rotation" );
 }
 
 
-
-class ScaleDialog : public QObject
-{
-	QWidget *m_window{};
-	QDoubleSpinBox *m_x;
-	QDoubleSpinBox *m_y;
-	QDoubleSpinBox *m_z;
-	void construct(){
-		m_window = new QWidget( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-		m_window->setWindowTitle( "Arbitrary scale" );
-		m_window->installEventFilter( this );
-
-		auto *grid = new QGridLayout( m_window );
-		grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-
-		{
-			grid->addWidget( m_x = new DoubleSpinBox( -32768, 32768, 1, 6, 1, false ), 0, 1 );
-			grid->addWidget( m_y = new DoubleSpinBox( -32768, 32768, 1, 6, 1, false ), 1, 1 );
-			grid->addWidget( m_z = new DoubleSpinBox( -32768, 32768, 1, 6, 1, false ), 2, 1 );
-		}
-		{
-			grid->addWidget( new SpinBoxLabel( "  X  ", m_x ), 0, 0 );
-			grid->addWidget( new SpinBoxLabel( "  Y  ", m_y ), 1, 0 );
-			grid->addWidget( new SpinBoxLabel( "  Z  ", m_z ), 2, 0 );
-		}
-		{
-			auto *buttons = new QDialogButtonBox( Qt::Orientation::Vertical );
-			grid->addWidget( buttons, 0, 2, 3, 1 );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Ok ), &QPushButton::clicked, [this](){ ok(); } );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ), &QPushButton::clicked, [this](){ cancel(); } );
-			QObject::connect( buttons->addButton( QDialogButtonBox::StandardButton::Apply ), &QPushButton::clicked, [this](){ apply(); } );
-		}
-	}
-	void apply(){
-		const float sx = m_x->value(), sy = m_y->value(), sz = m_z->value();
-
-		const auto command = StringStream<64>( "scaleSelected -x ", sx, " -y ", sy, " -z ", sz );
-		UndoableCommand undo( command );
-
-		Select_Scale( sx, sy, sz );
-	}
-	void cancel(){
-		m_window->hide();
-
-		m_x->setValue( 1 ); // reset to 1 on close
-		m_y->setValue( 1 );
-		m_z->setValue( 1 );
-	}
-	void ok(){
-		apply();
-	//	cancel();
-		m_window->hide();
-	}
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ) {
-			auto *keyEvent = static_cast<QKeyEvent*>( event );
-			if( keyEvent->key() == Qt::Key_Escape ){
-				cancel();
-				event->accept();
-			}
-			else if( keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter ){
-				ok();
-				event->accept();
-			}
-			else if( keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Space ){
-				event->accept();
-			}
-		}
-		else if( event->type() == QEvent::Close ) {
-			event->ignore();
-			cancel();
-			return true;
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-public:
-	void show(){
-		if( m_window == nullptr )
-			construct();
-		m_window->show();
-		m_window->raise();
-		m_window->activateWindow();
-	}
-}
-g_scale_dialog;
 
 void DoScaleDlg(){
-	g_scale_dialog.show();
+	Unported_show( "Arbitrary scale" );
 }
 
 
@@ -1847,8 +1670,8 @@ void SelectConnectedEntities(){
 
 
 void Select_registerCommands(){
-	GlobalCommands_insert( "ShowHidden", makeCallbackF( Select_ShowAllHidden ), QKeySequence( "Shift+H" ) );
-	GlobalToggles_insert( "HideSelected", makeCallbackF( HideSelected ), ToggleItem::AddCallbackCaller( g_hidden_item ), QKeySequence( "H" ) );
+	GlobalCommands_insert( "ShowHidden", makeCallbackF( Select_ShowAllHidden ), Accelerator( "Shift+H" ) );
+	GlobalToggles_insert( "HideSelected", makeCallbackF( HideSelected ), ToggleItem::AddCallbackCaller( g_hidden_item ), Accelerator( "H" ) );
 
 	GlobalCommands_insert( "MirrorSelectionX", makeCallbackF( Selection_Flipx ) );
 	GlobalCommands_insert( "RotateSelectionX", makeCallbackF( Selection_Rotatex ) );
@@ -1863,57 +1686,57 @@ void Select_registerCommands(){
 	GlobalCommands_insert( "RotateSelectionClockwise", makeCallbackF( Selection_RotateClockwise ) );
 	GlobalCommands_insert( "RotateSelectionAnticlockwise", makeCallbackF( Selection_RotateAnticlockwise ) );
 
-	GlobalCommands_insert( "SelectTextured", makeCallbackF( Select_FacesAndPatchesByShader_ ), QKeySequence( "Ctrl+Shift+A" ) );
+	GlobalCommands_insert( "SelectTextured", makeCallbackF( Select_FacesAndPatchesByShader_ ), Accelerator( "Ctrl+Shift+A" ) );
 
-	GlobalCommands_insert( "Undo", makeCallbackF( Undo ), QKeySequence( "Ctrl+Z" ) );
-	GlobalCommands_insert( "Redo", makeCallbackF( Redo ), QKeySequence( "Ctrl+Shift+Z" ) );
-	GlobalCommands_insert( "Redo2", makeCallbackF( Redo ), QKeySequence( "Ctrl+Y" ) );
-	GlobalCommands_insert( "Copy", makeCallbackF( Copy ), QKeySequence( "Ctrl+C" ) );
-	GlobalCommands_insert( "Paste", makeCallbackF( Paste ), QKeySequence( "Ctrl+V" ) );
-	GlobalCommands_insert( "PasteToCamera", makeCallbackF( PasteToCamera ), QKeySequence( "Shift+V" ) );
-	GlobalCommands_insert( "MoveToCamera", makeCallbackF( MoveToCamera ), QKeySequence( "Ctrl+Shift+V" ) );
-	GlobalCommands_insert( "CloneSelection", makeCallbackF( Selection_Clone ), QKeySequence( "Space" ) );
-	GlobalCommands_insert( "CloneSelectionAndMakeUnique", makeCallbackF( Selection_Clone_MakeUnique ), QKeySequence( "Shift+Space" ) );
-	GlobalCommands_insert( "DeleteSelection3", makeCallbackF( deleteSelection ), QKeySequence( "Delete" ) );
-	GlobalCommands_insert( "DeleteSelection2", makeCallbackF( deleteSelection ), QKeySequence( "Backspace" ) );
-	GlobalCommands_insert( "DeleteSelection", makeCallbackF( deleteSelection ), QKeySequence( "Z" ) );
-	GlobalCommands_insert( "RepeatTransforms", makeCallbackF( +[](){ GlobalSelectionSystem().repeatTransforms(); } ), QKeySequence( "Ctrl+R" ) );
-	GlobalCommands_insert( "ResetTransforms", makeCallbackF( +[](){ GlobalSelectionSystem().resetTransforms(); } ), QKeySequence( "Alt+R" ) );
+	GlobalCommands_insert( "Undo", makeCallbackF( Undo ), Accelerator( "Ctrl+Z" ) );
+	GlobalCommands_insert( "Redo", makeCallbackF( Redo ), Accelerator( "Ctrl+Shift+Z" ) );
+	GlobalCommands_insert( "Redo2", makeCallbackF( Redo ), Accelerator( "Ctrl+Y" ) );
+	GlobalCommands_insert( "Copy", makeCallbackF( Copy ), Accelerator( "Ctrl+C" ) );
+	GlobalCommands_insert( "Paste", makeCallbackF( Paste ), Accelerator( "Ctrl+V" ) );
+	GlobalCommands_insert( "PasteToCamera", makeCallbackF( PasteToCamera ), Accelerator( "Shift+V" ) );
+	GlobalCommands_insert( "MoveToCamera", makeCallbackF( MoveToCamera ), Accelerator( "Ctrl+Shift+V" ) );
+	GlobalCommands_insert( "CloneSelection", makeCallbackF( Selection_Clone ), Accelerator( "Space" ) );
+	GlobalCommands_insert( "CloneSelectionAndMakeUnique", makeCallbackF( Selection_Clone_MakeUnique ), Accelerator( "Shift+Space" ) );
+	GlobalCommands_insert( "DeleteSelection3", makeCallbackF( deleteSelection ), Accelerator( "Delete" ) );
+	GlobalCommands_insert( "DeleteSelection2", makeCallbackF( deleteSelection ), Accelerator( "Backspace" ) );
+	GlobalCommands_insert( "DeleteSelection", makeCallbackF( deleteSelection ), Accelerator( "Z" ) );
+	GlobalCommands_insert( "RepeatTransforms", makeCallbackF( +[](){ GlobalSelectionSystem().repeatTransforms(); } ), Accelerator( "Ctrl+R" ) );
+	GlobalCommands_insert( "ResetTransforms", makeCallbackF( +[](){ GlobalSelectionSystem().resetTransforms(); } ), Accelerator( "Alt+R" ) );
 //	GlobalCommands_insert( "ParentSelection", makeCallbackF( Scene_parentSelected ) );
-	GlobalCommands_insert( "UnSelectSelection2", makeCallbackF( Selection_Deselect ), QKeySequence( "Escape" ) );
-	GlobalCommands_insert( "UnSelectSelection", makeCallbackF( Selection_Deselect ), QKeySequence( "C" ) );
-	GlobalCommands_insert( "InvertSelection", makeCallbackF( Select_Invert ), QKeySequence( "I" ) );
+	GlobalCommands_insert( "UnSelectSelection2", makeCallbackF( Selection_Deselect ), Accelerator( "Escape" ) );
+	GlobalCommands_insert( "UnSelectSelection", makeCallbackF( Selection_Deselect ), Accelerator( "C" ) );
+	GlobalCommands_insert( "InvertSelection", makeCallbackF( Select_Invert ), Accelerator( "I" ) );
 	GlobalCommands_insert( "SelectInside", makeCallbackF( Select_Inside ) );
 	GlobalCommands_insert( "SelectTouching", makeCallbackF( Select_Touching ) );
-	GlobalCommands_insert( "ExpandSelectionToPrimitives", makeCallbackF( Scene_ExpandSelectionToPrimitives ), QKeySequence( "Ctrl+E" ) );
-	GlobalCommands_insert( "ExpandSelectionToEntities", makeCallbackF( Scene_ExpandSelectionToEntities ), QKeySequence( "Shift+E" ) );
-	GlobalCommands_insert( "SelectConnectedEntities", makeCallbackF( SelectConnectedEntities ), QKeySequence( "Ctrl+Shift+E" ) );
+	GlobalCommands_insert( "ExpandSelectionToPrimitives", makeCallbackF( Scene_ExpandSelectionToPrimitives ), Accelerator( "Ctrl+E" ) );
+	GlobalCommands_insert( "ExpandSelectionToEntities", makeCallbackF( Scene_ExpandSelectionToEntities ), Accelerator( "Shift+E" ) );
+	GlobalCommands_insert( "SelectConnectedEntities", makeCallbackF( SelectConnectedEntities ), Accelerator( "Ctrl+Shift+E" ) );
 
-	GlobalCommands_insert( "ArbitraryRotation", makeCallbackF( DoRotateDlg ), QKeySequence( "Shift+R" ) );
-	GlobalCommands_insert( "ArbitraryScale", makeCallbackF( DoScaleDlg ), QKeySequence( "Ctrl+Shift+S" ) );
+	GlobalCommands_insert( "ArbitraryRotation", makeCallbackF( DoRotateDlg ), Accelerator( "Shift+R" ) );
+	GlobalCommands_insert( "ArbitraryScale", makeCallbackF( DoScaleDlg ), Accelerator( "Ctrl+Shift+S" ) );
 
-	GlobalCommands_insert( "SnapToGrid", makeCallbackF( Selection_SnapToGrid ), QKeySequence( "Ctrl+G" ) );
+	GlobalCommands_insert( "SnapToGrid", makeCallbackF( Selection_SnapToGrid ), Accelerator( "Ctrl+G" ) );
 
-	GlobalCommands_insert( "SelectAllOfType", makeCallbackF( Select_AllOfType ), QKeySequence( "Shift+A" ) );
+	GlobalCommands_insert( "SelectAllOfType", makeCallbackF( Select_AllOfType ), Accelerator( "Shift+A" ) );
 
-	GlobalCommands_insert( "TexRotateClock", makeCallbackF( Texdef_RotateClockwise ), QKeySequence( "Shift+PgDown" ) );
-	GlobalCommands_insert( "TexRotateCounter", makeCallbackF( Texdef_RotateAntiClockwise ), QKeySequence( "Shift+PgUp" ) );
-	GlobalCommands_insert( "TexScaleUp", makeCallbackF( Texdef_ScaleUp ), QKeySequence( "Ctrl+Up" ) );
-	GlobalCommands_insert( "TexScaleDown", makeCallbackF( Texdef_ScaleDown ), QKeySequence( "Ctrl+Down" ) );
-	GlobalCommands_insert( "TexScaleLeft", makeCallbackF( Texdef_ScaleLeft ), QKeySequence( "Ctrl+Left" ) );
-	GlobalCommands_insert( "TexScaleRight", makeCallbackF( Texdef_ScaleRight ), QKeySequence( "Ctrl+Right" ) );
-	GlobalCommands_insert( "TexShiftUp", makeCallbackF( Texdef_ShiftUp ), QKeySequence( "Shift+Up" ) );
-	GlobalCommands_insert( "TexShiftDown", makeCallbackF( Texdef_ShiftDown ), QKeySequence( "Shift+Down" ) );
-	GlobalCommands_insert( "TexShiftLeft", makeCallbackF( Texdef_ShiftLeft ), QKeySequence( "Shift+Left" ) );
-	GlobalCommands_insert( "TexShiftRight", makeCallbackF( Texdef_ShiftRight ), QKeySequence( "Shift+Right" ) );
+	GlobalCommands_insert( "TexRotateClock", makeCallbackF( Texdef_RotateClockwise ), Accelerator( "Shift+PgDown" ) );
+	GlobalCommands_insert( "TexRotateCounter", makeCallbackF( Texdef_RotateAntiClockwise ), Accelerator( "Shift+PgUp" ) );
+	GlobalCommands_insert( "TexScaleUp", makeCallbackF( Texdef_ScaleUp ), Accelerator( "Ctrl+Up" ) );
+	GlobalCommands_insert( "TexScaleDown", makeCallbackF( Texdef_ScaleDown ), Accelerator( "Ctrl+Down" ) );
+	GlobalCommands_insert( "TexScaleLeft", makeCallbackF( Texdef_ScaleLeft ), Accelerator( "Ctrl+Left" ) );
+	GlobalCommands_insert( "TexScaleRight", makeCallbackF( Texdef_ScaleRight ), Accelerator( "Ctrl+Right" ) );
+	GlobalCommands_insert( "TexShiftUp", makeCallbackF( Texdef_ShiftUp ), Accelerator( "Shift+Up" ) );
+	GlobalCommands_insert( "TexShiftDown", makeCallbackF( Texdef_ShiftDown ), Accelerator( "Shift+Down" ) );
+	GlobalCommands_insert( "TexShiftLeft", makeCallbackF( Texdef_ShiftLeft ), Accelerator( "Shift+Left" ) );
+	GlobalCommands_insert( "TexShiftRight", makeCallbackF( Texdef_ShiftRight ), Accelerator( "Shift+Right" ) );
 
-	GlobalCommands_insert( "MoveSelectionDOWN", makeCallbackF( Selection_MoveDown ), QKeySequence( +Qt::Key_Minus + Qt::KeypadModifier ) );
-	GlobalCommands_insert( "MoveSelectionUP", makeCallbackF( Selection_MoveUp ), QKeySequence( +Qt::Key_Plus + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "MoveSelectionDOWN", makeCallbackF( Selection_MoveDown ), Accelerator( "Num+-" ) );
+	GlobalCommands_insert( "MoveSelectionUP", makeCallbackF( Selection_MoveUp ), Accelerator( "Num++" ) );
 
-	GlobalCommands_insert( "SelectNudgeLeft", makeCallbackF( Selection_NudgeLeft ), QKeySequence( "Alt+Left" ) );
-	GlobalCommands_insert( "SelectNudgeRight", makeCallbackF( Selection_NudgeRight ), QKeySequence( "Alt+Right" ) );
-	GlobalCommands_insert( "SelectNudgeUp", makeCallbackF( Selection_NudgeUp ), QKeySequence( "Alt+Up" ) );
-	GlobalCommands_insert( "SelectNudgeDown", makeCallbackF( Selection_NudgeDown ), QKeySequence( "Alt+Down" ) );
+	GlobalCommands_insert( "SelectNudgeLeft", makeCallbackF( Selection_NudgeLeft ), Accelerator( "Alt+Left" ) );
+	GlobalCommands_insert( "SelectNudgeRight", makeCallbackF( Selection_NudgeRight ), Accelerator( "Alt+Right" ) );
+	GlobalCommands_insert( "SelectNudgeUp", makeCallbackF( Selection_NudgeUp ), Accelerator( "Alt+Up" ) );
+	GlobalCommands_insert( "SelectNudgeDown", makeCallbackF( Selection_NudgeDown ), Accelerator( "Alt+Down" ) );
 }
 
 

@@ -21,6 +21,8 @@
 
 #include "csg.h"
 
+#include "unported.h"
+
 #include "debugging/debugging.h"
 
 #include <list>
@@ -1354,30 +1356,9 @@ void CSG_DeleteComponents(){
    =============
  */
 #include "mainframe.h"
-#include "gtkutil/dialog.h"
-#include "gtkutil/image.h"
-#include "gtkutil/spinbox.h"
-#include "gtkutil/guisettings.h"
 #include "xywindow.h"
 #include "camwindow.h"
 
-#include <QWidget>
-#include <QToolButton>
-#include <QRadioButton>
-#include <QButtonGroup>
-#include <QGridLayout>
-#include <QFrame>
-#include <QStyle>
-
-struct CSGToolDialog
-{
-	QDoubleSpinBox* spin;
-	QWidget *window{};
-	QRadioButton *radFaces, *radPlusFaces, *radProj, *radCam;
-	QToolButton *caulk, *removeInner;
-};
-
-CSGToolDialog g_csgtool_dialog;
 
 class BrushFaceOffset {
 	HollowSettings& m_settings;
@@ -1413,186 +1394,17 @@ void CSG_MakeRoom(){
 	SceneChangeNotify();
 }
 
-HollowSettings CSGdlg_getSettings( const CSGToolDialog& dialog ){
-	HollowSettings settings;
-
-	settings.m_offset = dialog.spin->value();
-	if( dialog.radProj->isChecked() ){
-		settings.m_excludeByAxis = true;
-		settings.m_exclusionAxis = g_vector3_axes[GlobalXYWnd_getCurrentViewType()];
-	}
-	else if( dialog.radCam->isChecked() ){
-		settings.m_excludeByAxis = true;
-		settings.m_exclusionAxis = Camera_getViewVector( *g_pParentWnd->GetCamWnd() );
-	}
-	else{ // either + or - faces
-		settings.m_excludeByAxis = false;
-		settings.m_excludeSelectedFaces = dialog.radFaces->isChecked();
-	}
-	settings.m_caulk = dialog.caulk->isChecked();
-	settings.m_removeInner = dialog.removeInner->isChecked();
-
-	return settings;
-}
-
-void CSG_Hollow( EHollowType type, const char* undoString, const CSGToolDialog& dialog ){
-	HollowSettings settings = CSGdlg_getSettings( dialog );
-	settings.m_hollowType = type;
-	UndoableCommand undo( undoString );
-	GlobalSceneGraph().traverse( BrushHollowSelectedWalker( settings ) );
-	if( settings.m_removeInner ){
-		GlobalSceneGraph().traverse( BrushDeleteSelected() );
-	}
-	SceneChangeNotify();
-}
-
-//=================DLG
-
-static void CSGdlg_BrushShrink(){
-	HollowSettings settings = CSGdlg_getSettings( g_csgtool_dialog );
-	settings.m_offset *= -1;
-	UndoableCommand undo( "Shrink brush" );
-//	Scene_forEachSelectedBrush( BrushFaceOffset( settings ) );
-	Scene_forEachVisibleBrush( GlobalSceneGraph(), BrushFaceOffset( settings ) );
-	SceneChangeNotify();
-}
-
-static void CSGdlg_BrushExpand(){
-	HollowSettings settings = CSGdlg_getSettings( g_csgtool_dialog );
-	UndoableCommand undo( "Expand brush" );
-//	Scene_forEachSelectedBrush( BrushFaceOffset( settings ) );
-	Scene_forEachVisibleBrush( GlobalSceneGraph(), BrushFaceOffset( settings ) );
-	SceneChangeNotify();
-}
-
-
-class CSG_SpinBoxLabel : public SpinBoxLabel<QDoubleSpinBox>
-{
-	using SpinBoxLabel<QDoubleSpinBox>::SpinBoxLabel;
-protected:
-	void mouseReleaseEvent( QMouseEvent* event ) override {
-		if( !m_dragOccured ){
-			m_spin->setValue( GetGridSize() );
-			m_spin->setSingleStep( GetGridSize() );
-		}
-		SpinBoxLabel::mouseReleaseEvent( event );
-    }
-};
-
-
 void CSG_Tool(){
-	if ( g_csgtool_dialog.window == nullptr ) {
-		g_csgtool_dialog.window = new QWidget( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-		g_csgtool_dialog.window->setWindowTitle( "CSG Tool" );
-		g_guiSettings.addWindow( g_csgtool_dialog.window, "CSGTool/geometry" );
-
-		{
-			auto *grid = new QGridLayout( g_csgtool_dialog.window ); // 3 x 8
-			grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-			{
-				auto *spin = g_csgtool_dialog.spin = new DoubleSpinBox( 0, 9999, 16, 3, 16 );
-				spin->setToolTip( "Thickness" );
-				grid->addWidget( spin, 0, 1 );
-			}
-			{
-				auto *label = new CSG_SpinBoxLabel( "Grid->", g_csgtool_dialog.spin );
-				grid->addWidget( label, 0, 0 );
-			}
-			{
-				//radio button group for choosing the exclude axis
-				auto *radFaces = g_csgtool_dialog.radFaces = new QRadioButton( "-faces" );
-				radFaces->setToolTip( "Exclude selected faces" );
-				grid->addWidget( radFaces, 0, 2 );
-
-				auto *radPlusFaces = g_csgtool_dialog.radPlusFaces = new QRadioButton( "+faces" );
-				radPlusFaces->setToolTip( "Only process selected faces" );
-				grid->addWidget( radPlusFaces, 0, 3 );
-
-				auto *radProj = g_csgtool_dialog.radProj = new QRadioButton( "-proj" );
-				radProj->setToolTip( "Exclude faces, most orthogonal to active projection" );
-				grid->addWidget( radProj, 0, 4 );
-
-				auto *radCam = g_csgtool_dialog.radCam = new QRadioButton( "-cam" );
-				radCam->setToolTip( "Exclude faces, most orthogonal to camera view" );
-				grid->addWidget( radCam, 0, 5 );
-
-				radFaces->setChecked( true );
-			}
-			auto newCheckButton = []( const char *icon, const char *tooltip ){
-				auto *button = new QToolButton;
-				const int iconSize = button->style()->pixelMetric( QStyle::PixelMetric::PM_ToolBarIconSize );
-				button->setIconSize( QSize( iconSize, iconSize ) );
-				button->setIcon( new_local_icon( icon ) );
-				button->setToolTip( tooltip );
-				button->setCheckable( true );
-				button->setChecked( true );
-				return button;
-			};
-			{
-				auto *button = g_csgtool_dialog.caulk = newCheckButton( "csgtool_caulk.png", "Caulk some faces" );
-				grid->addWidget( button, 0, 6 );
-			}
-			{
-				auto *button = g_csgtool_dialog.removeInner = newCheckButton( "csgtool_removeinner.png", "Remove inner brush" );
-				grid->addWidget( button, 0, 7 );
-			}
-			{
-				auto *line = new QFrame;
-				line->setFrameShape( QFrame::Shape::HLine );
-				line->setFrameShadow( QFrame::Shadow::Raised );
-				grid->addWidget( line, 1, 0, 1, 8 );
-			}
-			auto newButton = []( const char *icon, const char *tooltip ){
-				auto *button = new QToolButton;
-				const int iconSize = button->style()->pixelMetric( QStyle::PixelMetric::PM_LargeIconSize );
-				button->setIconSize( QSize( iconSize, iconSize ) );
-				button->setIcon( new_local_icon( icon ) );
-				button->setToolTip( tooltip );
-				return button;
-			};
-			{
-				auto *button = newButton( "csgtool_shrink.png", "Shrink brush" );
-				grid->addWidget( button, 2, 0 );
-				QObject::connect( button, &QAbstractButton::clicked, CSGdlg_BrushShrink );
-			}
-			{
-				auto *button = newButton( "csgtool_expand.png", "Expand brush" );
-				grid->addWidget( button, 2, 1 );
-				QObject::connect( button, &QAbstractButton::clicked, CSGdlg_BrushExpand );
-			}
-			{
-				auto *button = newButton( "csgtool_diagonal.png", "Hollow::diagonal joints" );
-				grid->addWidget( button, 2, 3 );
-				QObject::connect( button, &QAbstractButton::clicked, [](){ CSG_Hollow( eDiag, "brushHollow::Diag", g_csgtool_dialog ); } );
-			}
-			{
-				auto *button = newButton( "csgtool_wrap.png", "Hollow::wrap" );
-				grid->addWidget( button, 2, 4 );
-				QObject::connect( button, &QAbstractButton::clicked, [](){ CSG_Hollow( eWrap, "brushHollow::Wrap", g_csgtool_dialog ); } );
-			}
-			{
-				auto *button = newButton( "csgtool_extrude.png", "Hollow::extrude faces" );
-				grid->addWidget( button, 2, 5 );
-				QObject::connect( button, &QAbstractButton::clicked, [](){ CSG_Hollow( eExtrude, "brushHollow::Extrude", g_csgtool_dialog ); } );
-			}
-			{
-				auto *button = newButton( "csgtool_pull.png", "Hollow::pull faces" );
-				grid->addWidget( button, 2, 6 );
-				QObject::connect( button, &QAbstractButton::clicked, [](){ CSG_Hollow( ePull, "brushHollow::Pull", g_csgtool_dialog ); } );
-			}
-		}
-	}
-
-	g_csgtool_dialog.window->show();
+	Unported_show( "CSG Tool" );
 }
 
 #include "commands.h"
 
 void CSG_registerCommands(){
-	GlobalCommands_insert( "CSGSubtract", makeCallbackF( CSG_Subtract ), QKeySequence( "Shift+U" ) );
+	GlobalCommands_insert( "CSGSubtract", makeCallbackF( CSG_Subtract ), Accelerator( "Shift+U" ) );
 	GlobalCommands_insert( "CSGMerge", makeCallbackF( CSG_Merge ) );
-	GlobalCommands_insert( "CSGWrapMerge", FreeCaller<void(), CSG_WrapMerge>(), QKeySequence( "Ctrl+U" ) );
-	GlobalCommands_insert( "CSGIntersect", makeCallbackF( CSG_Intersect ), QKeySequence( "Ctrl+Shift+U" ) );
+	GlobalCommands_insert( "CSGWrapMerge", FreeCaller<void(), CSG_WrapMerge>(), Accelerator( "Ctrl+U" ) );
+	GlobalCommands_insert( "CSGIntersect", makeCallbackF( CSG_Intersect ), Accelerator( "Ctrl+Shift+U" ) );
 	GlobalCommands_insert( "CSGroom", makeCallbackF( CSG_MakeRoom ) );
 	GlobalCommands_insert( "CSGTool", makeCallbackF( CSG_Tool ) );
 }

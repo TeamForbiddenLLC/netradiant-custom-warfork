@@ -402,7 +402,7 @@ int g_iLastLightIntensity = 300;
 void Entity_createFromSelection( const char* name, const Vector3& origin ){
 #if 0
 	if ( string_equal_nocase( name, "worldspawn" ) ) {
-		qt_MessageBox( MainFrame_getWindow(), "Can't create an entity with worldspawn.", "info" );
+		message_box( "Can't create an entity with worldspawn.", "info" );
 		return;
 	}
 #else
@@ -513,7 +513,7 @@ void Entity_createFromSelection( const char* name, const Vector3& origin ){
 	}
 
 	if ( isModel && string_empty( EntityClass_valueForKey( *entityClass, entityClass->miscmodel_key() ) ) ) { // handle set default model key value : no dialog needed
-		const char* model = misc_model_dialog( MainFrame_getWindow() );
+		const char* model = misc_model_dialog();
 		if ( model != 0 ) {
 			entity->setKeyValue( entityClass->miscmodel_key(), model );
 		}
@@ -586,7 +586,7 @@ void Entity_setColour(){
 					g_entity_globals.color_entity = rgb;
 				}
 			}
-			if ( color_dialog( MainFrame_getWindow(), g_entity_globals.color_entity ) ) {
+			if ( color_dialog( g_entity_globals.color_entity ) ) {
 				char buffer[128];
 				sprintf( buffer, "%g %g %g", g_entity_globals.color_entity[0],
 				                             g_entity_globals.color_entity[1],
@@ -600,7 +600,7 @@ void Entity_setColour(){
 	}
 }
 
-const char* misc_model_dialog( QWidget* parent, const char* filepath ){
+const char* misc_model_dialog( const char* filepath ){
 	StringOutputStream buffer( 256 );
 
 	if( !string_empty( filepath ) ){
@@ -617,7 +617,7 @@ const char* misc_model_dialog( QWidget* parent, const char* filepath ){
 		}
 	}
 
-	const char *filename = file_dialog( parent, true, "Choose Model", buffer, ModelLoader::Name );
+	const char *filename = file_dialog( true, "Choose Model", buffer, ModelLoader::Name );
 	if ( filename != 0 ) {
 		// use VFS to get the correct relative path
 		const char* relative = path_make_relative( filename, GlobalFileSystem().findRoot( filename ) );
@@ -732,7 +732,7 @@ inline bool game_has_killConnect(){
 	    || g_pGameDescription->mGameType == "q1";
 }
 
-void Entity_constructMenu( QMenu* menu ){
+void Entity_constructMenu( Menu* menu ){
 	create_menu_item_with_mnemonic( menu, "&Connect Entities", "EntitiesConnect" );
 	if ( game_has_killConnect() ) {
 		create_menu_item_with_mnemonic( menu, "&KillConnect Entities", "EntitiesKillConnect" );
@@ -756,12 +756,12 @@ void Entity_registerShortcuts(){
 #include "stringio.h"
 
 void Entity_Construct(){
-	GlobalCommands_insert( "EntityColorSet", makeCallbackF( Entity_setColour ), QKeySequence( "K" ) );
+	GlobalCommands_insert( "EntityColorSet", makeCallbackF( Entity_setColour ), Accelerator( "K" ) );
 	GlobalCommands_insert( "EntityColorNormalize", makeCallbackF( Entity_normalizeColor ) );
-	GlobalCommands_insert( "EntitiesConnect", makeCallbackF( Entity_connectSelected ), QKeySequence( "Ctrl+K" ) );
+	GlobalCommands_insert( "EntitiesConnect", makeCallbackF( Entity_connectSelected ), Accelerator( "Ctrl+K" ) );
 	if ( game_has_killConnect() )
-		GlobalCommands_insert( "EntitiesKillConnect", makeCallbackF( Entity_killconnectSelected ), QKeySequence( "Shift+K" ) );
-	GlobalCommands_insert( "EntityMovePrimitivesToLast", makeCallbackF( Entity_moveSelectedPrimitivesToLast ), QKeySequence( "Ctrl+M" ) );
+		GlobalCommands_insert( "EntitiesKillConnect", makeCallbackF( Entity_killconnectSelected ), Accelerator( "Shift+K" ) );
+	GlobalCommands_insert( "EntityMovePrimitivesToLast", makeCallbackF( Entity_moveSelectedPrimitivesToLast ), Accelerator( "Ctrl+M" ) );
 	GlobalCommands_insert( "EntityMovePrimitivesToFirst", makeCallbackF( Entity_moveSelectedPrimitivesToFirst ) );
 	GlobalCommands_insert( "EntityUngroup", makeCallbackF( Entity_ungroup ) );
 	GlobalCommands_insert( "EntityUngroupPrimitives", makeCallbackF( Entity_ungroupSelectedPrimitives ) );

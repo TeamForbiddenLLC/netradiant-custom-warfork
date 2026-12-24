@@ -912,7 +912,7 @@ ViewInput viewport( Ui& ui, std::string_view name, Rect rect, TextureId texture 
 	for ( Event& event : ui.events() )
 	{
 		const bool mouse = event.type == Event::MouseMove || event.type == Event::MouseDown || event.type == Event::MouseUp || event.type == Event::Wheel;
-		if ( event.type != Event::FocusLost && ( !mouse || event.consumed || !( captured || input.captured || ( input.hovered && !event.relative ) ) ) ) {
+		if ( event.type != Event::FocusLost && ( !mouse || event.consumed || !( captured || input.captured || ( input.hovered && !event.relative && event.type != Event::MouseUp ) ) ) ) {
 			continue;
 		}
 		input.events.push_back( event );
@@ -1076,6 +1076,9 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 
 void beginDialog( Ui& ui, std::string_view title, int width, int height ){
 	const std::string name( title );
+	if ( ui.onShown ) {
+		ui.onShown( title, {} ); // drawn by microui
+	}
 	mu_Container& container = *mu_get_container( &ui.mu(), name.c_str() );
 	const int w = std::min( ui.px( width ), ui.width() ), h = std::min( ui.px( height ), ui.height() );
 	if ( container.rect.w == 0 ) {

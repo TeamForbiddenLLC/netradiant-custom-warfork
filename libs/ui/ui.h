@@ -131,6 +131,10 @@ public:
 	bool modal() const {
 		return !m_modals.empty();
 	}
+	/// \brief Number of modal dialogs on top of each other.
+	size_t modalDepth() const {
+		return m_modals.size();
+	}
 
 	// state for widgets
 	mu_Context& mu(){
@@ -210,6 +214,8 @@ public:
 		mu_draw_box( m_mu.get(), rect, colour );
 	}
 	/// \brief Draws one line, vertically centered and shortened to fit.
+	/// \brief For tests: gets all visible texts and names of icons with their place.
+	std::function<void( std::string_view text, const Rect& rect )> onShown;
 	void drawText( Rect rect, std::string_view text, Color colour, int align = 0 );
 	void drawTextAt( Font& font, std::string_view text, int x, int y, Color colour );
 	void drawIcon( Rect rect, const std::string& name, int size, Color colour = rgb( 255, 255, 255 ) );

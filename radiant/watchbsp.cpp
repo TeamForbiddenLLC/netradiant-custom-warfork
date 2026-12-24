@@ -35,7 +35,8 @@
 
 #include "watchbsp.h"
 
-#include <QTimer>
+#include "shell/shell.h"
+
 
 #include "commandlib.h"
 #include "string/string.h"
@@ -74,7 +75,7 @@ private:
 	// used to timeout EBeginStep
 	Timer m_timeout_timer;
 	std::size_t m_iCurrentStep;
-	QTimer m_monitoring_timer;
+	shell::CallbackTimer m_monitoring_timer{ [this]{ RoutineProcessing(); }, 25, true };
 	// name of the map so we can run the engine
 	CopiedString m_sBSPName;
 	// whether "Run Engine After Compile" may launch the game for this build
@@ -93,8 +94,6 @@ private:
 
 public:
 	CWatchBSP(){
-		m_monitoring_timer.callOnTimeout( [this](){ RoutineProcessing(); } );
-		m_monitoring_timer.setInterval( 25 );
 	}
 	~CWatchBSP(){
 		EndMonitoringLoop();
@@ -220,20 +219,20 @@ extern CopiedString g_regionBoxShader;
 
 
 void Build_constructPreferences( PreferencesPage& page ){
-	QCheckBox* monitorbsp = page.appendCheckBox( "", "Enable Build Process Monitoring", g_WatchBSP_Enabled );
-	QCheckBox* leakstop = page.appendCheckBox( "", "Stop Compilation on Leak", g_WatchBSP_LeakStop );
-	QCheckBox* runengine = page.appendCheckBox( "", "Run Engine After Compile", g_WatchBSP_RunQuake );
+	DialogItem* monitorbsp = page.appendCheckBox( "", "Enable Build Process Monitoring", g_WatchBSP_Enabled );
+	DialogItem* leakstop = page.appendCheckBox( "", "Stop Compilation on Leak", g_WatchBSP_LeakStop );
+	DialogItem* runengine = page.appendCheckBox( "", "Run Engine After Compile", g_WatchBSP_RunQuake );
 	Widget_connectToggleDependency( leakstop, monitorbsp );
 //	Widget_connectToggleDependency( runengine, monitorbsp );
 
-	QWidget* engine = page.appendEntry( "Engine to Run", g_engineExecutable.getImportCaller(), g_engineExecutable.getExportWithDefaultCaller() );
+	DialogItem* engine = page.appendEntry( "Engine to Run", g_engineExecutable.getImportCaller(), g_engineExecutable.getExportWithDefaultCaller() );
 	Widget_connectToggleDependency( engine, runengine );
-	QWidget* engineargs = page.appendEntry( "Engine Arguments", g_engineArgs.getImportCaller(), g_engineArgs.getExportWithDefaultCaller() );
+	DialogItem* engineargs = page.appendEntry( "Engine Arguments", g_engineArgs.getImportCaller(), g_engineArgs.getExportWithDefaultCaller() );
 	Widget_connectToggleDependency( engineargs, runengine );
 	if( !string_empty( g_pGameDescription->getKeyValue( "show_gamemode" ) ) ){
-		QWidget* mpengine = page.appendEntry( "MP Engine to Run", g_engineExecutableMP.getImportCaller(), g_engineExecutableMP.getExportWithDefaultCaller() );
+		DialogItem* mpengine = page.appendEntry( "MP Engine to Run", g_engineExecutableMP.getImportCaller(), g_engineExecutableMP.getExportWithDefaultCaller() );
 		Widget_connectToggleDependency( mpengine, runengine );
-		QWidget* mpengineargs = page.appendEntry( "MP Engine Arguments", g_engineArgsMP.getImportCaller(), g_engineArgsMP.getExportWithDefaultCaller() );
+		DialogItem* mpengineargs = page.appendEntry( "MP Engine Arguments", g_engineArgsMP.getImportCaller(), g_engineArgsMP.getExportWithDefaultCaller() );
 		Widget_connectToggleDependency( mpengineargs, runengine );
 	}
 
@@ -322,7 +321,7 @@ static void runEngine( char *cmd ){
 	if ( !Q_Exec( nullptr, cmd, EnginePath_get(), false, false ) ) {
 		const auto msg = StringStream( "Failed to execute the following command: ", cmd, '\n' );
 		globalOutputStream() << msg;
-		qt_MessageBox( MainFrame_getWindow(), msg, "Build monitoring", EMessageBoxType::Error );
+		message_box( msg, "Build monitoring", EMessageBoxType::Error );
 	}
 }
 
@@ -624,7 +623,7 @@ void CWatchBSP::DoEBeginStep(){
 	if ( !SetupListening() ) {
 		const char* msg = "Failed to get a listening socket on port 39000.\nTry running with Build monitoring disabled if you can't fix this.\n";
 		globalOutputStream() << msg;
-		qt_MessageBox( MainFrame_getWindow(), msg, "Build monitoring", EMessageBoxType::Error );
+		message_box( msg, "Build monitoring", EMessageBoxType::Error );
 		return;
 	}
 	// set the timer for timeouts and step cancellation
@@ -639,7 +638,7 @@ void CWatchBSP::DoEBeginStep(){
 			const auto msg = StringStream( "Failed to execute the following command: ", m_commands[m_iCurrentStep],
 			                               "\nCheck that the file exists and that you don't run out of system resources.\n" );
 			globalOutputStream() << msg;
-			qt_MessageBox( MainFrame_getWindow(), msg, "Build monitoring", EMessageBoxType::Error );
+			message_box( msg, "Build monitoring", EMessageBoxType::Error );
 			return;
 		}
 		// re-initialise the debug window
@@ -657,7 +656,7 @@ void CWatchBSP::RoutineProcessing(){
 	case EBeginStep:
 		// timeout: if we don't get an incoming connection fast enough, go back to idle
 		if ( m_timeout_timer.elapsed_sec() > g_WatchBSP_Timeout ) {
-			qt_MessageBox( MainFrame_getWindow(),  "The connection timed out, assuming the build process failed\n"
+			message_box( "The connection timed out, assuming the build process failed\n"
 			                                       "Make sure you are using a networked version of Q3Map?\n"
 			                                       "Otherwise you need to disable BSP Monitoring in prefs.", "BSP process monitoring" );
 			EndMonitoringLoop();
@@ -760,7 +759,7 @@ void CWatchBSP::DoMonitoringLoop( std::vector<CopiedString>& commands, const cha
 	if ( m_eState != EIdle ) {
 		globalWarningStream() << "WatchBSP got a monitoring request while not idling...\n";
 		// prompt the user, should we cancel the current process and go ahead?
-//		if ( qt_MessageBox( MainFrame_getWindow(),  "I am already monitoring a Build process.\nDo you want me to override and start a new compilation?",
+//		if ( message_box( "I am already monitoring a Build process.\nDo you want me to override and start a new compilation?",
 //							 "Build process monitoring", EMessageBoxType::Question ) == eIDYES ) {
 			// disconnect and set EIdle state
 			Reset();

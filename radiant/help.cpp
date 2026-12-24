@@ -50,7 +50,7 @@ void HandleHelpCommand( CopiedString& str ){
 	OpenURL( str.c_str() );
 }
 
-void process_xlink( const char* filename, const char *menu_name, const char *base_url, QMenu *menu ){
+void process_xlink( const char* filename, const char *menu_name, const char *base_url, Menu *menu ){
 	if ( file_exists( filename ) ) {
 		xmlDocPtr pDoc = xmlParseFile( filename );
 		if ( pDoc ) {
@@ -58,7 +58,6 @@ void process_xlink( const char* filename, const char *menu_name, const char *bas
 			// create sub menu
 			menu = menu->addMenu( menu_name );
 
-			menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 			// start walking the nodes, find the 'links' one
 			xmlNodePtr pNode = pDoc->children;
@@ -109,7 +108,7 @@ void process_xlink( const char* filename, const char *menu_name, const char *bas
 	}
 }
 
-void create_game_help_menu( QMenu *menu ){
+void create_game_help_menu( Menu *menu ){
 	auto filename = StringStream<256>( AppPath_get(), "global.xlink" );
 	process_xlink( filename, "General", AppPath_get(), menu );
 #if 1

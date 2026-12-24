@@ -24,7 +24,5 @@
 void FindTextureDialog_Construct();
 void FindTextureDialog_Destroy();
 
-void FindTextureDialog_constructWindow( class QWidget* main_window );
-void FindTextureDialog_destroyWindow();
 bool FindTextureDialog_isOpen();
 void FindTextureDialog_selectTexture( const char* name );

@@ -242,11 +242,37 @@ void Shell::setTitle( const std::string& title ){
 	}
 }
 
+float Shell::scale() const {
+	return m_offscreen ? m_scale : SDL_GetWindowDisplayScale( m_window );
+}
+
 void Shell::captureMouse( bool capture ){
 	m_mouseCaptured = capture;
 	if ( !m_offscreen ) {
 		SDL_SetWindowRelativeMouseMode( m_window, capture );
 	}
+}
+
+void Shell::warpMouse( int x, int y ){
+	if ( !m_offscreen ) {
+		const float density = SDL_GetWindowPixelDensity( m_window );
+		SDL_WarpMouseInWindow( m_window, x / density, y / density );
+	}
+}
+
+void Shell::applyCursor(){
+	if ( m_offscreen || m_cursor == m_wantedCursor ) {
+		return;
+	}
+	constexpr SDL_SystemCursor cursors[] = { SDL_SYSTEM_CURSOR_DEFAULT, SDL_SYSTEM_CURSOR_POINTER, SDL_SYSTEM_CURSOR_CROSSHAIR, SDL_SYSTEM_CURSOR_MOVE,
+		SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE, SDL_SYSTEM_CURSOR_NWSE_RESIZE, SDL_SYSTEM_CURSOR_NESW_RESIZE };
+	m_cursors.resize( std::size( cursors ) );
+	m_cursor = m_wantedCursor;
+	SDL_Cursor*& cursor = m_cursors[size_t( m_cursor )];
+	if ( cursor == nullptr ) {
+		cursor = SDL_CreateSystemCursor( cursors[size_t( m_cursor )] );
+	}
+	SDL_SetCursor( cursor );
 }
 
 bool Shell::mouseDown() const {
@@ -304,6 +330,9 @@ void Shell::handle( const SDL_Event& event ){
 		return;
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
 		out.type = ui::Event::FocusLost;
+		if ( onFocusLost ) {
+			m_ui.post( onFocusLost );
+		}
 		break;
 	case SDL_EVENT_MOUSE_MOTION:
 		out.type = ui::Event::MouseMove;
@@ -411,11 +440,13 @@ void Shell::draw(){
 	if ( m_width <= 0 || m_height <= 0 ) {
 		return;
 	}
-	m_ui.update( m_width, m_height, m_offscreen ? m_scale : SDL_GetWindowDisplayScale( m_window ), [this]{
+	m_ui.update( m_width, m_height, scale(), [this]{
+		m_wantedCursor = Cursor::Arrow;
 		if ( m_build ) {
 			m_build();
 		}
 	} );
+	applyCursor();
 	if ( !m_visible || !m_initialized ) {
 		return;
 	}

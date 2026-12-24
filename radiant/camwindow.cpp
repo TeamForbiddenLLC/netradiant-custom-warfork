@@ -31,7 +31,6 @@
 
 #include "iscenegraph.h"
 #include "irender.h"
-#include "draw_gl.h"
 #include "idraw.h"
 #include "icamera.h"
 #include "cullable.h"
@@ -44,13 +43,12 @@
 #include "math/frustum.h"
 
 #include "gtkutil/widget.h"
-#include "gtkutil/glwidget.h"
 #include "gtkutil/xorrectangle.h"
 #include "gtkutil/cursor.h"
-#include "gtkutil/fbo.h"
 #include "gtkmisc.h"
 #include "selection.h"
 #include "mainframe.h"
+#include "viewwidget.h"
 #include "preferences.h"
 #include "commands.h"
 #include "xywindow.h"
@@ -62,26 +60,9 @@
 
 #include "timer.h"
 
-#include <QOpenGLWidget>
-
-#include <QApplication>
-
-// https://stackoverflow.com/questions/42566421/how-to-queue-lambda-function-into-qts-event-loop/42566867#42566867
-template <typename Fun> void postCall( QObject * obj, Fun && fun ) {
-	// qDebug() << __FUNCTION__;
-	struct Event : public QEvent {
-		using F = typename std::decay<Fun>::type;
-		F fun;
-		Event( F && fun ) : QEvent( QEvent::None ), fun( std::move( fun ) ) {}
-		Event( const F & fun ) : QEvent( QEvent::None ), fun( fun ) {}
-		~Event() { fun(); }
-	};
-	QCoreApplication::postEvent(
-			obj->thread() ? obj : qApp, new Event( std::forward<Fun>( fun ) ) );
-}
-
-class IdleDraw2 : public QObject
+class IdleDraw2
 {
+	shell::CallbackTimer m_timer;
 	Callback<void()> m_redraw;
 	std::vector<Callback<void()>> m_funcs;
 	Callback<void()> m_loopFunc;
@@ -109,7 +90,7 @@ class IdleDraw2 : public QObject
 		doLoop();
 	}
 public:
-	IdleDraw2( const Callback<void()>& redrawCallback ) : m_redraw( redrawCallback ){}
+	IdleDraw2( const Callback<void()>& redrawCallback ) : m_timer( [this]{ invoke(); } ), m_redraw( redrawCallback ){}
 	void queueDraw( const Callback<void()>& func, bool redrawDo ){
 		if( !m_running ){
 			if( std::ranges::find( m_funcs, func ) == m_funcs.cend() ){
@@ -119,7 +100,7 @@ public:
 			m_redrawDo |= redrawDo;
 			if( !m_queued ){
 				m_queued = true;
-				postCall( this, [this](){ invoke(); } );
+				m_timer.start();
 			}
 		}
 		else
@@ -135,6 +116,13 @@ public:
 	}
 	void breakLoop(){
 		m_loopFunc = {};
+	}
+	/// \brief Handles pending motion now, so that it comes before a button event.
+	void flush(){
+		if( m_queued && !m_running ){
+			m_timer.stop();
+			invoke();
+		}
 	}
 };
 
@@ -226,13 +214,13 @@ const Matrix4 g_radiant2opengl(
 	);
 
 struct camera_t;
-void Camera_mouseMove( camera_t& camera, int x, int y, const QMouseEvent& event );
+void Camera_mouseMove( camera_t& camera, int x, int y, const MouseEvent& event );
 
 struct MotionDeltaValues {
 	int x;
 	int y;
-	QMouseEvent mouseMoveEvent;
-	MotionDeltaValues( int x_, int y_, QMouseEvent mouseMoveEvent_ ) :
+	MouseEvent mouseMoveEvent;
+	MotionDeltaValues( int x_, int y_, MouseEvent mouseMoveEvent_ ) :
 		x( x_ ), y( y_ ), mouseMoveEvent( mouseMoveEvent_ ) {
 	}
 };
@@ -297,7 +285,7 @@ struct camera_t
 		color( 0, 0, 0 ),
 		movementflags( 0 ),
 		m_keymove_speed_current( 0 ),
-		m_mouseMove( [this]( int x, int y, const QMouseEvent& event ){ Camera_mouseMove( *this, x, y, event ); } ),
+		m_mouseMove( [this]( int x, int y, const MouseEvent& event ){ Camera_mouseMove( *this, x, y, event ); } ),
 		m_view( view ),
 		m_update( update ),
 		m_idleDraw( update ),
@@ -469,7 +457,7 @@ void Camera_FreeMove( camera_t& camera, int dx, int dy ){
 }
 
 
-void Camera_mouseMove( camera_t& camera, int x, int y, const QMouseEvent& event ){
+void Camera_mouseMove( camera_t& camera, int x, int y, const MouseEvent& event ){
 	//globalOutputStream() << "mousemove... ";
 	Camera_FreeMove( camera, -x, -y );
 	camera.m_update_motion_freemove( MotionDeltaValues( x, y, event ) );
@@ -755,11 +743,11 @@ public:
 };
 
 
-static void Camera_motionDelta( int x, int y, const QMouseEvent *event, camera_t& cam ){
+static void Camera_motionDelta( int x, int y, const MouseEvent& event, camera_t& cam ){
 	cam.m_mouseMove.motion_delta( x, y, event );
 	cam.m_idleDraw.queueDraw( DeferredMotionDelta2::InvokeCaller( cam.m_mouseMove ), true );
 
-	cam.m_orbit = ( event->modifiers() & Qt::KeyboardModifier::AltModifier ) && ( event->buttons() & Qt::MouseButton::RightButton );
+	cam.m_orbit = event.modifiers().testFlag( Modifiers::Alt ) && event.pressed( MouseButton::Right );
 	if( cam.m_orbit ){
 		cam.m_strafe = false;
 		return;
@@ -773,22 +761,22 @@ static void Camera_motionDelta( int x, int y, const QMouseEvent *event, camera_t
 		cam.m_strafe = false;
 		break;
 	case 1:
-		cam.m_strafe = ( event->modifiers() & Qt::KeyboardModifier::ControlModifier ) || ( event->buttons() & Qt::MouseButton::RightButton );
+		cam.m_strafe = event.modifiers().testFlag( Modifiers::Control ) || event.pressed( MouseButton::Right );
 		cam.m_strafe_forward = false;
 		break;
 	case 2:
-		cam.m_strafe = ( event->modifiers() & Qt::KeyboardModifier::ControlModifier ) || ( event->buttons() & Qt::MouseButton::RightButton );
+		cam.m_strafe = event.modifiers().testFlag( Modifiers::Control ) || event.pressed( MouseButton::Right );
 		cam.m_strafe_forward = true;
 		break;
 	case 4:
 		cam.m_strafe_forward_invert = true; // fall through
 	default: /* 3 & 4 */
-		cam.m_strafe = ( event->modifiers() & Qt::KeyboardModifier::ControlModifier ) || ( event->buttons() & Qt::MouseButton::RightButton ) || ( event->modifiers() & Qt::KeyboardModifier::ShiftModifier );
-		cam.m_strafe_forward = ( event->modifiers() & Qt::KeyboardModifier::ShiftModifier ) != 0;
+		cam.m_strafe = event.modifiers().testFlag( Modifiers::Control ) || event.pressed( MouseButton::Right ) || event.modifiers().testFlag( Modifiers::Shift );
+		cam.m_strafe_forward = event.modifiers().testFlag( Modifiers::Shift );
 		break;
 	}
 
-	if( ( event->buttons() & Qt::MouseButton::LeftButton ) != 0 && g_camwindow_globals_private.m_strafeMode != 0 ){
+	if( event.pressed( MouseButton::Left ) && g_camwindow_globals_private.m_strafeMode != 0 ){
 		cam.m_strafe = true;
 		cam.m_strafe_forward = false;
 	}
@@ -988,14 +976,12 @@ class CamWnd
 	RenderableCamWorkzone m_draw_workzone;
 
 public:
-	QWidget* m_gl_widget;
-	QWidget* m_parent;
+	std::unique_ptr<ViewWidget> m_widget;
 
 	SelectionSystemWindowObserver* m_window_observer;
 	XORRectangle m_XORRectangle;
 	rect_t m_XORRect;
 
-	DeferredDraw m_deferredDraw;
 	DeferredMotion2 m_deferred_motion;
 
 	Timer m_render_time;
@@ -1010,7 +996,7 @@ public:
 			return;
 		}
 		//globalOutputStream() << "queue... ";
-		m_deferredDraw.draw();
+		m_widget->queueOverlay();
 	}
 	void draw( gfx::DrawContext& context );
 
@@ -1051,11 +1037,10 @@ public:
 	float m_rightClickMove;
 	bool m_rmbPending = false;
 	bool m_rmbPendingOrbit = false;
-	QPoint m_rmbPendingPressPos;
+	int m_rmbPendingPressX, m_rmbPendingPressY;
 
 	void selection_motion_freemove( const MotionDeltaValues& delta );
 
-	bool m_drawRequired{}; // whether complete redraw is required, or just overlay update is enough
 private:
 	void Cam_Draw( gfx::DrawContext& context );
 };
@@ -1094,23 +1079,16 @@ void GlobalCamera_setCamWnd( CamWnd& camwnd ){
 }
 
 
-QWidget* CamWnd_getWidget( CamWnd& camwnd ){
-	return camwnd.m_gl_widget;
+ViewWidget& CamWnd_getWidget( CamWnd& camwnd ){
+	return *camwnd.m_widget;
 }
 
 ToggleShown g_camera_shown( true );
 
-void CamWnd_Shown_Construct( QWidget* parent ){
-	g_camera_shown.connect( parent );
-}
-
-void CamWnd_setParent( CamWnd& camwnd, QWidget* parent ){
-	camwnd.m_parent = parent;
-}
-
 void CamWnd_Update( CamWnd& camwnd ){
-	camwnd.m_drawRequired = true;
-	camwnd.queue_draw();
+	if ( !camwnd.m_drawing && camwnd.m_widget ) { // not while the members are constructed
+		camwnd.m_widget->queueDraw();
+	}
 }
 
 
@@ -1169,21 +1147,22 @@ void camera_orbit_init( camera_t& cam, Vector2 xy ){
 	cam.m_orbit = true;
 }
 
-inline bool ORBIT_EVENT( const QMouseEvent& event ){
-	return event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt;
+inline bool ORBIT_EVENT( const MouseEvent& event ){
+	return event.button() == MouseButton::Right && modifiers_for_state( event.modifiers() ) == c_modifierAlt;
 }
-inline bool M2_EVENT( const QMouseEvent& event ){
-	return event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierNone;
+inline bool M2_EVENT( const MouseEvent& event ){
+	return event.button() == MouseButton::Right && modifiers_for_state( event.modifiers() ) == c_modifierNone;
 }
 
-static bool rmb_camera_event( const QMouseEvent& event ){
+static bool rmb_camera_event( const MouseEvent& event ){
 	return M2_EVENT( event ) || ORBIT_EVENT( event );
 }
 
-static void begin_rmb_pending( const QMouseEvent& event, CamWnd& camwnd ){
+static void begin_rmb_pending( const MouseEvent& event, CamWnd& camwnd ){
 	camwnd.m_rmbPending = true;
 	camwnd.m_rmbPendingOrbit = ORBIT_EVENT( event );
-	camwnd.m_rmbPendingPressPos = event.pos();
+	camwnd.m_rmbPendingPressX = event.x();
+	camwnd.m_rmbPendingPressY = event.y();
 	camwnd.m_bFreeMove_entering = !camwnd.m_bFreeMove;
 	camwnd.m_rightClickTimer.start();
 	camwnd.m_rightClickMove = 0;
@@ -1194,16 +1173,16 @@ static void clear_rmb_pending( CamWnd& camwnd ){
 	camwnd.m_rmbPendingOrbit = false;
 }
 
-static void activate_rmb_pending( const QPoint& pos, CamWnd& camwnd ){
+static void activate_rmb_pending( const MouseEvent& event, CamWnd& camwnd ){
 	const bool orbit = camwnd.m_rmbPendingOrbit;
 	clear_rmb_pending( camwnd );
 	if( orbit )
-		camera_orbit_init( camwnd.getCamera(), Vector2( pos.x(), pos.y() ) );
+		camera_orbit_init( camwnd.getCamera(), Vector2( event.x(), event.y() ) );
 	if( !camwnd.m_bFreeMove )
 		camwnd.EnableFreeMove();
 }
 
-static void disable_freelook_button_release( const QMouseEvent& event, CamWnd& camwnd ){
+static void disable_freelook_button_release( const MouseEvent& event, CamWnd& camwnd ){
 	if ( rmb_camera_event( event ) ) {
 		camwnd.getCamera().m_orbit = false;
 		const int elapsed = camwnd.m_rightClickTimer.elapsed_msec();
@@ -1226,38 +1205,37 @@ void camwnd_update_xor_rectangle( CamWnd& self, rect_t area ){
  }
 
 
-static void selection_button_press( const QMouseEvent& event, WindowObserver* observer ){
+static void selection_button_press( const MouseEvent& event, WindowObserver* observer ){
 	if( !ORBIT_EVENT( event ) )
 		observer->onMouseDown( WindowVector( event.x(), event.y() ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
-static void selection_button_release( const QMouseEvent& event, WindowObserver* observer ){
+static void selection_button_release( const MouseEvent& event, WindowObserver* observer ){
 	observer->onMouseUp( WindowVector( event.x(), event.y() ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
-void selection_motion( const QMouseEvent& event, WindowObserver* observer ){
+void selection_motion( const MouseEvent& event, WindowObserver* observer ){
 	//globalOutputStream() << "motion... ";
 	observer->onMouseMotion( WindowVector( event.x(), event.y() ), modifiers_for_state( event.modifiers() ) );
 }
 
-inline WindowVector windowvector_for_widget_centre( const QWidget* widget ){
-	const QPoint center = widget->rect().center();
-	return WindowVector( center.x(), center.y() ) * widget->devicePixelRatioF();
+inline WindowVector windowvector_for_widget_centre( const ViewWidget& widget ){
+	return WindowVector( widget.width() / 2, widget.height() / 2 );
 }
 
-static void selection_button_press_freemove( QWidget* widget, const QMouseEvent& event, WindowObserver* observer ){
+static void selection_button_press_freemove( const ViewWidget& widget, const MouseEvent& event, WindowObserver* observer ){
 	if( !ORBIT_EVENT( event ) )
 		observer->onMouseDown( windowvector_for_widget_centre( widget ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
-static void selection_button_release_freemove( QWidget* widget, const QMouseEvent& event, WindowObserver* observer ){
+static void selection_button_release_freemove( const ViewWidget& widget, const MouseEvent& event, WindowObserver* observer ){
 	observer->onMouseUp( windowvector_for_widget_centre( widget ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
 void CamWnd::selection_motion_freemove( const MotionDeltaValues& delta ){
 	m_rightClickMove += sqrt( delta.x * delta.x + delta.y * delta.y );
 	m_window_observer->incMouseMove( WindowVector( delta.x, delta.y ) );
-	m_window_observer->onMouseMotion( windowvector_for_widget_centre( m_gl_widget ), modifiers_for_state( delta.mouseMoveEvent.modifiers() ) );
+	m_window_observer->onMouseMotion( windowvector_for_widget_centre( *m_widget ), modifiers_for_state( delta.mouseMoveEvent.modifiers() ) );
 }
 typedef MemberCaller<CamWnd, void(const MotionDeltaValues&), &CamWnd::selection_motion_freemove> CamWnd_selection_motion_freemove;
 
@@ -1323,12 +1301,10 @@ static void camera_zoom( CamWnd& camwnd, float x, float y, float step ){
 	}
 }
 
-static void wheelmove_scroll( const QWheelEvent& event, CamWnd& camwnd ){
+static void wheelmove_scroll( const WheelEvent& event, CamWnd& camwnd ){
 	camera_t& cam = camwnd.getCamera();
 
-	const int angleDelta = ( std::abs( event.angleDelta().y() ) > std::abs( event.angleDelta().x() ) ) // normal y() goes to x() with ALT pressed
-	                      ? event.angleDelta().y()
-						  : event.angleDelta().x();
+	const float angleDelta = event.delta();
 
 	if ( angleDelta > 0 ) {
 		if ( cam.movementflags & MOVE_FOCUS ) {
@@ -1342,7 +1318,7 @@ static void wheelmove_scroll( const QWheelEvent& event, CamWnd& camwnd ){
 		}
 
 		Camera_Freemove_updateAxes( cam );
-		camera_zoom( camwnd, event.position().x(), event.position().y(), g_camwindow_globals_private.m_nScrollMoveSpeed );
+		camera_zoom( camwnd, event.x(), event.y(), g_camwindow_globals_private.m_nScrollMoveSpeed );
 	}
 	else if ( angleDelta < 0 ) {
 		if ( cam.movementflags & MOVE_FOCUS ) {
@@ -1356,7 +1332,7 @@ static void wheelmove_scroll( const QWheelEvent& event, CamWnd& camwnd ){
 		}
 
 		Camera_Freemove_updateAxes( cam );
-		camera_zoom( camwnd, event.position().x(), event.position().y(), -g_camwindow_globals_private.m_nScrollMoveSpeed );
+		camera_zoom( camwnd, event.x(), event.y(), -g_camwindow_globals_private.m_nScrollMoveSpeed );
 	}
 }
 
@@ -1613,128 +1589,91 @@ void CamWnd_Remove_Handlers_FreeMove( CamWnd& camwnd ){
 	KeyEvent_disconnect( "CameraFreeFocus" );
 }
 
-class CamGLWidget : public QOpenGLWidget
+class CamViewWidget final : public ViewWidget
 {
 	CamWnd& m_camwnd;
-	FBO *m_fbo{};
-	qreal m_scale;
 public:
-	CamGLWidget( CamWnd& camwnd ) : QOpenGLWidget(), m_camwnd( camwnd ) {
-		setMouseTracking( true );
-	}
-
-	~CamGLWidget() override {
-		delete m_fbo;
-		glwidget_context_destroyed();
+	CamViewWidget( CamWnd& camwnd ) : ViewWidget( "!camera" ), m_camwnd( camwnd ) {
 	}
 
 protected:
-	void initializeGL() override
-	{
-		glwidget_context_created( *this );
+	int samples() const override {
+		return std::max( 1, g_camwindow_globals_private.m_MSAA );
 	}
-	void resizeGL( int w, int h ) override
-	{
-		m_scale = devicePixelRatioF();
-		m_camwnd.getCamera().width = float_to_integer( w * m_scale );
-		m_camwnd.getCamera().height = float_to_integer( h * m_scale );
+	void resized( int width, int height ) override {
+		m_camwnd.getCamera().width = width;
+		m_camwnd.getCamera().height = height;
 		Camera_updateProjection( m_camwnd.getCamera() );
-		m_camwnd.m_window_observer->onSizeChanged( m_camwnd.getCamera().width, m_camwnd.getCamera().height );
-
-		m_camwnd.m_drawRequired = true;
-
-		delete m_fbo;
-		m_fbo = new FBO( m_camwnd.getCamera().width, m_camwnd.getCamera().height, true, g_camwindow_globals_private.m_MSAA );
+		m_camwnd.m_window_observer->onSizeChanged( width, height );
 	}
-	void paintGL() override
-	{
-		if( m_fbo->m_samples != g_camwindow_globals_private.m_MSAA ){
-			delete m_fbo;
-			m_fbo = new FBO( m_camwnd.getCamera().width, m_camwnd.getCamera().height, true, g_camwindow_globals_private.m_MSAA );
-		}
-
-		if ( Map_Valid( g_map ) && ScreenUpdates_Enabled() && m_fbo->bind() ) {
-			if( m_camwnd.m_drawRequired ){
-				m_camwnd.m_drawRequired = false;
-				GLDrawContext context( m_camwnd.getCamera().width, m_camwnd.getCamera().height );
-				m_camwnd.draw( context );
-			}
-			m_fbo->blit();
-			m_fbo->release();
-			GLDrawContext context( m_camwnd.getCamera().width, m_camwnd.getCamera().height );
-			m_camwnd.m_XORRectangle.render( context, m_camwnd.m_XORRect );
+	void paint( gfx::DrawContext& context ) override {
+		if ( Map_Valid( g_map ) ) {
+			m_camwnd.draw( context );
 		}
 	}
+	bool hasOverlay() const override {
+		return Map_Valid( g_map );
+	}
+	void paintOverlay( gfx::DrawContext& context ) override {
+		m_camwnd.m_XORRectangle.render( context, m_camwnd.m_XORRect );
+	}
 
-	void mousePressEvent( QMouseEvent *event ) override {
+	void mousePress( const MouseEvent& event ) override {
+		m_camwnd.getCamera().m_idleDraw.flush();
 		if( !m_camwnd.m_bFreeMove ){
-			setFocus();
-			if( rmb_camera_event( *event ) )
-				begin_rmb_pending( scaledEvent( event ), m_camwnd );
+			if( rmb_camera_event( event ) )
+				begin_rmb_pending( event, m_camwnd );
 			else
-				selection_button_press( scaledEvent( event ), m_camwnd.m_window_observer );
+				selection_button_press( event, m_camwnd.m_window_observer );
 		}
 		else{
-			selection_button_press_freemove( this, scaledEvent( event ), m_camwnd.m_window_observer );
-			if( rmb_camera_event( *event ) ){
+			selection_button_press_freemove( *this, event, m_camwnd.m_window_observer );
+			if( rmb_camera_event( event ) ){
 				m_camwnd.m_bFreeMove_entering = false;
 				m_camwnd.m_rightClickTimer.start();
 				m_camwnd.m_rightClickMove = 0;
 			}
 		}
 	}
-	void mouseMoveEvent( QMouseEvent *event ) override {
+	void mouseMove( const MouseEvent& event ) override {
 		if( !m_camwnd.m_bFreeMove ){
 			if( m_camwnd.m_rmbPending ){
-				const QMouseEvent ev = scaledEvent( event );
-				const QPoint delta = ev.pos() - m_camwnd.m_rmbPendingPressPos;
-				if( ( ev.buttons() & Qt::MouseButton::RightButton )
-				 && delta.manhattanLength() > 2 ){
-					activate_rmb_pending( ev.pos(), m_camwnd );
+				if( event.pressed( MouseButton::Right )
+				 && std::abs( event.x() - m_camwnd.m_rmbPendingPressX ) + std::abs( event.y() - m_camwnd.m_rmbPendingPressY ) > 2 ){
+					activate_rmb_pending( event, m_camwnd );
 				}
 			}
 			else{
-				m_camwnd.m_deferred_motion.motion( scaledEvent( event ) );
+				m_camwnd.m_deferred_motion.motion( event );
 				m_camwnd.getCamera().m_idleDraw.queueDraw( DeferredMotion2::InvokeCaller( m_camwnd.m_deferred_motion ), false );
 			}
 		}
 	}
-	void mouseReleaseEvent( QMouseEvent *event ) override {
+	void mouseRelease( const MouseEvent& event ) override {
+		m_camwnd.getCamera().m_idleDraw.flush();
 		if( !m_camwnd.m_bFreeMove ){
-			if( m_camwnd.m_rmbPending && rmb_camera_event( *event ) ){
+			if( m_camwnd.m_rmbPending && rmb_camera_event( event ) ){
 				clear_rmb_pending( m_camwnd );
 				const int elapsed = m_camwnd.m_rightClickTimer.elapsed_msec();
 				const int holdDelayMs = g_camwindow_globals.m_contextMenuHoldDelayMs;
-				if( M2_EVENT( *event ) && m_camwnd.m_bFreeMove_entering
+				if( M2_EVENT( event ) && m_camwnd.m_bFreeMove_entering
 				 && elapsed < holdDelayMs && m_camwnd.m_rightClickMove < 56 ){
 					m_camwnd.EnableFreeMove();
 				}
-				else if( M2_EVENT( *event ) ){
+				else if( M2_EVENT( event ) ){
 					context_menu_show();
 				}
 			}
 			else
-				selection_button_release( scaledEvent( event ), m_camwnd.m_window_observer );
+				selection_button_release( event, m_camwnd.m_window_observer );
 		}
 		else{
-			selection_button_release_freemove( this, scaledEvent( event ), m_camwnd.m_window_observer );
-			disable_freelook_button_release( scaledEvent( event ), m_camwnd );
+			selection_button_release_freemove( *this, event, m_camwnd.m_window_observer );
+			disable_freelook_button_release( event, m_camwnd );
 		}
 	}
-	void wheelEvent( QWheelEvent *event ) override {
-		setFocus();
-		if( !m_camwnd.m_parent->isActiveWindow() ){
-			m_camwnd.m_parent->activateWindow();
-			m_camwnd.m_parent->raise();
-		}
-		wheelmove_scroll( scaledEvent( event ), m_camwnd );
-	}
-private:
-	QMouseEvent scaledEvent( const QMouseEvent *event ) const {
-		return QMouseEvent( event->type(), event->localPos() * m_scale, event->windowPos() * m_scale, event->screenPos() * m_scale, event->button(), event->buttons(), event->modifiers() );
-	}
-	QWheelEvent scaledEvent( const QWheelEvent *event ) const {
-		return QWheelEvent( event->position() * m_scale, event->globalPosition() * m_scale, event->pixelDelta(), event->angleDelta(), event->buttons(), event->modifiers(), event->phase(), false );
+	void wheel( const WheelEvent& event ) override {
+		wheelmove_scroll( event, m_camwnd );
 	}
 };
 
@@ -1742,21 +1681,19 @@ CamWnd::CamWnd() :
 	m_view( true ),
 	m_Camera( &m_view, ReferenceCaller<CamWnd, void(), CamWnd_Update>( *this ), CamWnd_selection_motion_freemove( *this ) ),
 	m_cameraview( m_Camera, &m_view, ReferenceCaller<CamWnd, void(), CamWnd_Update>( *this ) ),
-	m_gl_widget( new CamGLWidget( *this ) ),
+	m_widget( std::make_unique<CamViewWidget>( *this ) ),
 	m_window_observer( NewWindowObserver() ),
-	m_deferredDraw( WidgetQueueDrawCaller( *m_gl_widget ) ),
-	m_deferred_motion( [this]( const QMouseEvent& event ){ selection_motion( event, m_window_observer ); } ),
+	m_deferred_motion( [this]( const MouseEvent& event ){ selection_motion( event, m_window_observer ); } ),
 	m_drawing( false )
 {
 	m_bFreeMove = false;
 
 	GlobalWindowObservers_add( m_window_observer );
-	GlobalWindowObservers_connectWidget( m_gl_widget );
 
 	m_window_observer->setRectangleDrawCallback( ReferenceCaller<CamWnd, void(rect_t), camwnd_update_xor_rectangle>( *this ) );
 	m_window_observer->setView( m_view );
 
-	Map_addValidCallback( g_map, DeferredDrawOnMapValidChangedCaller( m_deferredDraw ) ); //. correct would be m_drawRequired = true here
+	Map_addValidCallback( g_map, ReferenceCaller<CamWnd, void(), CamWnd_Update>( *this ) );
 
 	CamWnd_registerCommands( *this );
 
@@ -1845,9 +1782,9 @@ void CamWnd::EnableFreeMove(){
 	CamWnd_Remove_Handlers_Move( *this );
 	CamWnd_Add_Handlers_FreeMove( *this );
 
-	m_gl_widget->setFocus();
-	m_freezePointer.freeze_pointer( m_gl_widget,
-		[this]( int x, int y, const QMouseEvent *event ){
+	m_widget->setFocus();
+	m_freezePointer.freeze_pointer( m_widget.get(),
+		[this]( int x, int y, const MouseEvent& event ){
 			Camera_motionDelta( x, y, event, m_Camera );
 		},
 		[this](){
@@ -2329,7 +2266,7 @@ void Camera_ToggleFarClip(){
 }
 
 
-void CamWnd_constructToolbar( QToolBar* toolbar ){
+void CamWnd_constructToolbar( ToolBar* toolbar ){
 	toolbar_append_toggle_button( toolbar, "Cubic clip the camera view", "view_cubicclipping.png", "ToggleCubicClip" );
 }
 
@@ -2570,56 +2507,56 @@ void CameraSpeed_decrease(){
 
 /// \brief Initialisation for things that have the same lifespan as this module.
 void CamWnd_Construct(){
-	GlobalCommands_insert( "CenterView", makeCallbackF( GlobalCamera_ResetAngles ), QKeySequence( "End" ) );
-	GlobalCommands_insert( "CameraFocusOnSelected", makeCallbackF( GlobalCamera_FocusOnSelected ), QKeySequence( "Tab" ) );
+	GlobalCommands_insert( "CenterView", makeCallbackF( GlobalCamera_ResetAngles ), Accelerator( "End" ) );
+	GlobalCommands_insert( "CameraFocusOnSelected", makeCallbackF( GlobalCamera_FocusOnSelected ), Accelerator( "Tab" ) );
 
-	GlobalToggles_insert( "ToggleCubicClip", makeCallbackF( Camera_ToggleFarClip ), ToggleItem::AddCallbackCaller( g_getfarclip_item ), QKeySequence( "Ctrl+\\" ) );
-	GlobalCommands_insert( "CubicClipZoomIn", makeCallbackF( Camera_CubeIn ), QKeySequence( "Ctrl+[" ) );
-	GlobalCommands_insert( "CubicClipZoomOut", makeCallbackF( Camera_CubeOut ), QKeySequence( "Ctrl+]" ) );
+	GlobalToggles_insert( "ToggleCubicClip", makeCallbackF( Camera_ToggleFarClip ), ToggleItem::AddCallbackCaller( g_getfarclip_item ), Accelerator( "Ctrl+\\" ) );
+	GlobalCommands_insert( "CubicClipZoomIn", makeCallbackF( Camera_CubeIn ), Accelerator( "Ctrl+[" ) );
+	GlobalCommands_insert( "CubicClipZoomOut", makeCallbackF( Camera_CubeOut ), Accelerator( "Ctrl+]" ) );
 
-	GlobalCommands_insert( "UpFloor", makeCallbackF( Camera_ChangeFloorUp ), QKeySequence( "PgUp" ) );
-	GlobalCommands_insert( "DownFloor", makeCallbackF( Camera_ChangeFloorDown ), QKeySequence( "PgDown" ) );
+	GlobalCommands_insert( "UpFloor", makeCallbackF( Camera_ChangeFloorUp ), Accelerator( "PgUp" ) );
+	GlobalCommands_insert( "DownFloor", makeCallbackF( Camera_ChangeFloorDown ), Accelerator( "PgDown" ) );
 
-	GlobalToggles_insert( "ToggleCamera", ToggleShown::ToggleCaller( g_camera_shown ), ToggleItem::AddCallbackCaller( g_camera_shown.m_item ), QKeySequence( "Ctrl+Shift+C" ) );
+	GlobalToggles_insert( "ToggleCamera", ToggleShown::ToggleCaller( g_camera_shown ), ToggleItem::AddCallbackCaller( g_camera_shown.m_item ), Accelerator( "Ctrl+Shift+C" ) );
 //	GlobalCommands_insert( "LookThroughSelected", makeCallbackF( GlobalCamera_LookThroughSelected ) );
 //	GlobalCommands_insert( "LookThroughCamera", makeCallbackF( GlobalCamera_LookThroughCamera ) );
 
 	if ( g_pGameDescription->mGameType == "doom3" ) {
-		GlobalCommands_insert( "TogglePreview", makeCallbackF( CamWnd_TogglePreview ), QKeySequence( "F3" ) );
+		GlobalCommands_insert( "TogglePreview", makeCallbackF( CamWnd_TogglePreview ), Accelerator( "F3" ) );
 	}
 
-	GlobalCommands_insert( "CameraModeNext", makeCallbackF( CameraModeNext ), QKeySequence( "Shift+]" ) );
-	GlobalCommands_insert( "CameraModePrev", makeCallbackF( CameraModePrev ), QKeySequence( "Shift+[" ) );
+	GlobalCommands_insert( "CameraModeNext", makeCallbackF( CameraModeNext ), Accelerator( "Shift+]" ) );
+	GlobalCommands_insert( "CameraModePrev", makeCallbackF( CameraModePrev ), Accelerator( "Shift+[" ) );
 
-	GlobalCommands_insert( "CameraSpeedInc", makeCallbackF( CameraSpeed_increase ), QKeySequence( +Qt::SHIFT + Qt::Key_Plus + Qt::KeypadModifier ) );
-	GlobalCommands_insert( "CameraSpeedDec", makeCallbackF( CameraSpeed_decrease ), QKeySequence( +Qt::SHIFT + Qt::Key_Minus + Qt::KeypadModifier ) );
+	GlobalCommands_insert( "CameraSpeedInc", makeCallbackF( CameraSpeed_increase ), Accelerator( "Shift+Num++" ) );
+	GlobalCommands_insert( "CameraSpeedDec", makeCallbackF( CameraSpeed_decrease ), Accelerator( "Shift+Num+-" ) );
 
-	GlobalShortcuts_insert( "CameraForward", QKeySequence( "Up" ) );
-	GlobalShortcuts_insert( "CameraBack", QKeySequence( "Down" ) );
-	GlobalShortcuts_insert( "CameraLeft", QKeySequence( "Left" ) );
-	GlobalShortcuts_insert( "CameraRight", QKeySequence( "Right" ) );
-	GlobalShortcuts_insert( "CameraStrafeRight", QKeySequence( "D" ) );
-	GlobalShortcuts_insert( "CameraStrafeLeft", QKeySequence( "A" ) );
+	GlobalShortcuts_insert( "CameraForward", Accelerator( "Up" ) );
+	GlobalShortcuts_insert( "CameraBack", Accelerator( "Down" ) );
+	GlobalShortcuts_insert( "CameraLeft", Accelerator( "Left" ) );
+	GlobalShortcuts_insert( "CameraRight", Accelerator( "Right" ) );
+	GlobalShortcuts_insert( "CameraStrafeRight", Accelerator( "D" ) );
+	GlobalShortcuts_insert( "CameraStrafeLeft", Accelerator( "A" ) );
 
 	GlobalShortcuts_insert( "CameraUp" );
 	GlobalShortcuts_insert( "CameraDown" );
 	GlobalShortcuts_insert( "CameraAngleUp" );
 	GlobalShortcuts_insert( "CameraAngleDown" );
 
-	GlobalShortcuts_insert( "CameraFreeMoveForward", QKeySequence( "W" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveBack", QKeySequence( "S" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveLeft", QKeySequence( "A" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveRight", QKeySequence( "D" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveForward", Accelerator( "W" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveBack", Accelerator( "S" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveLeft", Accelerator( "A" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveRight", Accelerator( "D" ) );
 
-	GlobalShortcuts_insert( "CameraFreeMoveForward2", QKeySequence( "Up" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveBack2", QKeySequence( "Down" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveLeft2", QKeySequence( "Left" ) );
-	GlobalShortcuts_insert( "CameraFreeMoveRight2", QKeySequence( "Right" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveForward2", Accelerator( "Up" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveBack2", Accelerator( "Down" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveLeft2", Accelerator( "Left" ) );
+	GlobalShortcuts_insert( "CameraFreeMoveRight2", Accelerator( "Right" ) );
 
 	GlobalShortcuts_insert( "CameraFreeMoveUp" );
 	GlobalShortcuts_insert( "CameraFreeMoveDown" );
 
-	GlobalShortcuts_insert( "CameraFreeFocus", QKeySequence( "Tab" ) );
+	GlobalShortcuts_insert( "CameraFreeFocus", Accelerator( "Tab" ) );
 
 	GlobalToggles_insert( "ShowStats", makeCallbackF( ShowStatsToggle ), ToggleItem::AddCallbackCaller( g_show_stats ) );
 	GlobalToggles_insert( "ShowWorkzone3d", makeCallbackF( ShowWorkzone3dToggle ), ToggleItem::AddCallbackCaller( g_show_workzone3d ) );

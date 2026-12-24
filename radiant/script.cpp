@@ -2,7 +2,9 @@
 /// \brief Drives the editor from a file, to compare builds with each other.
 ///
 /// One command per line, '#' starts a comment. World coordinates of the 2D view are given in its two dimensions.
-///   window WIDTH HEIGHT               size of the main window
+///   window WIDTH HEIGHT               size of the main window, in units of the interface (2 pixels)
+///   views CAMERA_WIDTH CAMERA_HEIGHT XY_WIDTH XY_HEIGHT
+///                                     shows only the camera and the 2D view, with these sizes in pixels, except in 'grab NAME main'
 ///   camera X Y Z PITCH YAW
 ///   view XY|XZ|YZ X Y Z SCALE         active 2D view; SCALE is device pixels per unit
 ///   command NAME                      command or toggle, by the name in the shortcuts list
@@ -10,9 +12,14 @@
 ///   click X Y [BUTTON] [MODIFIER...]
 ///   camclick X Y [BUTTON] [MODIFIER...]        in the camera view, as a fraction of its size
 ///   key KEYS                          to the main window, e.g. Ctrl+Z
+///   press [double] [left|middle|right] [ctrl] [shift] [alt] TEXT
+///                                     mouse button on the last shown text or icon that is TEXT, or contains it
+///   type TEXT
+///   expect TEXT                       fails unless this is shown
+///   expect-not TEXT
 ///   wait MILLISECONDS
-///   grab NAME [WINDOW TITLE PART]     writes NAME.png: 'main', 'camera', 'xy' or the window with this title
-///   close WINDOW TITLE PART
+///   grab NAME [AREA]                  writes NAME.png: 'main' (default), 'camera' or 'xy'
+///   time VIEW COUNT                   draws 'camera' or 'xy' repeatedly, and prints the average time
 ///   save PATH                         writes the map
 /// Paths are relative to the directory of the script's output, which is the environment variable RADIANT_SCRIPT_OUTPUT.
 
@@ -23,16 +30,16 @@
 #include "mainframe.h"
 #include "map.h"
 #include "xywindow.h"
+#include "shell/shell.h"
+#include "viewwidget.h"
 #include "stream/stringstream.h"
 
-#include <QApplication>
-#include <QElapsedTimer>
-#include <QKeyEvent>
-#include <QKeySequence>
-#include <QMainWindow>
-#include <QMouseEvent>
-#include <QTimer>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include "ui/extern/stb_image_write.h"
+
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -43,67 +50,103 @@ namespace
 std::vector<std::string> g_lines;
 std::size_t g_next;
 int g_failures;
-int g_wait;
-bool g_busy; // a line is still running and handles events
 
-QString outputPath( const std::string& name ){
+shell::Shell& shell(){
+	return shell::globalShell();
+}
+
+std::function<void()> g_buildViews;
+int g_windowWidth, g_windowHeight;
+
+std::string outputPath( const std::string& name ){
 	const char* directory = getenv( "RADIANT_SCRIPT_OUTPUT" );
-	return QString( directory != nullptr ? directory : "." ) + "/" + name.c_str();
+	return std::string( directory != nullptr ? directory : "." ) + "/" + name;
+}
+
+double seconds(){
+	return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
 }
 
 void processEvents( int milliseconds ){
-	QElapsedTimer timer;
-	timer.start();
-	g_busy = true;
-	while ( timer.elapsed() < milliseconds )
-		QApplication::processEvents( QEventLoop::AllEvents, 5 );
-	g_busy = false;
+	const double end = seconds() + milliseconds / 1000.;
+	do {
+		shell().processEvents();
+	} while ( seconds() < end );
 }
 
-QWidget* findWindow( const std::string& name ){
-	if ( name == "main" ) {
-		return MainFrame_getWindow();
-	}
-	if ( name == "camera" ) {
-		return CamWnd_getWidget( *g_pParentWnd->GetCamWnd() );
-	}
-	if ( name == "xy" ) {
-		return g_pParentWnd->ActiveXY()->GetWidget();
-	}
-	for ( QWidget* window : QApplication::topLevelWidgets() )
-		if ( window->isVisible() && window != MainFrame_getWindow() && window->windowTitle().contains( name.c_str(), Qt::CaseInsensitive ) ) {
-			return window;
+struct Shown
+{
+	std::string text;
+	ui::Rect rect;
+};
+
+/// \brief Builds the interface and searches a text or an icon name in it.
+const Shown* findShown( const std::string& text ){
+	static std::vector<Shown> all;
+	all.clear();
+	ui::Ui& ui = shell().ui();
+	processEvents( 0 );
+	ui.onShown = []( std::string_view text, const ui::Rect& rect ){
+		all.push_back( { std::string( text ), rect } );
+	};
+	ui.requestRedraw();
+	shell().processEvents();
+	ui.onShown = {};
+	const Shown* found = nullptr;
+	for ( const Shown& shown : all )
+		if ( shown.text == text || ( ( found == nullptr || found->text != text ) && shown.text.find( text ) != std::string::npos ) ) {
+			found = &shown;
 		}
-	return nullptr;
+	return found;
 }
 
-void readButton( std::istream& in, Qt::MouseButton& button, Qt::KeyboardModifiers& modifiers ){
-	button = Qt::LeftButton;
+ViewWidget* findView( const std::string& name ){
+	return name == "camera" ? &CamWnd_getWidget( *g_pParentWnd->GetCamWnd() ) : name == "xy" ? &g_pParentWnd->ActiveXY()->GetWidget() : nullptr;
+}
+
+ui::Rect viewRect( const ViewWidget& view ){
+	const ui::Ui& ui = shell().ui();
+	return { ui.mouseX() - view.mouseX(), ui.mouseY() - view.mouseY(), view.width(), view.height() };
+}
+
+void readButton( std::istream& in, int& button, uint8_t& modifiers ){
+	button = ui::MouseLeft;
 	for ( std::string word; in >> word; ) {
-		if ( word == "right" ) button = Qt::RightButton;
-		else if ( word == "middle" ) button = Qt::MiddleButton;
-		else if ( word == "shift" ) modifiers |= Qt::ShiftModifier;
-		else if ( word == "ctrl" ) modifiers |= Qt::ControlModifier;
-		else if ( word == "alt" ) modifiers |= Qt::AltModifier;
+		if ( word == "right" ) button = ui::MouseRight;
+		else if ( word == "middle" ) button = ui::MouseMiddle;
+		else if ( word == "shift" ) modifiers |= ui::ModShift;
+		else if ( word == "ctrl" ) modifiers |= ui::ModCtrl;
+		else if ( word == "alt" ) modifiers |= ui::ModAlt;
 	}
 }
 
-void mouse( QWidget* widget, QEvent::Type type, const QPointF& point, Qt::MouseButton button, Qt::KeyboardModifiers modifiers ){
-	const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : button;
-	QMouseEvent event( type, point, widget->mapToGlobal( point.toPoint() ), type == QEvent::MouseMove ? Qt::NoButton : button, buttons, modifiers );
-	QApplication::sendEvent( widget, &event );
-	// the views handle motion later, in a timer: a button event right after it would discard it
-	processEvents( 30 );
+void mouse( const ViewWidget& view, ui::Event::Type type, double x, double y, int button, uint8_t modifiers ){
+	const ui::Rect rect = viewRect( view );
+	ui::Event event;
+	event.type = type;
+	// whole units of the interface, as the reference was made with these
+	const float scale = shell().scale();
+	event.x = rect.x + int( std::lround( x / scale ) * scale );
+	event.y = rect.y + int( std::lround( y / scale ) * scale );
+	event.button = type == ui::Event::MouseMove ? 0 : button;
+	event.clicks = 1;
+	event.key.mods = modifiers;
+	shell().ui().push( event );
+	processEvents( 10 );
 }
 
-QPointF viewPoint( float x, float y ){
+struct Point
+{
+	double x, y;
+};
+
+Point viewPoint( float x, float y ){
 	XYWnd& view = *g_pParentWnd->ActiveXY();
 	const Vector3& origin = view.GetOrigin();
 	const int dim1 = view.GetViewType() == YZ ? 1 : 0;
 	const int dim2 = view.GetViewType() == XY ? 1 : 2;
-	const qreal ratio = view.GetWidget()->devicePixelRatioF();
-	return QPointF( view.Width() * .5 + ( x - origin[dim1] ) * view.Scale(),
-	                view.Height() * .5 - ( y - origin[dim2] ) * view.Scale() ) / ratio;
+	return { view.Width() * .5 + ( x - origin[dim1] ) * view.Scale(),
+	         view.Height() * .5 - ( y - origin[dim2] ) * view.Scale() };
 }
 
 bool runCommand( const char* name ){
@@ -125,8 +168,32 @@ bool run( const std::string& line ){
 	if ( word == "window" ) {
 		int width, height;
 		in >> width >> height;
-		MainFrame_getWindow()->resize( width, height );
+		g_windowWidth = width * 2;
+		g_windowHeight = height * 2;
+		shell().setSize( g_windowWidth, g_windowHeight );
 		return !in.fail();
+	}
+	if ( word == "views" ) {
+		int size[4];
+		for ( int& value : size )
+			in >> value;
+		if ( in.fail() ) {
+			return false;
+		}
+		g_buildViews = [size0 = size[0], size1 = size[1], size2 = size[2], size3 = size[3]]{
+			ui::Ui& ui = shell().ui();
+			mu_Container& container = *mu_get_container( &ui.mu(), "!script" );
+			container.rect = { 0, 0, ui.width(), ui.height() };
+			container.open = 1;
+			if ( mu_begin_window_ex( &ui.mu(), "!script", container.rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL | MU_OPT_NOFRAME ) ) {
+				findView( "camera" )->build( ui, { 0, 0, size0, size1 } );
+				findView( "xy" )->build( ui, { size0, 0, size2, size3 } );
+				mu_end_window( &ui.mu() );
+			}
+		};
+		shell().setSize( size[0] + size[2], std::max( size[1], size[3] ) );
+		shell().setBuild( g_buildViews );
+		return true;
 	}
 	if ( word == "camera" ) {
 		Vector3 origin, angles( 0, 0, 0 );
@@ -160,18 +227,18 @@ bool run( const std::string& line ){
 		if ( in.fail() ) {
 			return false;
 		}
-		Qt::MouseButton button;
-		Qt::KeyboardModifiers modifiers;
+		int button;
+		uint8_t modifiers = 0;
 		readButton( in, button, modifiers );
-		QWidget* widget = g_pParentWnd->ActiveXY()->GetWidget();
-		const QPointF from = viewPoint( x0, y0 ), to = viewPoint( x1, y1 );
-		mouse( widget, QEvent::MouseMove, from, Qt::NoButton, modifiers );
-		mouse( widget, QEvent::MouseButtonPress, from, button, modifiers );
-		if ( from != to ) {
+		const ViewWidget& view = g_pParentWnd->ActiveXY()->GetWidget();
+		const Point from = viewPoint( x0, y0 ), to = viewPoint( x1, y1 );
+		mouse( view, ui::Event::MouseMove, from.x, from.y, 0, modifiers );
+		mouse( view, ui::Event::MouseDown, from.x, from.y, button, modifiers );
+		if ( from.x != to.x || from.y != to.y ) {
 			for ( int i = 1; i <= 8; ++i )
-				mouse( widget, QEvent::MouseMove, from + ( to - from ) * i / 8, button, modifiers );
+				mouse( view, ui::Event::MouseMove, from.x + ( to.x - from.x ) * i / 8, from.y + ( to.y - from.y ) * i / 8, 0, modifiers );
 		}
-		mouse( widget, QEvent::MouseButtonRelease, to, button, modifiers );
+		mouse( view, ui::Event::MouseUp, to.x, to.y, button, modifiers );
 		return true;
 	}
 	if ( word == "camclick" ) {
@@ -180,101 +247,167 @@ bool run( const std::string& line ){
 		if ( in.fail() ) {
 			return false;
 		}
-		Qt::MouseButton button;
-		Qt::KeyboardModifiers modifiers;
+		int button;
+		uint8_t modifiers = 0;
 		readButton( in, button, modifiers );
-		QWidget* widget = findWindow( "camera" );
-		const QPointF point( x * widget->width(), y * widget->height() );
-		mouse( widget, QEvent::MouseMove, point, Qt::NoButton, modifiers );
-		mouse( widget, QEvent::MouseButtonPress, point, button, modifiers );
-		mouse( widget, QEvent::MouseButtonRelease, point, button, modifiers );
+		const ViewWidget& view = *findView( "camera" );
+		for ( const auto type : { ui::Event::MouseMove, ui::Event::MouseDown, ui::Event::MouseUp } )
+			mouse( view, type, x * view.width(), y * view.height(), button, modifiers );
 		return true;
+	}
+	if ( word == "press" ) {
+		int button = ui::MouseLeft, clicks = 1;
+		uint8_t modifiers = 0;
+		std::string text;
+		while ( std::getline( in >> std::ws, text ) ) {
+			const std::string first = text.substr( 0, text.find( ' ' ) );
+			if ( first == "double" ) clicks = 2;
+			else if ( first == "right" ) button = ui::MouseRight;
+			else if ( first == "middle" ) button = ui::MouseMiddle;
+			else if ( first == "shift" ) modifiers |= ui::ModShift;
+			else if ( first == "ctrl" ) modifiers |= ui::ModCtrl;
+			else if ( first == "alt" ) modifiers |= ui::ModAlt;
+			else break;
+			in.clear();
+			in.str( text.substr( std::min( text.size(), first.size() + 1 ) ) );
+		}
+		const Shown* shown = findShown( text );
+		if ( shown == nullptr ) {
+			return false;
+		}
+		ui::Event event;
+		event.x = shown->rect.x + shown->rect.w / 2;
+		event.y = shown->rect.y + shown->rect.h / 2;
+		event.key.mods = modifiers;
+		event.type = ui::Event::MouseMove;
+		shell().ui().push( event );
+		processEvents( 0 );
+		event.button = button;
+		for ( event.clicks = 1; event.clicks <= clicks; ++event.clicks )
+			for ( const auto type : { ui::Event::MouseDown, ui::Event::MouseUp } ) {
+				event.type = type;
+				shell().ui().push( event );
+				processEvents( 0 );
+			}
+		processEvents( 0 );
+		return true;
+	}
+	if ( word == "type" ) {
+		ui::Event event;
+		event.type = ui::Event::Text;
+		std::getline( in >> std::ws, event.text );
+		shell().ui().push( event );
+		processEvents( 0 );
+		return true;
+	}
+	if ( word == "expect" || word == "expect-not" ) {
+		std::string text;
+		std::getline( in >> std::ws, text );
+		return ( findShown( text ) != nullptr ) == ( word == "expect" );
 	}
 	if ( word == "key" ) {
 		in >> word;
-		const int key = QKeySequence( word.c_str() )[0];
-		QWidget* target = QApplication::focusWidget() != nullptr ? QApplication::focusWidget() : MainFrame_getWindow();
-		for ( const QEvent::Type type : { QEvent::KeyPress, QEvent::KeyRelease } ) {
-			QKeyEvent event( type, key & ~Qt::KeyboardModifierMask, Qt::KeyboardModifiers( key & Qt::KeyboardModifierMask ) );
-			QApplication::sendEvent( target, &event );
+		const ui::Key key = ui::Key::fromString( word );
+		for ( const auto type : { ui::Event::KeyDown, ui::Event::KeyUp } ) {
+			ui::Event event;
+			event.type = type;
+			event.key = key;
+			shell().ui().push( event );
+			processEvents( 0 );
 		}
-		return key != 0;
+		return key.valid();
 	}
 	if ( word == "wait" ) {
-		in >> g_wait;
+		int milliseconds;
+		in >> milliseconds;
+		if ( !in.fail() ) {
+			processEvents( milliseconds );
+		}
 		return !in.fail();
 	}
 	if ( word == "grab" ) {
-		std::string name, title;
-		in >> name;
-		std::getline( in >> std::ws, title );
-		QWidget* window = findWindow( title.empty() ? name : title );
-		for ( int i = 0; window == nullptr && i < 60; ++i ) { // may take a while to open
-			processEvents( 50 );
-			window = findWindow( title );
+		std::string name, area;
+		in >> name >> area;
+		if ( area.empty() ) {
+			area = name;
 		}
-		if ( window != nullptr && window != MainFrame_getWindow() && window->isWindow() ) {
-			// whether the window is active depends on other programs, and changes how it looks
-			QApplication::setActiveWindow( window );
-			if ( window->focusWidget() != nullptr ) {
-				window->focusWidget()->clearFocus();
+		const int width = shell().width(), height = shell().height();
+		const bool whole = findView( area ) == nullptr;
+		if ( whole && g_buildViews ) { // the normal layout
+			shell().setSize( g_windowWidth, g_windowHeight );
+			shell().setBuild( []{ g_pParentWnd->Build( shell().ui() ); } );
+		}
+		processEvents( 0 );
+		ui::Rect rect{ 0, 0, shell().width(), shell().height() };
+		if ( const ViewWidget* view = findView( area ) ) {
+			if ( !view->visible() ) {
+				return false;
 			}
+			rect = viewRect( *view );
 		}
-		return window != nullptr && window->grab().save( outputPath( name + ".png" ) );
+		else if ( area != "main" && area != name ) {
+			return false;
+		}
+		const std::vector<uint8_t>& pixels = shell().capture();
+		const bool written = stbi_write_png( outputPath( name + ".png" ).c_str(), rect.w, rect.h, 4, pixels.data() + ( size_t( rect.y ) * shell().width() + rect.x ) * 4, shell().width() * 4 ) != 0;
+		if ( whole && g_buildViews ) {
+			shell().setSize( width, height );
+			shell().setBuild( g_buildViews );
+			processEvents( 0 );
+		}
+		return written;
 	}
 	if ( word == "time" ) { // draws a view repeatedly and reports the average
 		int count;
 		in >> word >> count;
-		QWidget* window = findWindow( word );
-		if ( in.fail() || window == nullptr || count <= 0 ) {
+		ViewWidget* view = findView( word );
+		if ( in.fail() || view == nullptr || count <= 0 ) {
 			return false;
 		}
-		window->grab();
-		QElapsedTimer timer;
-		timer.start();
-		for ( int i = 0; i < count; ++i )
-			window->grab();
-		fprintf( stderr, "script: time %s: %.2f ms\n", word.c_str(), timer.nsecsElapsed() / 1e6 / count );
+		const double start = seconds();
+		for ( int i = 0; i < count; ++i ) {
+			view->queueDraw();
+			shell().processEvents();
+		}
+		fprintf( stderr, "script: time %s: %.2f ms\n", word.c_str(), ( seconds() - start ) * 1000 / count );
 		return true;
-	}
-	if ( word == "close" ) {
-		std::string title;
-		std::getline( in >> std::ws, title );
-		QWidget* window = findWindow( title );
-		return window != nullptr && window->close();
 	}
 	if ( word == "save" ) {
 		in >> word;
-		return Map_SaveFile( outputPath( word ).toUtf8().constData() );
+		return Map_SaveFile( outputPath( word ).c_str() );
 	}
 	return false;
 }
 
+/// \brief Runs the next line. A line may open a modal dialog and return only after it was closed; the timer goes on meanwhile.
+void step();
+shell::CallbackTimer g_step( step, 10 );
+bool g_running; ///< a line is being run
+size_t g_runningDepth; ///< number of modal dialogs when it started
+
 void step(){
-	if ( g_busy ) {
-		QTimer::singleShot( 20, step );
+	const size_t depth = shell().ui().modalDepth();
+	if ( ( g_running && depth <= g_runningDepth ) || ( g_next == g_lines.size() && depth != 0 ) ) {
+		g_step.start();
 		return;
 	}
 	if ( g_next == g_lines.size() ) {
-		QTimer::singleShot( 100, step ); // again, as it has no effect while a modal dialog closes
-		QCoreApplication::exit( g_failures != 0 );
+		shell().quit( g_failures != 0 );
 		return;
 	}
 	const std::string line = g_lines[g_next++];
-	g_wait = 60;
-	const bool wait = line.compare( 0, 5, "wait " ) == 0;
-	// scheduled first, as the command may run an event loop of its own, for example a modal dialog
-	if ( !wait ) {
-		QTimer::singleShot( g_wait, step );
-	}
+	const bool outerRunning = std::exchange( g_running, true );
+	const size_t outerDepth = std::exchange( g_runningDepth, depth );
+	g_step.start();
 	if ( !run( line ) ) {
 		++g_failures;
 		globalErrorStream() << "script: failed: " << line.c_str() << '\n';
 		fprintf( stderr, "script: failed: %s\n", line.c_str() );
 	}
-	if ( wait ) {
-		QTimer::singleShot( g_wait, step );
-	}
+	processEvents( 0 );
+	g_running = outerRunning;
+	g_runningDepth = outerDepth;
+	g_step.start();
 }
 }
 
@@ -287,6 +420,6 @@ bool Script_start( const char* path ){
 		if ( !line.empty() && line[0] != '#' ) {
 			g_lines.push_back( line );
 		}
-	QTimer::singleShot( 500, step );
+	g_step.start();
 	return true;
 }

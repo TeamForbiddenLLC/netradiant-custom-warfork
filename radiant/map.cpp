@@ -21,6 +21,8 @@
 
 #include "map.h"
 
+#include "unported.h"
+
 #include "debugging/debugging.h"
 
 #include "imap.h"
@@ -970,85 +972,10 @@ void Scene_CountStuff( int& ents_ingame, int& groupents, int& groupents_ingame )
 	GlobalSceneGraph().traverse( CountStuffWalker( ents_ingame, groupents, groupents_ingame ) );
 }
 
-#include <QDialog>
-#include <QGridLayout>
-#include <QLabel>
-#include <QTreeWidget>
-#include <QHeaderView>
-
 void DoMapInfo(){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Map Info" );
-
-	auto *w_brushes = new QLabel;
-	auto *w_patches = new QLabel;
-	auto *w_ents = new QLabel;
-	auto *w_ents_ingame = new QLabel;
-	auto *w_groupents = new QLabel;
-	auto *w_groupents_ingame = new QLabel;
-
-	auto *tree = new QTreeWidget;
-	tree->setColumnCount( 2 );
-	tree->setSortingEnabled( true );
-	tree->sortByColumn( 0, Qt::SortOrder::AscendingOrder );
-	tree->setUniformRowHeights( true ); // optimization
-	tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-	tree->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents ); // scroll area will inherit column size
-	tree->header()->setStretchLastSection( false ); // non greedy column sizing
-	tree->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents ); // no text elision
-	tree->setRootIsDecorated( false );
-	tree->setHeaderLabels( { "Entity", "Count" } );
-
-	{
-		auto *grid = new QGridLayout( &dialog );
-
-		grid->addWidget( new QLabel( "Total Brushes:" ), 0, 0 );
-		grid->addWidget( w_brushes, 0, 1 );
-		grid->addWidget( new QLabel( "Total Patches:" ), 1, 0 );
-		grid->addWidget( w_patches, 1, 1 );
-		grid->addWidget( new QLabel( "Total Entities:" ), 2, 0 );
-		grid->addWidget( w_ents, 2, 1 );
-		grid->addWidget( new QLabel( "Ingame Entities:" ), 0, 2 );
-		grid->addWidget( w_ents_ingame, 0, 3 );
-		grid->addWidget( new QLabel( "Group Entities:" ), 1, 2 );
-		grid->addWidget( w_groupents, 1, 3 );
-		grid->addWidget( new QLabel( "Ingame Group Entities:" ), 2, 2 );
-		grid->addWidget( w_groupents_ingame, 2, 3 );
-
-		grid->addWidget( new QLabel( "*** Entity breakdown ***" ), 3, 0, 1, 4, Qt::AlignmentFlag::AlignCenter );
-
-		grid->addWidget( tree, 4, 0, 1, 4 );
-	}
-
-	// Initialize fields
-
-	{
-		EntityBreakdown entitymap;
-		Scene_EntityBreakdown( entitymap );
-
-		for ( const auto&[name, count] : entitymap )
-		{
-			auto *item = new QTreeWidgetItem( tree );
-			item->setData( 0, Qt::ItemDataRole::DisplayRole, name.c_str() );
-			item->setData( 1, Qt::ItemDataRole::DisplayRole, int( count ) );
-		}
-	}
-
-	int n_ents_ingame = 0;
-	int n_groupents = 0;
-	int n_groupents_ingame = 0;
-	Scene_CountStuff( n_ents_ingame, n_groupents, n_groupents_ingame );
-
-	StringOutputStream str( 32 );
-	w_brushes->setText( str( "<b><i>", g_brushCount.get(), "</b></i>" ).c_str() );
-	w_patches->setText( str( "<b><i>", g_patchCount.get(), "</b></i>" ).c_str() );
-	w_ents->setText( str( "<b><i>", g_entityCount.get(), "</b></i>" ).c_str() );
-	w_ents_ingame->setText( str( "<b><i>", n_ents_ingame, "</b></i>" ).c_str() );
-	w_groupents->setText( str( "<b><i>", n_groupents, "</b></i>" ).c_str() );
-	w_groupents_ingame->setText( str( "<b><i>", n_groupents_ingame, "</b></i>" ).c_str() );
-
-	dialog.exec();
+	Unported_show( "Map Info" );
 }
+
 
 
 
@@ -1899,17 +1826,17 @@ const char* getMapsPath(){
 
 const char* map_open( const char* title ){
 	const char* path = Map_Unnamed( g_map )? getMapsPath() : g_map.m_name.c_str();
-	return file_dialog( MainFrame_getWindow(), true, title, path, MapFormat::Name, true, false, false );
+	return file_dialog( true, title, path, MapFormat::Name, true, false, false );
 }
 
 const char* map_import( const char* title ){
 	const char* path = Map_Unnamed( g_map )? getMapsPath() : g_map.m_name.c_str();
-	return file_dialog( MainFrame_getWindow(), true, title, path, MapFormat::Name, false, true, false );
+	return file_dialog( true, title, path, MapFormat::Name, false, true, false );
 }
 
 const char* map_save( const char* title ){
 	const char* path = Map_Unnamed( g_map )? getMapsPath() : g_map.m_name.c_str();
-	return file_dialog( MainFrame_getWindow(), false, title, path, MapFormat::Name, false, false, true );
+	return file_dialog( false, title, path, MapFormat::Name, false, false, true );
 }
 
 void OpenMap(){
@@ -2014,7 +1941,7 @@ void Prefab_InsertFromPath( const char* path ){
 }
 
 void InsertPrefab(){
-	const char* filename = file_dialog( MainFrame_getWindow(), true, "Insert Prefab", prefab_default_dir(), MapFormat::Name, false, true, false );
+	const char* filename = file_dialog( true, "Insert Prefab", prefab_default_dir(), MapFormat::Name, false, true, false );
 	if ( filename == 0 ) {
 		return;
 	}
@@ -2315,7 +2242,7 @@ bool Map_SaveSelectedAsPrefabFile( const char* filename ){
 }
 
 void SaveSelectedAsPrefab(){
-	const char* filename = file_dialog( MainFrame_getWindow(), false, "Save Selection as Prefab", prefab_default_dir(), MapFormat::Name, false, false, true );
+	const char* filename = file_dialog( false, "Save Selection as Prefab", prefab_default_dir(), MapFormat::Name, false, false, true );
 	if ( filename != 0 ) {
 		Map_SaveSelectedAsPrefabFile( filename );
 	}
@@ -2968,45 +2895,10 @@ static void GetSelectionIndex( int *ent, int *brush ){
 	*ent = int(count_entity);
 }
 
-#include <QFormLayout>
-#include <QDialogButtonBox>
-#include <QPushButton>
-#include "gtkutil/spinbox.h"
-
 void DoFind(){
-	QDialog dialog( MainFrame_getWindow(), Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Find Entity/Brush" );
-
-	auto *entity = new SpinBox( 0, 999999 );
-	entity->setButtonSymbols( QAbstractSpinBox::ButtonSymbols::NoButtons );
-	auto *brush = new SpinBox( 0, 999999 );
-	brush->setButtonSymbols( QAbstractSpinBox::ButtonSymbols::NoButtons );
-	{
-		auto *form = new QFormLayout( &dialog );
-		form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-
-		form->addRow( new SpinBoxLabel( "Entity number", entity ), entity );
-		form->addRow( new SpinBoxLabel( "Brush number", brush ), brush );
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Close );
-			buttons->addButton( "Find", QDialogButtonBox::ButtonRole::AcceptRole );
-			form->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-	// Initialize dialog
-	int ent, br;
-
-	GetSelectionIndex( &ent, &br );
-	entity->setValue( ent );
-	brush->setValue( br );
-
-	if ( dialog.exec() ) {
-		SelectBrush( entity->value(), brush->value() );
-	}
+	Unported_show( "Find Entity/Brush" );
 }
+
 
 
 #include "filterbar.h"
@@ -3320,14 +3212,14 @@ bool g_bLoadLastMap = true;
 
 void Map_Construct(){
 	GlobalCommands_insert( "NewMap", makeCallbackF( NewMap ) );
-	GlobalCommands_insert( "OpenMap", makeCallbackF( OpenMap ), QKeySequence( "Ctrl+O" ) );
+	GlobalCommands_insert( "OpenMap", makeCallbackF( OpenMap ), Accelerator( "Ctrl+O" ) );
 	GlobalCommands_insert( "ImportMap", makeCallbackF( ImportMap ) );
 	GlobalCommands_insert( "InsertPrefab", makeCallbackF( InsertPrefab ) );
 	GlobalCommands_insert( "SaveSelectedAsPrefab", makeCallbackF( SaveSelectedAsPrefab ) );
 	GlobalCommands_insert( "ReloadPrefabs", makeCallbackF( ReloadPrefabs ) );
 	GlobalCommands_insert( "ConvertPrefabToPrimitives", makeCallbackF( ConvertSelectedPrefabsToPrimitives ) );
 	GlobalCommands_insert( "OpenPrefabMap", makeCallbackF( OpenPrefabMap ) );
-	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), QKeySequence( "Ctrl+S" ) );
+	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), Accelerator( "Ctrl+S" ) );
 	GlobalCommands_insert( "SaveMapAs", makeCallbackF( SaveMapAs ) );
 	GlobalCommands_insert( "SaveSelected", makeCallbackF( ExportMap ) );
 	GlobalCommands_insert( "SaveRegion", makeCallbackF( SaveRegion ) );
@@ -3335,12 +3227,12 @@ void Map_Construct(){
 	GlobalCommands_insert( "RegionOff", makeCallbackF( RegionOff ) );
 	GlobalCommands_insert( "RegionSetXY", makeCallbackF( RegionXY ) );
 	GlobalCommands_insert( "RegionSetBrush", makeCallbackF( RegionBrush ) );
-	//GlobalCommands_insert( "RegionSetSelection", makeCallbackF( RegionSelected ), QKeySequence( "Ctrl+Shift+R" ) );
-	GlobalToggles_insert( "RegionSetSelection", makeCallbackF( RegionSelected ), ToggleItem::AddCallbackCaller( g_region_item ), QKeySequence( "Ctrl+Shift+R" ) );
-	GlobalCommands_insert( "AutoCaulkSelected", makeCallbackF( map_autocaulk_selected ), QKeySequence( "F4" ) );
+	//GlobalCommands_insert( "RegionSetSelection", makeCallbackF( RegionSelected ), Accelerator( "Ctrl+Shift+R" ) );
+	GlobalToggles_insert( "RegionSetSelection", makeCallbackF( RegionSelected ), ToggleItem::AddCallbackCaller( g_region_item ), Accelerator( "Ctrl+Shift+R" ) );
+	GlobalCommands_insert( "AutoCaulkSelected", makeCallbackF( map_autocaulk_selected ), Accelerator( "F4" ) );
 
 	GlobalCommands_insert( "FindBrush", makeCallbackF( DoFind ) );
-	GlobalCommands_insert( "MapInfo", makeCallbackF( DoMapInfo ), QKeySequence( "M" ) );
+	GlobalCommands_insert( "MapInfo", makeCallbackF( DoMapInfo ), Accelerator( "M" ) );
 
 	GlobalPreferenceSystem().registerPreference( "LastMap", CopiedStringImportStringCaller( g_strLastMap ), CopiedStringExportStringCaller( g_strLastMap ) );
 	GlobalPreferenceSystem().registerPreference( "LoadLastMap", BoolImportStringCaller( g_bLoadLastMap ), BoolExportStringCaller( g_bLoadLastMap ) );

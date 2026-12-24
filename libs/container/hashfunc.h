@@ -273,18 +273,18 @@ inline ub4 hash2(
 	return c;
 }
 
-typedef ub4 hash_t;
+typedef ub4 hash32_t;
 
-inline hash_t hash_ub1( const ub1* key, std::size_t len, hash_t previous = 0 ){
+inline hash32_t hash_ub1( const ub1* key, std::size_t len, hash32_t previous = 0 ){
 	return hash( key, ub4( len ), previous, ub1_default_traits(), ub1x4_default_traits() );
 }
 
-inline hash_t hash_ub1_nocase( const ub1* key, std::size_t len, hash_t previous = 0 ){
+inline hash32_t hash_ub1_nocase( const ub1* key, std::size_t len, hash32_t previous = 0 ){
 	return hash( key, ub4( len ), previous, ub1_nocase_traits(), ub1x4_nocase_traits() );
 }
 
 template<typename UB4Traits>
-inline hash_t hash_ub4( const ub4* key, std::size_t len, const UB4Traits& traits, hash_t previous = 0 ){
+inline hash32_t hash_ub4( const ub4* key, std::size_t len, const UB4Traits& traits, hash32_t previous = 0 ){
 	return hash2( key, ub4( len ), previous, traits );
 }
 
@@ -293,21 +293,21 @@ inline ub4 hash_combine( ub4 left, ub4 right ){
 }
 
 template<typename POD>
-inline hash_t pod_hash( const POD& pod ){
+inline hash32_t pod_hash( const POD& pod ){
 	return hash_ub1( reinterpret_cast<const ub1*>( &pod ), sizeof( POD ) );
 }
 
-inline hash_t string_hash( const char* string, hash_t previous = 0 ){
+inline hash32_t string_hash( const char* string, hash32_t previous = 0 ){
 	return hash_ub1( reinterpret_cast<const ub1*>( string ), string_length( string ), previous );
 }
 
-inline hash_t string_hash_nocase( const char* string, hash_t previous = 0 ){
+inline hash32_t string_hash_nocase( const char* string, hash32_t previous = 0 ){
 	return hash_ub1_nocase( reinterpret_cast<const ub1*>( string ), string_length( string ), previous );
 }
 
 struct RawStringHash
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const char* string ) const {
 		return string_hash( string );
 	}
@@ -315,7 +315,7 @@ struct RawStringHash
 
 struct HashString
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const CopiedString& string ) const {
 		return string_hash( string.c_str() );
 	}
@@ -323,7 +323,7 @@ struct HashString
 
 struct HashStringNoCase
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const CopiedString& string ) const {
 		return string_hash_nocase( string.c_str() );
 	}
@@ -343,7 +343,7 @@ template<typename UB4Traits = ub4_default_traits>
 class HashKey
 {
 	Array<ub4> m_key;
-	hash_t m_hash;
+	hash32_t m_hash;
 
 	void copy( const HashKey& other ){
 		std::copy( other.m_key.begin(), other.m_key.end(), m_key.begin() );
@@ -380,7 +380,7 @@ public:
 	bool operator!=( const HashKey& other ) const {
 		return !equal( other );
 	}
-	hash_t hash() const {
+	hash32_t hash() const {
 		return m_hash;
 	}
 #if 0
@@ -393,7 +393,7 @@ public:
 /// \brief Hash function to use with HashKey.
 struct HashKeyHasher
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const HashKey<ub4_default_traits>& key ) const {
 		return key.hash();
 	}

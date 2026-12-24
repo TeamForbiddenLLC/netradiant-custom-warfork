@@ -26,14 +26,20 @@
 
 #include "qerplugin.h"
 
+#include <memory>
+
 class XYWnd;
 class CamWnd;
 class ZWnd;
 
-class QMainWindow;
-class QSplitter;
-class QLabel;
-class QWidget;
+class Panel;
+class Menu;
+class MenuBar;
+class ToolBar;
+namespace ui
+{
+class Ui;
+}
 
 const int c_status_command = 0;
 const int c_status_position = 1;
@@ -58,21 +64,21 @@ public:
 	MainFrame();
 	~MainFrame();
 
-	QMainWindow* m_window{};
+	/// \brief Builds the whole main window.
+	void Build( ui::Ui& ui );
 
 private:
 
 	void Create();
-	void SaveGuiState();
-	void RestoreGuiState();
 	void Shutdown();
+	void BuildViews( ui::Ui& ui, const struct ViewArea& area );
+	void BuildStatusBar( ui::Ui& ui, const struct ViewArea& area );
 
-public:
-	QSplitter* m_vSplit{};
-	QSplitter* m_hSplit{};
-	QSplitter* m_vSplit2{};
-
-private:
+	std::unique_ptr<MenuBar> m_menuBar;
+	std::unique_ptr<ToolBar> m_toolbar, m_filterToolbar, m_pluginToolbar;
+	std::unique_ptr<Menu> m_toolbarMenu;
+	Panel* m_console{};
+	Panel* m_textures{};
 
 	XYWnd* m_pXYWnd{};
 	XYWnd* m_pYZWnd{};
@@ -82,19 +88,12 @@ private:
 	XYWnd* m_pActiveXY{};
 
 	CopiedString m_status[c_status__count];
-	QLabel *m_statusLabel[c_status__count]{};
-
 
 	EViewStyle m_nCurrentStyle;
-
-	IdleDraw m_idleRedrawStatusText;
 
 public:
 
 	void SetStatusText( int status_n, const char* status );
-	void UpdateStatusText();
-	void RedrawStatusText();
-	typedef MemberCaller<MainFrame, void(), &MainFrame::RedrawStatusText> RedrawStatusTextCaller;
 
 	void SetGridStatus();
 	typedef MemberCaller<MainFrame, void(), &MainFrame::SetGridStatus> SetGridStatusCaller;
@@ -136,13 +135,10 @@ public:
 
 extern MainFrame* g_pParentWnd;
 
-QWidget* MainFrame_getWindow();
-
 
 template<typename Value>
 class LatchedValue;
 typedef LatchedValue<bool> LatchedBool;
-extern LatchedBool g_Layout_enableDetachableMenus;
 
 
 void Sys_Status( const char* status );
@@ -229,6 +225,10 @@ void Radiant_attachHomePathsObserver( ModuleObserver& observer );
 void Radiant_detachHomePathsObserver( ModuleObserver& observer );
 
 
+/// \brief Loads and releases what depends on the graphics device. The module system has to be running.
+void GlobalDraw_created();
+void GlobalDraw_destroyed();
+
 void MainFrame_Construct();
 void MainFrame_Destroy();
 
@@ -245,6 +245,6 @@ void XYWindowDestroyed_disconnect( SignalHandlerId id );
 MouseEventHandlerId XYWindowMouseDown_connect( const MouseEventHandler& handler );
 void XYWindowMouseDown_disconnect( MouseEventHandlerId id );
 
-extern QWidget* g_page_entity;
+extern Panel* g_page_entity;
 
 void FocusAllViews();

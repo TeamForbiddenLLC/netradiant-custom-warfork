@@ -1449,7 +1449,7 @@ void Texdef_ToggleMoveVLock(){
 
 
 void Brush_registerCommands(){
-	GlobalToggles_insert( "TogTexLock", makeCallbackF( Texdef_ToggleMoveLock ), ToggleItem::AddCallbackCaller( g_texdef_movelock_item ), QKeySequence( "Shift+T" ) );
+	GlobalToggles_insert( "TogTexLock", makeCallbackF( Texdef_ToggleMoveLock ), ToggleItem::AddCallbackCaller( g_texdef_movelock_item ), Accelerator( "Shift+T" ) );
 	GlobalToggles_insert( "TogTexVertexLock", makeCallbackF( Texdef_ToggleMoveVLock ), ToggleItem::AddCallbackCaller( g_texdef_moveVlock_item ) );
 
 	GlobalCommands_insert( "BrushPrism", BrushPrefab::SetCaller( g_brushprism ) );
@@ -1458,19 +1458,19 @@ void Brush_registerCommands(){
 	GlobalCommands_insert( "BrushRock", BrushPrefab::SetCaller( g_brushrock ) );
 	GlobalCommands_insert( "BrushIcosahedron", BrushPrefab::SetCaller( g_brushicosahedron ) );
 
-	GlobalCommands_insert( "Brush3Sided", BrushMakeSided::SetCaller( g_brushmakesided3 ), QKeySequence( "Ctrl+3" ) );
-	GlobalCommands_insert( "Brush4Sided", BrushMakeSided::SetCaller( g_brushmakesided4 ), QKeySequence( "Ctrl+4" ) );
-	GlobalCommands_insert( "Brush5Sided", BrushMakeSided::SetCaller( g_brushmakesided5 ), QKeySequence( "Ctrl+5" ) );
-	GlobalCommands_insert( "Brush6Sided", BrushMakeSided::SetCaller( g_brushmakesided6 ), QKeySequence( "Ctrl+6" ) );
-	GlobalCommands_insert( "Brush7Sided", BrushMakeSided::SetCaller( g_brushmakesided7 ), QKeySequence( "Ctrl+7" ) );
-	GlobalCommands_insert( "Brush8Sided", BrushMakeSided::SetCaller( g_brushmakesided8 ), QKeySequence( "Ctrl+8" ) );
-	GlobalCommands_insert( "Brush9Sided", BrushMakeSided::SetCaller( g_brushmakesided9 ), QKeySequence( "Ctrl+9" ) );
+	GlobalCommands_insert( "Brush3Sided", BrushMakeSided::SetCaller( g_brushmakesided3 ), Accelerator( "Ctrl+3" ) );
+	GlobalCommands_insert( "Brush4Sided", BrushMakeSided::SetCaller( g_brushmakesided4 ), Accelerator( "Ctrl+4" ) );
+	GlobalCommands_insert( "Brush5Sided", BrushMakeSided::SetCaller( g_brushmakesided5 ), Accelerator( "Ctrl+5" ) );
+	GlobalCommands_insert( "Brush6Sided", BrushMakeSided::SetCaller( g_brushmakesided6 ), Accelerator( "Ctrl+6" ) );
+	GlobalCommands_insert( "Brush7Sided", BrushMakeSided::SetCaller( g_brushmakesided7 ), Accelerator( "Ctrl+7" ) );
+	GlobalCommands_insert( "Brush8Sided", BrushMakeSided::SetCaller( g_brushmakesided8 ), Accelerator( "Ctrl+8" ) );
+	GlobalCommands_insert( "Brush9Sided", BrushMakeSided::SetCaller( g_brushmakesided9 ), Accelerator( "Ctrl+9" ) );
 
-	GlobalCommands_insert( "MakeDetail", makeCallbackF( Select_MakeDetail ), QKeySequence( "Alt+D" ) );
-	GlobalCommands_insert( "MakeStructural", makeCallbackF( Select_MakeStructural ), QKeySequence( "Alt+S" ) );
+	GlobalCommands_insert( "MakeDetail", makeCallbackF( Select_MakeDetail ), Accelerator( "Alt+D" ) );
+	GlobalCommands_insert( "MakeStructural", makeCallbackF( Select_MakeStructural ), Accelerator( "Alt+S" ) );
 }
 
-void Brush_constructMenu( QMenu* menu ){
+void Brush_constructMenu( Menu* menu ){
 	create_menu_item_with_mnemonic( menu, "Prism...", "BrushPrism" );
 	create_menu_item_with_mnemonic( menu, "Cone...", "BrushCone" );
 	create_menu_item_with_mnemonic( menu, "Sphere...", "BrushSphere" );
@@ -1478,9 +1478,8 @@ void Brush_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Icosahedron...", "BrushIcosahedron" );
 	menu->addSeparator();
 	{
-		QMenu* submenu = menu->addMenu( "CSG" );
+		Menu* submenu = menu->addMenu( "CSG" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		create_menu_item_with_mnemonic( submenu, "CSG &Subtract", "CSGSubtract" );
 		create_menu_item_with_mnemonic( submenu, "CSG &Merge", "CSGMerge" );
@@ -1491,9 +1490,8 @@ void Brush_constructMenu( QMenu* menu ){
 	}
 	menu->addSeparator();
 	{
-		QMenu* submenu = menu->addMenu( "Clipper" );
+		Menu* submenu = menu->addMenu( "Clipper" );
 
-		submenu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 		create_menu_item_with_mnemonic( submenu, "Clip selection", "ClipperClip" );
 		create_menu_item_with_mnemonic( submenu, "Split selection", "ClipperSplit" );

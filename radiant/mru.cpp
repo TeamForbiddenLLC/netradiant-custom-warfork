@@ -34,7 +34,7 @@
 
 #define MRU_MAX 9
 namespace {
-QAction *MRU_items[MRU_MAX];
+Action *MRU_items[MRU_MAX];
 std::size_t MRU_used;
 typedef CopiedString MRU_filename_t;
 MRU_filename_t MRU_filenames[MRU_MAX];
@@ -117,8 +117,8 @@ void MRU_AddFile( const char *str ){
 		MRU_SetText( i, MRU_GetText( i - 1 ) );
 
 	MRU_SetText( 0, str );
-	MRU_items[0]->setEnabled( true );
-	MRU_items[MRU_used - 1]->setVisible( true );
+	MRU_items[0]->enabled = true;
+	MRU_items[MRU_used - 1]->visible = true;
 }
 
 void MRU_Init(){
@@ -127,13 +127,13 @@ void MRU_Init(){
 	}
 }
 
-void MRU_AddWidget( QAction *widget, std::size_t pos ){
+void MRU_AddWidget( Action *widget, std::size_t pos ){
 	if ( pos < MRU_MAX ) {
 		MRU_items[pos] = widget;
 		if ( pos < MRU_used ) {
 			MRU_updateWidget( pos, MRU_GetText( pos ) );
-			MRU_items[0]->setEnabled( true );
-			MRU_items[pos]->setVisible( true );
+			MRU_items[0]->enabled = true;
+			MRU_items[pos]->visible = true;
 		}
 	}
 }
@@ -156,11 +156,11 @@ void MRU_Activate( std::size_t index ){
 
 		if ( MRU_used == 0 ) {
 			MRU_items[0]->setText( "Recent Files" );
-			MRU_items[0]->setEnabled( false );
+			MRU_items[0]->enabled = false;
 		}
 		else
 		{
-			MRU_items[MRU_used]->setVisible( false );
+			MRU_items[MRU_used]->visible = false;
 		}
 	}
 }
@@ -192,50 +192,50 @@ LoadMRU g_load_mru7( 7 );
 LoadMRU g_load_mru8( 8 );
 LoadMRU g_load_mru9( 9 );
 
-void MRU_constructMenu( QMenu* menu ){
+void MRU_constructMenu( Menu* menu ){
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&1", LoadMRUCaller( g_load_mru1 ) );
-		item->setEnabled( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&1", LoadMRUCaller( g_load_mru1 ) );
+		item->enabled = false;
 		MRU_AddWidget( item, 0 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&2", LoadMRUCaller( g_load_mru2 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&2", LoadMRUCaller( g_load_mru2 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 1 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&3", LoadMRUCaller( g_load_mru3 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&3", LoadMRUCaller( g_load_mru3 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 2 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&4", LoadMRUCaller( g_load_mru4 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&4", LoadMRUCaller( g_load_mru4 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 3 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&5", LoadMRUCaller( g_load_mru5 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&5", LoadMRUCaller( g_load_mru5 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 4 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&6", LoadMRUCaller( g_load_mru6 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&6", LoadMRUCaller( g_load_mru6 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 5 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&7", LoadMRUCaller( g_load_mru7 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&7", LoadMRUCaller( g_load_mru7 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 6 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&8", LoadMRUCaller( g_load_mru8 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&8", LoadMRUCaller( g_load_mru8 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 7 );
 	}
 	{
-		QAction* item = create_menu_item_with_mnemonic( menu, "&9", LoadMRUCaller( g_load_mru9 ) );
-		item->setVisible( false );
+		Action* item = create_menu_item_with_mnemonic( menu, "&9", LoadMRUCaller( g_load_mru9 ) );
+		item->visible = false;
 		MRU_AddWidget( item, 8 );
 	}
 }

@@ -23,7 +23,6 @@
 
 #include "stream/textstream.h"
 
-#include <QMenuBar>
 
 #include "pluginmanager.h"
 #include "mainframe.h"
@@ -32,10 +31,10 @@
 #include "gtkmisc.h"
 
 #include <stack>
-typedef std::stack<QMenu*> MenuStack;
+typedef std::stack<Menu*> MenuStack;
 
-void PlugInMenu_Add( QMenu* plugin_menu, IPlugIn* pPlugIn ){
-	QMenu *menu;
+void PlugInMenu_Add( Menu* plugin_menu, IPlugIn* pPlugIn ){
+	Menu *menu;
 	const char *menuText;
 	MenuStack menuStack;
 
@@ -44,7 +43,6 @@ void PlugInMenu_Add( QMenu* plugin_menu, IPlugIn* pPlugIn ){
 	if ( nCount > 1 ) { // create submenu
 		menu = plugin_menu->addMenu( pPlugIn->getMenuName() );
 
-		menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 		while ( nCount > 0 )
 		{
 			menuText = pPlugIn->getCommandTitle( --nCount );
@@ -62,7 +60,6 @@ void PlugInMenu_Add( QMenu* plugin_menu, IPlugIn* pPlugIn ){
 					menuStack.push( menu );
 					menu = menu->addMenu( menuText );
 
-					menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 					continue;
 				}
@@ -96,15 +93,15 @@ void PlugInMenu_Add( QMenu* plugin_menu, IPlugIn* pPlugIn ){
 	}
 }
 
-QMenu* g_plugins_menu = 0;
-QAction* g_plugins_menu_separator = 0;
+Menu* g_plugins_menu = 0;
+Action* g_plugins_menu_separator = 0;
 
 void PluginsMenu_populate(){
 	class PluginsMenuConstructor : public PluginsVisitor
 	{
-		QMenu* m_menu;
+		Menu* m_menu;
 	public:
-		PluginsMenuConstructor( QMenu* menu ) : m_menu( menu ){
+		PluginsMenuConstructor( Menu* menu ) : m_menu( menu ){
 		}
 		void visit( IPlugIn& plugin ) override {
 			PlugInMenu_Add( m_menu, &plugin );
@@ -126,11 +123,10 @@ void PluginsMenu_clear(){
 #endif
 }
 
-void create_plugins_menu( QMenuBar *menubar ){
+void create_plugins_menu( MenuBar *menubar ){
 	// Plugins menu
-	QMenu *menu = menubar->addMenu( "&Plugins" );
+	Menu *menu = menubar->addMenu( "&Plugins" );
 
-	menu->setTearOffEnabled( g_Layout_enableDetachableMenus.m_value );
 
 	g_plugins_menu = menu;
 

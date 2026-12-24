@@ -13,6 +13,7 @@
 #include <vector>
 
 struct SDL_Window;
+struct SDL_Cursor;
 union SDL_Event;
 
 namespace shell
@@ -32,6 +33,8 @@ public:
 	/// \param width,height size in pixels
 	bool initOffscreen( int width, int height, float scale, const std::string& dataPath );
 	void shutdown();
+	/// \brief Pixels per unit of the interface. Valid before the first frame, unlike Ui::px().
+	float scale() const;
 	bool offscreen() const {
 		return m_offscreen;
 	}
@@ -58,6 +61,8 @@ public:
 
 	/// \brief Asked before the window closes.
 	std::function<bool()> onClose;
+	/// \brief Another window has got the keyboard. Runs outside of the build function.
+	std::function<void()> onFocusLost;
 	/// \brief Records rendering of views before the UI is drawn.
 	std::function<void( RICmd& )> onRender;
 
@@ -81,8 +86,15 @@ public:
 	bool mouseCaptured() const {
 		return m_mouseCaptured;
 	}
+	/// \brief Moves the cursor. The position is in pixels of the window.
+	void warpMouse( int x, int y );
 	/// \brief Any button is pressed.
 	bool mouseDown() const;
+	enum class Cursor { Arrow, Pointing, Crosshair, Move, SizeH, SizeV, SizeNWSE, SizeNESW };
+	/// \brief Has to be called for each frame in which the cursor is not an arrow.
+	void setCursor( Cursor cursor ){
+		m_wantedCursor = cursor;
+	}
 	void setTitle( const std::string& title );
 
 	// system dialogs; must not be called from a build function. The result is empty if cancelled
@@ -116,6 +128,7 @@ private:
 
 	void handle( const SDL_Event& event );
 	void step( bool wait );
+	void applyCursor();
 	void draw();
 	void render( RICmd& cmd, const gfx::Target& target );
 	bool initInterface( const std::string& dataPath );
@@ -141,6 +154,8 @@ private:
 	bool m_drawing{};
 	bool m_visible{ true };
 	bool m_mouseCaptured{};
+	Cursor m_cursor{}, m_wantedCursor{};
+	std::vector<SDL_Cursor*> m_cursors;
 };
 
 /// \brief The one of the program. It is never destroyed, so timers of static objects can use it at any time.
@@ -183,6 +198,11 @@ public:
 	}
 	bool active() const {
 		return m_id != 0;
+	}
+	/// \brief Runs the callback now instead of later.
+	void flush(){
+		stop();
+		m_callback();
 	}
 };
 }

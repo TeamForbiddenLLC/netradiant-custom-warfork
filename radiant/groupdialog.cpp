@@ -19,143 +19,154 @@
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-//
-// Floating dialog that contains a notebook with at least Entities and Group tabs
-// I merged the 2 MS Windows dialogs in a single class
-//
-// Leonardo Zide (leo@lokigames.com)
-//
-
 #include "groupdialog.h"
 
-#include "debugging/debugging.h"
+#include "gtkutil/widget.h"
 
+#include <string>
 #include <vector>
 
-#include <QWidget>
-#include <QTabWidget>
-#include <QVBoxLayout>
-
-#include "gtkutil/guisettings.h"
-
-class GroupDlg
-{
-public:
-	QTabWidget* m_pNotebook;
-	QWidget* m_window;
-
-	GroupDlg();
-	void Create( QWidget* parent );
-
-	void Show(){
-		m_window->show();
-		m_window->raise();
-		m_window->activateWindow();
+bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content ){
+	mu_Context& mu = ui.mu();
+	mu_Container& container = *mu_get_container( &mu, m_name );
+	if ( container.rect.w == 0 ) {
+		container.rect = { ui.px( m_default.x ), ui.px( m_default.y ), ui.px( m_default.w ), ui.px( m_default.h ) };
 	}
-	void Hide(){
-		m_window->hide();
+	// keep it reachable
+	container.rect.w = std::clamp( container.rect.w, std::min( ui.px( 160 ), ui.width() ), ui.width() );
+	container.rect.h = std::clamp( container.rect.h, std::min( ui.px( 100 ), ui.height() ), ui.height() );
+	container.rect.x = std::clamp( container.rect.x, 0, ui.width() - container.rect.w );
+	container.rect.y = std::clamp( container.rect.y, 0, ui.height() - container.rect.h );
+	container.open = 1;
+	if ( std::exchange( m_raise, false ) ) {
+		mu_bring_to_front( &mu, &container );
 	}
-};
+	const ui::Rect rect = container.rect;
+	mu_begin_window_ex( &mu, m_name, rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
+	ui::Rect area = rect;
+	const ui::Rect bar = ui::cutTop( area, ui.rowHeight() );
+	ui::Rect caption = bar;
+	const ui::Rect closeRect = ui::cutRight( caption, bar.h );
+
+	const ui::Id move = ui.id( "!move" );
+	mu_update_control( &mu, move, caption, 0 );
+	if ( mu.focus == move && mu.mouse_down == MU_MOUSE_LEFT ) {
+		container.rect.x += mu.mouse_delta.x;
+		container.rect.y += mu.mouse_delta.y;
+	}
+	ui.drawRect( bar, ui.theme().title );
+	ui.drawText( ui::inset( caption, ui.px( 4 ) ), title, ui.theme().text );
+	mu_layout_set_next( &mu, closeRect, 0 );
+	const bool closed = ui::iconButton( ui, ":close", "Close" );
+
+	// the border resizes the window
+	const int edge = ui.px( 5 );
+	const ui::Rect right{ rect.x + rect.w - edge, area.y, edge, area.h - edge }, bottom{ rect.x, rect.y + rect.h - edge, rect.w - edge * 3, edge };
+	const ui::Rect corner{ rect.x + rect.w - edge * 3, rect.y + rect.h - edge, edge * 3, edge };
+	const auto resize = [&]( const char* name, const ui::Rect& handle, bool x, bool y ){
+		const ui::Id id = ui.id( name );
+		mu_update_control( &mu, id, handle, 0 );
+		if ( mu.focus == id && mu.mouse_down == MU_MOUSE_LEFT ) {
+			container.rect.w += x ? mu.mouse_delta.x : 0;
+			container.rect.h += y ? mu.mouse_delta.y : 0;
+		}
+		if ( mu.hover == id || mu.focus == id ) {
+			using Cursor = shell::Shell::Cursor;
+			shell::globalShell().setCursor( x && y ? Cursor::SizeNWSE : x ? Cursor::SizeH : Cursor::SizeV );
+		}
+	};
+	resize( "!right", right, true, false );
+	resize( "!bottom", bottom, false, true );
+	resize( "!corner", corner, true, true );
+	ui::cutRight( area, edge );
+	ui::cutBottom( area, edge );
+	ui::cutLeft( area, edge );
+
+	content( area );
+	ui.drawBox( rect, ui.theme().border );
+	mu_end_window( &mu );
+	return !closed;
+}
 
 namespace
 {
-GroupDlg g_GroupDlg;
-
-std::vector<StringExportCallback> g_pages;
+struct Page
+{
+	std::string label;
+	Panel* panel;
+	StringExportCallback title;
+};
+std::vector<Page> g_pages;
+int g_current;
+bool g_shown;
+FloatingWindow g_window( "!groupDialog", { 480, 60, 444, 777 } );
 }
 
-void GroupDialog_updatePageTitle( QWidget* window, int pageIndex ){
-	if ( pageIndex >= 0 && pageIndex < static_cast<int>( g_pages.size() ) ) {
-		const auto la = [window]( const char *title ){ window->setWindowTitle( title ); };
-		g_pages[pageIndex]( ConstMemberCaller<decltype( la ), void(const char*), &decltype( la )::operator()>( la ) );
-	}
+Panel* GroupDialog_addPage( const char* tabLabel, Panel* panel, const StringExportCallback& title ){
+	g_pages.push_back( { tabLabel, panel, title } );
+	return panel;
 }
 
-GroupDlg::GroupDlg() : m_window( 0 ){
+void GroupDialog_removePages(){
+	g_pages.clear();
+	g_current = 0;
 }
 
-void GroupDlg::Create( QWidget* parent ){
-	ASSERT_MESSAGE( m_window == 0, "dialog already created" );
-
-	m_window = new QWidget( parent, Qt::Dialog | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint | Qt::WindowCloseButtonHint );
-	m_window->setWindowTitle( "Entities" );
-
-//.	window_connect_focus_in_clear_focus_widget( m_window );
-
-	g_guiSettings.addWindow( m_window, "GroupDlg/geometry", 444, 777 );
-
-	{
-		auto *box = new QVBoxLayout( m_window );
-		box->setContentsMargins( 0, 0, 0, 0 );
-		m_pNotebook = new QTabWidget;
-		m_pNotebook->setTabPosition( QTabWidget::TabPosition::South );
-		m_pNotebook->setFocusPolicy( Qt::FocusPolicy::NoFocus );
-		box->addWidget( m_pNotebook );
-
-		QObject::connect( m_pNotebook, &QTabWidget::currentChanged, [window = m_window]( int index ){
-			GroupDialog_updatePageTitle( window, index );
-		} );
-	}
+void GroupDialog_show(){
+	g_shown = true;
+	g_window.raise();
+	shell::globalShell().ui().requestRedraw();
 }
-
-
-QWidget* GroupDialog_addPage( const char* tabLabel, QWidget* widget, const StringExportCallback& title ){
-	g_GroupDlg.m_pNotebook->addTab( widget, tabLabel );
-	g_pages.push_back( title );
-	return widget;
-}
-
 
 bool GroupDialog_isShown(){
-	return g_GroupDlg.m_window->isVisible();
-}
-void GroupDialog_setShown( bool shown ){
-	shown ? g_GroupDlg.Show() : g_GroupDlg.Hide();
-}
-void GroupDialog_ToggleShow(){
-	GroupDialog_setShown( !GroupDialog_isShown() );
+	return g_shown;
 }
 
-void GroupDialog_constructWindow( QWidget* main_window ){
-	g_GroupDlg.Create( main_window );
-}
-void GroupDialog_destroyWindow(){
-	ASSERT_NOTNULL( g_GroupDlg.m_window );
-	delete g_GroupDlg.m_window;
-	g_GroupDlg.m_window = 0;
-}
-
-
-QWidget* GroupDialog_getWindow(){
-	return g_GroupDlg.m_window;
-}
-void GroupDialog_show(){
-	g_GroupDlg.Show();
+void GroupDialog_showPage( Panel* page ){
+	for ( size_t i = 0; i < g_pages.size(); ++i )
+		if ( g_pages[i].panel == page ) {
+			if ( g_current == int( i ) && g_shown ) {
+				g_shown = false;
+				shell::globalShell().ui().requestRedraw();
+			}
+			else{
+				g_current = int( i );
+				GroupDialog_show();
+			}
+		}
 }
 
-QWidget* GroupDialog_getPage(){
-	return g_GroupDlg.m_pNotebook->currentWidget();
+void GroupDialog_updatePageTitle( Panel* page ){
+	shell::globalShell().ui().requestRedraw(); // asked for each time
 }
 
-void GroupDialog_showPage( QWidget* page ){
-	if ( GroupDialog_getPage() == page ) {
-		GroupDialog_ToggleShow();
+void GroupDialog_build( ui::Ui& ui, const ui::Rect& rect ){
+	if ( g_pages.empty() ) {
+		return;
 	}
-	else
-	{
-		g_GroupDlg.m_pNotebook->setCurrentWidget( page );
-		GroupDialog_show();
-	}
+	ui::Rect area = rect;
+	ui.drawRect( rect, ui.theme().panel );
+	std::vector<const char*> labels;
+	for ( const Page& page : g_pages )
+		labels.push_back( page.label.c_str() );
+	mu_layout_set_next( &ui.mu(), ui::cutBottom( area, ui.rowHeight() ), 0 );
+	ui::tabs( ui, "!pages", labels, g_current );
+	mu_push_id( &ui.mu(), labels[g_current], int( strlen( labels[g_current] ) ) );
+	g_pages[g_current].panel->build( ui, area );
+	mu_pop_id( &ui.mu() );
 }
 
-void GroupDialog_updatePageTitle( QWidget* page ){
-	if ( GroupDialog_getPage() == page ) {
-		GroupDialog_updatePageTitle( g_GroupDlg.m_window, g_GroupDlg.m_pNotebook->currentIndex() );
+void GroupDialog_buildFloating( ui::Ui& ui ){
+	if ( !g_shown || g_pages.empty() ) {
+		return;
+	}
+	std::string title;
+	const auto import = [&title]( const char* text ){ title = text; };
+	g_pages[g_current].title( ConstMemberCaller<decltype( import ), void(const char*), &decltype( import )::operator()>( import ) );
+	if ( !g_window.build( ui, title.c_str(), [&ui]( const ui::Rect& rect ){ GroupDialog_build( ui, rect ); } ) ) {
+		g_shown = false;
 	}
 }
-
-
-#include "preferencesystem.h"
 
 void GroupDialog_Construct(){
 }

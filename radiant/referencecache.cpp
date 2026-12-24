@@ -204,7 +204,7 @@ NodeSmartReference ModelResource_load( ModelLoader* loader, const char* name ){
 }
 
 
-inline hash_t path_hash( const char* path, hash_t previous = 0 ){
+inline hash32_t path_hash( const char* path, hash32_t previous = 0 ){
 #if defined( WIN32 )
 	return string_hash_nocase( path, previous );
 #else // UNIX
@@ -221,7 +221,7 @@ struct PathEqual
 
 struct PathHash
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const CopiedString& path ) const {
 		return path_hash( path.c_str() );
 	}
@@ -238,7 +238,7 @@ struct ModelKeyEqual
 
 struct ModelKeyHash
 {
-	typedef hash_t hash_type;
+	typedef hash32_t hash_type;
 	hash_type operator()( const ModelKey& key ) const {
 		return hash_combine( path_hash( key.first.c_str() ), path_hash( key.second.c_str() ) );
 	}

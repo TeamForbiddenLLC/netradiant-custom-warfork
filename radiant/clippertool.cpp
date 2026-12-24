@@ -29,7 +29,6 @@
 #include "mainframe.h"
 #include "camwindow.h"
 #include "xywindow.h"
-#include <QWidget>
 
 ClipperPoints g_clipper_points;
 bool g_clipper_flipped = false;
@@ -93,11 +92,12 @@ void Clipper_SelectionChanged( const Selectable& selectable ){
 
 void Clipper_modeChanged( bool isClipper ){
 	if( g_pParentWnd ){
-		g_pParentWnd->forEachXYWnd( [isClipper]( XYWnd* xywnd ){
-			isClipper? xywnd->GetWidget()->setCursor( Qt::CursorShape::PointingHandCursor ) : xywnd->GetWidget()->unsetCursor();
+		const auto cursor = isClipper ? shell::Shell::Cursor::Pointing : shell::Shell::Cursor::Arrow;
+		g_pParentWnd->forEachXYWnd( [cursor]( XYWnd* xywnd ){
+			xywnd->GetWidget().setCursor( cursor );
 		} );
 		if( g_pParentWnd->GetCamWnd() )
-			isClipper? CamWnd_getWidget( *g_pParentWnd->GetCamWnd() )->setCursor( Qt::CursorShape::PointingHandCursor ) : CamWnd_getWidget( *g_pParentWnd->GetCamWnd() )->unsetCursor();
+			CamWnd_getWidget( *g_pParentWnd->GetCamWnd() ).setCursor( cursor );
 	}
 
 	if( g_clipper_resetFlip )
@@ -168,8 +168,8 @@ void Clipper_tryDoubleclickedCut(){	//onMouseUp
 #include "signal/isignal.h"
 void Clipper_constructPreferences( PreferencesPage& page ){
 	page.appendCheckBox( "", "Caulk Clipper Cuts", g_clipper_caulk );
-	QCheckBox* resetFlip = page.appendCheckBox( "", "Reset Flipped State", g_clipper_resetFlip );
-	QCheckBox* resetPoints = page.appendCheckBox( "", "Reset Points on Split", g_clipper_resetPoints );
+	DialogItem* resetFlip = page.appendCheckBox( "", "Reset Flipped State", g_clipper_resetFlip );
+	DialogItem* resetPoints = page.appendCheckBox( "", "Reset Points on Split", g_clipper_resetPoints );
 	Widget_connectToggleDependency( resetFlip, resetPoints );
 	page.appendCheckBox( "", "2 Points in 2D Views", g_clipper_2pointsIn2d );
 	{
@@ -191,9 +191,9 @@ void Clipper_registerPreferencesPage(){
 }
 
 void Clipper_registerCommands(){
-	GlobalCommands_insert( "ClipperClip", makeCallbackF( Clipper_doClip ), QKeySequence( "Return" ) );
-	GlobalCommands_insert( "ClipperSplit", makeCallbackF( Clipper_doSplit ), QKeySequence( "Shift+Return" ) );
-	GlobalCommands_insert( "ClipperFlip", makeCallbackF( Clipper_doFlip ), QKeySequence( "Ctrl+Return" ) );
+	GlobalCommands_insert( "ClipperClip", makeCallbackF( Clipper_doClip ), Accelerator( "Return" ) );
+	GlobalCommands_insert( "ClipperSplit", makeCallbackF( Clipper_doSplit ), Accelerator( "Shift+Return" ) );
+	GlobalCommands_insert( "ClipperFlip", makeCallbackF( Clipper_doFlip ), Accelerator( "Ctrl+Return" ) );
 }
 
 SignalHandlerId ClipperTool_boundsChanged;

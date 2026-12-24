@@ -72,25 +72,22 @@ private:
 };
 
 #include "timer.h"
-class QWidget;
+#include "viewwidget.h"
 
 class XYWnd
 {
-	QWidget* m_gl_widget;
-
-	DeferredDraw m_deferredDraw;
+	std::unique_ptr<ViewWidget> m_widget;
 
 public:
-
-	QWidget* m_parent;
 	XYWnd();
 	~XYWnd();
 
+	/// \brief Redraws the overlay only. See XYWnd_Update().
 	void queueDraw(){
-		m_deferredDraw.draw();
+		m_widget->queueOverlay();
 	}
-	QWidget* GetWidget(){
-		return m_gl_widget;
+	ViewWidget& GetWidget(){
+		return *m_widget;
 	}
 
 	SelectionSystemWindowObserver* m_window_observer;
@@ -108,7 +105,6 @@ public:
 	void SetOrigin( const Vector3& origin );
 	void Scroll( int x, int y );
 
-	bool m_drawRequired{}; // whether complete redraw is required, or just overlay update is enough
 	void XY_Draw( gfx::DrawContext& context );
 	void overlayDraw( gfx::DrawContext& context );
 	void DrawCameraIcon( gfx::DrawContext& context, const Vector3& origin, const Vector3& angles );
@@ -154,7 +150,7 @@ public:
 	void SetViewType( VIEWTYPE n );
 	bool m_bActive;
 
-	static class QMenu* m_mnuDrop;
+	static class Menu* m_mnuDrop;
 
 	int m_chasemouse_current_x, m_chasemouse_current_y;
 	int m_chasemouse_delta_x, m_chasemouse_delta_y;
@@ -242,8 +238,7 @@ public:
 };
 
 inline void XYWnd_Update( XYWnd& xywnd ){
-	xywnd.m_drawRequired = true;
-	xywnd.queueDraw();
+	xywnd.GetWidget().queueDraw();
 }
 
 void XY_Centralize();
@@ -269,9 +264,9 @@ extern xywindow_globals_t g_xywindow_globals;
 
 VIEWTYPE GlobalXYWnd_getCurrentViewType();
 
-void XY_Top_Shown_Construct( QWidget* parent );
-void YZ_Side_Shown_Construct( QWidget* parent );
-void XZ_Front_Shown_Construct( QWidget* parent );
+// whether the views are shown in the floating layout
+extern class ToggleShown g_xy_top_shown, g_yz_side_shown, g_xz_front_shown;
+const char* ViewType_getTitle( VIEWTYPE viewtype );
 
 void XYWindow_Construct();
 void XYWindow_Destroy();

@@ -32,7 +32,7 @@ float GetMaxGridCoord();
 void AddGridChangeCallback( const SignalHandler& handler );
 
 void Grid_registerCommands();
-void Grid_constructMenu( class QMenu* menu );
+void Grid_constructMenu( class Menu* menu );
 
 void Grid_registerShortcuts();
 

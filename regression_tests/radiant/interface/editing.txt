@@ -1,0 +1,21 @@
+window 1200 800
+view XY 0 0 0 1.2
+drag -200 100 -120 180
+command UnSelectSelection
+wait 50
+expect 5
+press Edit
+press Undo
+expect 4
+key Ctrl+Y
+command UnSelectSelection
+wait 50
+expect 5
+key Escape
+press f-world.png
+grab filtered main
+press right f-reset.png
+key Ctrl+Tab
+grab next-view main
+press Entity
+key Escape

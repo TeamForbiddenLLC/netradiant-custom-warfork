@@ -100,6 +100,7 @@ bool Ui::init( const std::string& dataPath ){
 	m_mu->text_height = muTextHeight;
 	m_mu->draw_frame = muDrawFrame;
 	m_mu->userdata = this;
+	m_mu->mouse_pos = { c_offscreen, c_offscreen }; // until the first event
 	m_mu->textbox = []( mu_Context* mu, char* buffer, int size, Id id, Rect rect, int ){
 		std::string value = buffer;
 		const int result = textFieldRaw( *static_cast<Ui*>( mu->userdata ), id, rect, value, {} );
@@ -384,6 +385,7 @@ void Ui::drawText( Rect rect, std::string_view text, Color colour, int align ){
 		return;
 	}
 	const int y = rect.y + ( rect.h - m_font.height() ) / 2;
+	const std::string_view full = text;
 	int width = m_font.width( text );
 	std::string shortened;
 	if ( width > rect.w ) {
@@ -400,6 +402,9 @@ void Ui::drawText( Rect rect, std::string_view text, Color colour, int align ){
 	const Rect clip = mu_get_clip_rect( m_mu.get() );
 	if ( clip.w > 0 && clip.h > 0 ) {
 		drawTextAt( m_font, text, x, y, colour );
+		if ( onShown ) {
+			onShown( shortened.empty() ? text : full, clip );
+		}
 	}
 	mu_pop_clip_rect( m_mu.get() );
 }
@@ -440,6 +445,9 @@ void Ui::drawIcon( Rect rect, const std::string& name, int size, Color colour ){
 		return;
 	}
 	const Rect place{ rect.x + ( rect.w - size ) / 2, rect.y + ( rect.h - size ) / 2, size, size };
+	if ( onShown ) {
+		onShown( name, place );
+	}
 	clipped( *m_mu, place, [&]{
 		ImageCommand& command = *reinterpret_cast<ImageCommand*>( mu_push_command( m_mu.get(), c_commandImage, sizeof( ImageCommand ) ) );
 		command.rect = place;

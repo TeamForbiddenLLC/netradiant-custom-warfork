@@ -84,7 +84,7 @@ void Scene_BrushProjectTexture_Component_Selected( scene::Graph& graph, const Te
 void Scene_BrushFitTexture_Selected( scene::Graph& graph, float s_repeat, float t_repeat, bool only_dimension );
 void Scene_BrushFitTexture_Component_Selected( scene::Graph& graph, float s_repeat, float t_repeat, bool only_dimension );
 
-void Brush_constructMenu( class QMenu* menu );
+void Brush_constructMenu( class Menu* menu );
 
 extern Callback<void()> g_texture_lock_status_changed;
 

@@ -28,41 +28,67 @@
 /// \file
 /// \brief Platform-independent clipboard support.
 
-#include <QGuiApplication>
-#include <QClipboard>
-#include <QMimeData>
+#include "shell/shell.h"
 
-constexpr char c_clipboard_format[] = "RadiantClippings";
+#include <SDL3/SDL_clipboard.h>
+
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+static const char* c_clipboard_format = "RadiantClippings";
+
+static std::vector<char> g_clipboard; // what SDL gives to others
 
 void clipboard_copy( ClipboardCopyFunc copy ){
 	BufferOutputStream ostream;
 	copy( ostream );
 
 	const std::size_t length = ostream.size();
-	QByteArray array( sizeof( std::size_t ) + length, Qt::Initialization::Uninitialized );
-	*reinterpret_cast<std::size_t*>( array.data() ) = length;
-	memcpy( array.data() + sizeof( std::size_t ), ostream.data(), length );
+	std::vector<char> data( sizeof( std::size_t ) + length );
+	memcpy( data.data(), &length, sizeof( length ) );
+	memcpy( data.data() + sizeof( std::size_t ), ostream.data(), length );
 
-	auto *mimedata = new QMimeData;
-	mimedata->setData( c_clipboard_format, array );
-	QGuiApplication::clipboard()->setMimeData( mimedata );
+	if ( !shell::globalShell().offscreen() ) {
+		SDL_ClearClipboardData();
+	}
+	g_clipboard = std::move( data );
+	if ( !shell::globalShell().offscreen() ) {
+		SDL_SetClipboardData( []( void*, const char* format, size_t* size ) -> const void* {
+			*size = format != nullptr ? g_clipboard.size() : 0;
+			return g_clipboard.data();
+		}, nullptr, nullptr, &c_clipboard_format, 1 );
+	}
 }
 
 void clipboard_paste( ClipboardPasteFunc paste ){
-	if( const auto *mimedata = QGuiApplication::clipboard()->mimeData() ){
-		if( const auto array = mimedata->data( c_clipboard_format ); !array.isEmpty() ){
-			/* 32 & 64 bit radiants use the same clipboard signature 👀
-			   handle varying sizeof( std::size_t ), also try to be safe
-			   note: GtkR1.4 uses xml map format in clipboard */
-			if( const std::size_t length = *reinterpret_cast<const std::size_t*>( array.data() ); size_t( array.size() ) == length + sizeof( std::size_t ) ){
-				BufferInputStream istream( array.data() + sizeof( std::size_t ), length );
-				paste( istream );
-			} else
-			if( const std::size_t length = *reinterpret_cast<const std::uint32_t*>( array.data() ); size_t( array.size() ) == length + sizeof( std::uint32_t ) ){
-				BufferInputStream istream( array.data() + sizeof( std::uint32_t ), length );
-				paste( istream );
-			} else
-				globalWarningStream() << "Unrecognized clipboard contents\n";
+	std::vector<char> data;
+	if ( shell::globalShell().offscreen() ) {
+		data = g_clipboard;
+	}
+	else{
+		size_t size = 0;
+		if ( void* found = SDL_GetClipboardData( c_clipboard_format, &size ) ) {
+			data.assign( static_cast<char*>( found ), static_cast<char*>( found ) + size );
+			SDL_free( found );
 		}
+	}
+	if ( data.empty() ) {
+		return;
+	}
+	/* 32 & 64 bit radiants use the same clipboard signature
+	   handle varying sizeof( std::size_t ), also try to be safe */
+	uint64_t length64;
+	uint32_t length32;
+	if ( data.size() >= sizeof( length64 ) && ( memcpy( &length64, data.data(), sizeof( length64 ) ), data.size() == length64 + sizeof( length64 ) ) ) {
+		BufferInputStream istream( data.data() + sizeof( length64 ), length64 );
+		paste( istream );
+	}
+	else if ( data.size() >= sizeof( length32 ) && ( memcpy( &length32, data.data(), sizeof( length32 ) ), data.size() == length32 + sizeof( length32 ) ) ) {
+		BufferInputStream istream( data.data() + sizeof( length32 ), length32 );
+		paste( istream );
+	}
+	else{
+		globalWarningStream() << "Unrecognized clipboard contents\n";
 	}
 }

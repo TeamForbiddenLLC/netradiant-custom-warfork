@@ -75,7 +75,6 @@
 #include "character.h"
 
 #include "gtkutil/messagebox.h"
-#include "gtkutil/image.h"
 #include "console.h"
 #include "texwindow.h"
 #include "map.h"
@@ -89,11 +88,8 @@
 #include "stacktrace.h"
 #include "error.h"
 
-#include <QApplication>
-#include "gtkutil/glwidget.h"
-
-void show_splash();
-void hide_splash();
+#include "shell/shell.h"
+#include "viewwidget.h"
 
 #if defined ( _DEBUG ) && defined ( WIN32 ) && defined ( _MSC_VER )
 #include "crtdbg.h"
@@ -105,28 +101,6 @@ void crt_init(){
 #endif
 }
 
-void qute_messageHandler( QtMsgType type, const QMessageLogContext &context, const QString &msg )
-{
-	static StringOutputStream buf( 256 );
-	buf.clear();
-	switch ( type )
-	{
-	case QtInfoMsg:     buf << "QT INF "; break;
-	case QtDebugMsg:    buf << "QT DBG "; break;
-	case QtWarningMsg:  buf << "QT WRN "; break;
-	case QtCriticalMsg: buf << "QT CRT "; break;
-	case QtFatalMsg:    buf << "QT FTL "; break;
-	}
-	buf << context.category << ": " << msg.toLatin1().constData() << '\n';
-	switch ( type )
-	{
-	case QtInfoMsg:
-	case QtDebugMsg:    globalOutputStream() << buf; break;
-	case QtWarningMsg:  globalWarningStream() << buf; break;
-	case QtCriticalMsg:
-	case QtFatalMsg:    globalErrorStream() << buf; break;
-	}
-}
 class Lock
 {
 	bool m_locked;
@@ -207,12 +181,12 @@ public:
 			ScopedLock lock( m_lock );
 #if defined _DEBUG
 			m_buffer << "Break into the debugger?\n";
-			bool handled = qt_MessageBox( 0, m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error, eIDYES | eIDNO ) == eIDNO;
+			bool handled = message_box( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error, eIDYES | eIDNO ) == eIDNO;
 			m_buffer.clear();
 			return handled;
 #else
 			m_buffer << "Please report this error to the developers\n";
-			qt_MessageBox( 0, m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error );
+			message_box( m_buffer, "Radiant - Runtime Error", EMessageBoxType::Error );
 			m_buffer.clear();
 #endif
 		}
@@ -244,12 +218,6 @@ void paths_init(){
 
 	if( !string_is_ascii( g_strAppPath.c_str() ) )
 		Error( "Radiant path is not ASCII: %s", g_strAppPath.c_str() );
-
-	// radiant is installed in the parent dir of "tools/"
-	// NOTE: this is not very easy for debugging
-	// maybe add options to lookup in several places?
-	// (for now I had to create symlinks)
-	BitmapsPath_set( StringStream( g_strAppPath, "bitmaps/" ) );
 
 	// we will set this right after the game selection is done
 	g_strGameToolsPath = g_strAppPath;
@@ -285,7 +253,7 @@ bool check_version(){
 		const auto msg = StringStream(
 			"This editor binary (" RADIANT_VERSION ") doesn't match what the latest setup has configured in this directory\n"
 			"Make sure you run the right/latest editor binary you installed\n", AppPath_get() );
-		qt_MessageBox( 0, msg, "Radiant" );
+		message_box( msg, "Radiant" );
 		return false;
 	}
 #endif
@@ -308,7 +276,7 @@ void create_global_pid(){
 		fclose( pid );
 
 		if ( remove( g_pidFile ) == -1 ) {
-			qt_MessageBox( 0, StringStream( "WARNING: Could not delete ", g_pidFile ), "Radiant", EMessageBoxType::Error );
+			message_box( StringStream( "WARNING: Could not delete ", g_pidFile ), "Radiant", EMessageBoxType::Error );
 		}
 
 		// in debug, never prompt to clean registry
@@ -317,13 +285,13 @@ void create_global_pid(){
 		                   "The failure may be related to current global preferences.\n"
 		                   "Do you want to reset global preferences to defaults?";
 
-		if ( qt_MessageBox( 0, msg, "Radiant - Startup Failure", EMessageBoxType::Question ) == eIDYES ) {
+		if ( message_box( msg, "Radiant - Startup Failure", EMessageBoxType::Question ) == eIDYES ) {
 			g_GamesDialog.Reset();
 		}
 
 		const auto msg2 = StringStream( "Logging console output to ", SettingsPath_get(),
 		                                "radiant.log\nRefer to the log if Radiant fails to start again." );
-		qt_MessageBox( 0, msg2, "Radiant - Console Log" );
+		message_box( msg2, "Radiant - Console Log" );
 #endif
 	}
 
@@ -338,7 +306,7 @@ void remove_global_pid(){
 	const auto g_pidFile = StringStream( SettingsPath_get(), "radiant.pid" );
 	// close the primary
 	if ( remove( g_pidFile ) == -1 ) {
-		qt_MessageBox( 0, StringStream( "WARNING: Could not delete ", g_pidFile ), "Radiant", EMessageBoxType::Error );
+		message_box( StringStream( "WARNING: Could not delete ", g_pidFile ), "Radiant", EMessageBoxType::Error );
 	}
 }
 
@@ -353,7 +321,7 @@ void create_local_pid(){
 	if ( pid != 0 ) {
 		fclose( pid );
 		if ( remove( g_pidGameFile ) == -1 ) {
-			qt_MessageBox( 0, StringStream( "WARNING: Could not delete ", g_pidGameFile ), "Radiant", EMessageBoxType::Error );
+			message_box( StringStream( "WARNING: Could not delete ", g_pidGameFile ), "Radiant", EMessageBoxType::Error );
 		}
 
 		// in debug, never prompt to clean registry
@@ -362,13 +330,13 @@ void create_local_pid(){
 		                   "The failure may be caused by current preferences.\n"
 		                   "Do you want to reset all preferences to defaults?";
 
-		if ( qt_MessageBox( 0, msg, "Radiant - Startup Failure", EMessageBoxType::Question ) == eIDYES ) {
+		if ( message_box( msg, "Radiant - Startup Failure", EMessageBoxType::Question ) == eIDYES ) {
 			Preferences_Reset();
 		}
 
 		const auto msg2 = StringStream( "Logging console output to ", SettingsPath_get(),
 		                                "radiant.log\nRefer to the log if Radiant fails to start again." );
-		qt_MessageBox( 0, msg2, "Radiant - Console Log" );
+		message_box( msg2, "Radiant - Console Log" );
 #endif
 	}
 	else
@@ -392,13 +360,6 @@ void remove_local_pid(){
 
 
 int main( int argc, char* argv[] ){
-#ifdef __linux__
-	// Mouse pointer warping functions do not work with the Wayland backend.
-	// Forcing the backend to X11 will let us run using XWayland
-	// which does provide emulation of this functionality.
-	setenv( "QT_QPA_PLATFORM", "xcb", 0 );
-#endif
-
 	crt_init();
 
 	streams_init();
@@ -406,12 +367,6 @@ int main( int argc, char* argv[] ){
 #ifdef WIN32
 	_setmaxstdio( 2048 );
 #endif
-
-	glwidget_setDefaultFormat(); // must go before QApplication instantiation
-
-	QCoreApplication::setAttribute( Qt::AA_EnableHighDpiScaling );
-	// QGuiApplication::setHighDpiScaleFactorRoundingPolicy( Qt::HighDpiScaleFactorRoundingPolicy::PassThrough );
-	QCoreApplication::setAttribute( Qt::AA_UseHighDpiPixmaps );
 
 	const char* prefabTestReport = nullptr;
 	const char* script = nullptr;
@@ -424,12 +379,7 @@ int main( int argc, char* argv[] ){
 		}
 	}
 
-	QApplication qapplication( argc, argv );
 	setlocale( LC_NUMERIC, "C" );
-	qInstallMessageHandler( qute_messageHandler );
-	QCoreApplication::setOrganizationName( "QtRadiant" );
-	QCoreApplication::setApplicationName( "NetRadiant-Custom" );
-	QCoreApplication::setApplicationVersion( QT_VERSION_STR );
 
 	GlobalDebugMessageHandler::instance().setHandler( GlobalPopupDebugMessageHandler::instance() );
 
@@ -443,9 +393,15 @@ int main( int argc, char* argv[] ){
 
 	Sys_LogFile( true );
 
-	QApplication::setWindowIcon( new_local_icon( "radiant.ico" ) ); // before any windows, after paths_init()
-
-	show_splash();
+	shell::Shell& shell = shell::globalShell();
+	// scripts and tests must not depend on the display, and not open windows
+	const bool offscreen = script != nullptr || prefabTestReport != nullptr;
+	if ( offscreen ? !shell.initOffscreen( 1924, 960, 2, AppPath_get() ) : !shell.init( "NetRadiant", 1280, 800, AppPath_get() ) ) {
+		Error( "Could not initialise the graphics device" );
+	}
+	if ( !Draw_init() ) {
+		Error( "Could not load the shaders in %s", AppPath_get() );
+	}
 
 	create_global_pid();
 
@@ -465,9 +421,9 @@ int main( int argc, char* argv[] ){
 
 //	user_shortcuts_init();
 
-	g_pParentWnd = new MainFrame();
+	GlobalDraw_created();
 
-	hide_splash();
+	g_pParentWnd = new MainFrame();
 
 	if( !g_openMapByCmd.empty() ){
 		Map_LoadFile( g_openMapByCmd.c_str() );
@@ -492,7 +448,7 @@ int main( int argc, char* argv[] ){
 		exitCode = EXIT_FAILURE;
 	}
 	else if ( prefabTestReport == nullptr ) {
-		const int result = QApplication::exec();
+		const int result = shell.run();
 		if ( script != nullptr ) {
 			exitCode = result;
 		}
@@ -504,13 +460,17 @@ int main( int argc, char* argv[] ){
 		g_strLastMap = Map_Name( g_map );
 	}
 
-	delete g_pParentWnd;
+	delete std::exchange( g_pParentWnd, nullptr );
+
+	GlobalDraw_destroyed();
 
 //	user_shortcuts_save();
 
 	Radiant_Shutdown();
 
-	qInstallMessageHandler( nullptr );
+	Draw_shutdown();
+	shell.shutdown();
+
 	// close the log file if any
 	Sys_LogFile( false );
 

@@ -25,8 +25,6 @@
 void SurfaceInspector_Construct();
 void SurfaceInspector_Destroy();
 
-void SurfaceInspector_constructWindow( class QWidget* widget );
-void SurfaceInspector_destroyWindow();
 
 bool SelectedFaces_empty();
 void SelectedFaces_copyTexture();
@@ -44,3 +42,9 @@ struct si_globals_t
 	bool m_bSnapTToGrid = false;
 };
 extern si_globals_t g_si_globals;
+
+/// how often the texture is repeated by the fit commands
+extern float g_fitHorizontal, g_fitVertical;
+
+/// \brief Commands that work without the inspector.
+void TextureTools_registerCommands();

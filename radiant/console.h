@@ -35,7 +35,7 @@ TextOutputStream& getSysPrintOutputStream();
 TextOutputStream& getSysPrintWarningStream();
 TextOutputStream& getSysPrintErrorStream();
 
-class QWidget* Console_constructWindow();
+class Panel* Console_constructWindow();
 
 // will open/close the log file based on the parameter
 void Sys_LogFile( bool enable );

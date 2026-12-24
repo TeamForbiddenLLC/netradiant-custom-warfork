@@ -26,7 +26,7 @@ void PrefabBrowser_Construct();
 void PrefabBrowser_Destroy();
 
 
-class QWidget* PrefabBrowser_constructWindow( QWidget* toplevel );
+class Panel* PrefabBrowser_constructWindow();
 void PrefabBrowser_destroyWindow();
 
 void PrefabBrowser_flushReferences();

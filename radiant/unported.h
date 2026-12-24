@@ -1,6 +1,6 @@
 /*
-   Copyright (C) 2001-2006, William Joseph.
-   All Rights Reserved.
+   Copyright (C) 1999-2006 Id Software, Inc. and contributors.
+   For a list of contributors, see the accompanying CONTRIBUTORS file.
 
    This file is part of GtkRadiant.
 
@@ -19,26 +19,10 @@
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-#include "glwidget.h"
+#pragma once
 
-#include "igtkgl.h"
-#include "modulesystem.h"
+/// \file
+/// \brief Placeholders for what still has to be ported from Qt. A package removes its parts from unported.cpp when it ports them.
 
-class GtkGLAPI
-{
-	_QERGtkGLTable m_gtkgl;
-public:
-	typedef _QERGtkGLTable Type;
-	STRING_CONSTANT( Name, "*" );
-
-	_QERGtkGLTable* getTable(){
-		return &m_gtkgl;
-	}
-};
-
-#include "modulesystem/singletonmodule.h"
-#include "modulesystem/moduleregistry.h"
-
-typedef SingletonModule<GtkGLAPI> GtkGLModule;
-typedef Static<GtkGLModule> StaticGtkGLModule;
-StaticRegisterModule staticRegisterGtkGL( StaticGtkGLModule::instance() );
+/// \brief Tells the user that \p name is not available yet.
+void Unported_show( const char* name );
