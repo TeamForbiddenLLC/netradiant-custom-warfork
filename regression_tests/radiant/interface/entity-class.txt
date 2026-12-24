@@ -1,0 +1,47 @@
+# class names by double click, Return and key
+window 1400 1600
+view XY 0 0 0 1.2
+command ToggleEntityInspector
+command ToggleEntityList
+click 0 0 shift
+wait 100
+press double item_warshell class
+wait 100
+command UnSelectSelection
+press item_warshell node
+wait 100
+expect classname row item_warshell
+expect origin row 0 0 144
+press item_warshell class
+key Down
+expect classname row item_warshell
+key Return
+wait 100
+command UnSelectSelection
+press light node
+wait 100
+expect classname row light
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+expect classname row worldspawn
+press Key field
+type classname
+key Return
+type func_door
+key Return
+wait 100
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+expect classname row func_door
+expect angle down
+command Undo
+command Undo
+command Undo
+command Undo
+wait 100
+command UnSelectSelection
+click -32 -32 shift
+wait 100
+expect classname row worldspawn

@@ -1593,7 +1593,7 @@ class EntityInspectorPanel final : public Panel
 			ui::cutLeft( area, ui.px( 3 ) );
 			ui.drawText( ui::cutLeft( area, keyWidth ), g_entprops_store[row.index].first, ui.theme().text );
 			ui.drawText( area, g_entprops_store[row.index].second, ui.theme().text );
-			nameForScripts( ui, g_entprops_store[row.index].first + " row", row.rect );
+			nameForScripts( ui, g_entprops_store[row.index].first + " row " + g_entprops_store[row.index].second, row.rect );
 		} );
 		if ( event.button != 0 ) {
 			std::tie( g_entityKeyEntry, g_entityValueEntry ) = g_entprops_store[event.clicked];

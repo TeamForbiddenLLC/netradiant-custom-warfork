@@ -28,6 +28,7 @@
 #include "signal/isignal.h"
 #include "preferencesystem.h"
 #include "stringio.h"
+#include "stream/stringstream.h"
 
 #include "gtkutil/idledraw.h"
 
@@ -310,6 +311,9 @@ void EntityList::buildTree( ui::Ui& ui, const ui::Rect& rect ){
 		}
 		ui::cutLeft( area, ui.px( 3 ) );
 		ui.drawText( area, node->m_name.c_str(), theme.text );
+		if ( ui.onShown ) { // for scripts
+			ui.onShown( StringStream<128>( node->m_name.c_str(), " node ", row.index, node->m_selected ? " selected" : node->m_instance.get().isSelected() ? " marked" : "" ).c_str(), area );
+		}
 	}, rowHeight, m_contentWidth );
 
 	const uint8_t mods = ui.modifiers();
@@ -428,11 +432,17 @@ void EntityList::buildFilter( ui::Ui& ui, ui::Rect rect ){
 		m_dirty = true;
 	}
 	if ( !m_filter.empty() ) {
-		mu_layout_set_next( &ui.mu(), ui::cutRight( rect, size ), 0 );
+		const ui::Rect clear = ui::cutRight( rect, size );
+		mu_layout_set_next( &ui.mu(), clear, 0 );
+		if ( ui.onShown ) { // for scripts
+			ui.onShown( "Clear filter", clear );
+		}
+		mu_push_id( &ui.mu(), "clear", 5 ); // the window has the same button
 		if ( ui::iconButton( ui, ":close", "Clear" ) ) {
 			m_filter.clear();
 			m_dirty = true;
 		}
+		mu_pop_id( &ui.mu() );
 	}
 	// has the keyboard while the mouse is over it
 	const ui::Id id = ui.id( "!filter" );
@@ -456,6 +466,9 @@ void EntityList::buildFilter( ui::Ui& ui, ui::Rect rect ){
 			}
 	}
 	const int result = ui::textFieldRaw( ui, id, rect, m_filter, {} );
+	if ( ui.onShown ) { // for scripts
+		ui.onShown( "Filter field", rect );
+	}
 	if ( result & ui::Changed ) {
 		m_dirty = true;
 	}

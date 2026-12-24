@@ -1,0 +1,73 @@
+# keys of several selected entities
+window 1400 1600
+view XY 0 0 0 1.2
+command ToggleEntityInspector
+click 0 0 shift
+click -128 -128 shift
+wait 100
+press Key field
+type targetname
+key Return
+type both
+key Return
+wait 100
+expect targetname row both
+command UnSelectSelection
+click 0 0 shift
+wait 100
+expect targetname row both
+expect classname row light
+command UnSelectSelection
+click -128 -128 shift
+wait 100
+expect targetname row both
+expect classname row info_player_deathmatch
+# an empty value deletes the key
+click 0 0 shift
+wait 100
+press targetname row
+press Delete Key
+wait 100
+expect-not targetname row
+# one step
+command Undo
+wait 100
+expect targetname row both
+press targetname row
+key Delete
+wait 100
+expect-not targetname row
+command UnSelectSelection
+click -128 -128 shift
+wait 100
+expect-not targetname row
+expect angle row 45
+# everything but classname and origin
+press Clear All
+wait 100
+expect-not angle row
+expect origin row -128 -128 32
+expect classname row info_player_deathmatch
+command Undo
+wait 100
+expect angle row 45
+# all with this value
+command UnSelectSelection
+click 0 0 shift
+click -128 -128 shift
+press Key field
+type targetname
+key Return
+type both
+key Return
+command UnSelectSelection
+click 0 0 shift
+wait 100
+expect-not info_player_deathmatch
+press targetname row
+press Select by value
+press Clear All
+command UnSelectSelection
+click -128 -128 shift
+wait 100
+expect-not targetname row

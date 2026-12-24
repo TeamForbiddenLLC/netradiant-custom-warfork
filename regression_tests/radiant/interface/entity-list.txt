@@ -1,0 +1,85 @@
+# entity list
+window 1400 1600
+view XY 0 0 0 1.2
+command ToggleEntityList
+expect map node 0
+expect info_player_deathmatch node 1
+expect light node 2
+expect worldspawn node 3
+expect-not brush node
+# selection of the list is the one of the scene
+press light node 2
+expect light node 2 selected
+press ctrl info_player_deathmatch node 1
+expect light node 2 selected
+expect info_player_deathmatch node 1 selected
+command DeleteSelection
+expect worldspawn node 1
+expect-not light node
+command Undo
+expect light node 2 marked
+command UnSelectSelection
+expect-not marked
+press info_player_deathmatch node 1
+press shift worldspawn node 3
+expect info_player_deathmatch node 1 selected
+expect light node 2 selected
+expect worldspawn node 3 selected
+key Up
+expect-not worldspawn node 3 selected
+expect light node 2 selected
+command UnSelectSelection
+wait 100
+expect-not selected
+click -128 -128 shift
+expect info_player_deathmatch node 1 marked
+# tree
+press worldspawn node 3
+key Right
+expect brush node
+key Left
+expect-not brush node
+# filter: parents of what matches stay
+press Filter field
+type LIGH
+expect map node 0
+expect light node 1
+expect-not worldspawn node
+expect-not info_player_deathmatch node
+key Escape
+expect worldspawn node 3
+expect Entity List
+type worldsp
+expect worldspawn node 1
+expect-not light node
+press Clear filter
+expect light node 2
+# from the start of the name only
+press Filter field
+type player
+expect info_player_deathmatch node 1
+press search.png
+expect-not info_player_deathmatch node
+press Filter field
+key Escape
+type info
+expect info_player_deathmatch node 1
+key Escape
+# Escape outside of the filter deselects, as in the views
+press light node 2
+expect light node 2 selected
+key Escape
+wait 100
+expect-not selected
+expect Entity List
+# names follow the class
+command ToggleEntityInspector
+click 0 0 shift
+wait 100
+press double item_warshell class
+wait 100
+expect item_warshell node
+expect-not light node
+cam expect-idle 300
+close Entity List
+expect-not item_warshell node
