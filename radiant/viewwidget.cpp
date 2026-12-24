@@ -29,6 +29,11 @@ ViewWidget::~ViewWidget(){
 	}
 }
 
+ViewWidget* ViewWidget::find( const std::string& name ){
+	const auto view = std::ranges::find_if( g_views, [&]( const ViewWidget* view ){ return view->m_name == name; } );
+	return view == g_views.end() ? nullptr : *view;
+}
+
 void ViewWidget::queueDraw(){
 	m_paint = true;
 	shell::globalShell().ui().requestRedraw();
