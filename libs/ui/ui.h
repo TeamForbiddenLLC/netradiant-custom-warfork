@@ -119,6 +119,8 @@ public:
 	}
 	/// \brief Runs \p action after the current build pass, or right after the next one.
 	void post( std::function<void()> action );
+	/// \brief Runs \p action before the other posted ones. For text that was being edited: it belongs to the state before the click that ended this.
+	void postFirst( std::function<void()> action );
 	/// \brief Called for keys, which no widget has used.
 	std::function<bool( Key key, bool down )> onKey;
 	Clipboard clipboard;

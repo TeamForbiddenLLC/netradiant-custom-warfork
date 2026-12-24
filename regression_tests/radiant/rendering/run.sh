@@ -7,6 +7,7 @@
 # A script that takes longer than TIME_LIMIT seconds (60) fails. Uses a temporary home, so your settings are neither read nor changed.
 set -eu
 editor=$(cd "$1" && pwd)
+[ -x "$editor/radiant" ] || { echo "no editor in $editor" >&2; exit 1; }
 mkdir -p "$2"; output=$(cd "$2" && pwd)
 shift 2
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +25,7 @@ count=0
 for name; do
 	if [ -z "${WARFORK_DATA:-}" ] && grep -q "^# needs WARFORK_DATA" "$SCRIPTS/$name.txt"; then touch "$work/$name.skipped"; continue; fi
 	mkdir -p "$output/$name" "$work/$name"
-	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" perl -e 'alarm shift; exec @ARGV' "${TIME_LIMIT:-60}" ./radiant \
+	( cd "$editor" && HOME="$work/$name" RADIANT_SCRIPT_OUTPUT="$output/$name" perl -e 'alarm shift; exec @ARGV or die' "${TIME_LIMIT:-60}" ./radiant \
 		-global-gamefile warfork.game -warfork.game-EnginePath "$work/engine/" ${RADIANT_ARGS:-} \
 		-script "$SCRIPTS/$name.txt" "$work/engine/basewf/maps/reference.map" > "$output/$name/log.txt" 2>&1 && touch "$work/$name.ok" ) &
 	count=$((count + 1))

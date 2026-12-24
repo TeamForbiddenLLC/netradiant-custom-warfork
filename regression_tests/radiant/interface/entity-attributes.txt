@@ -1,0 +1,67 @@
+# attributes of one entity
+window 1400 1600
+view XY 0 0 0 1.2
+command ToggleEntityInspector
+click 0 0 shift
+wait 100
+expect classname row light
+expect light row 300
+# Return applies, characters that would break the map are left out
+press light field
+type 4"50
+key Return
+expect light row 450
+# Tab applies and goes on
+press radius field
+type 12
+key Tab
+type 7
+expect radius row 12
+expect-not softness row
+key Return
+expect softness row 7
+# Escape doesn't apply
+press radius field
+type 99
+key Escape
+expect radius row 12
+expect-not radius row 99
+# a click in a view applies to the entity that was selected
+press radius field
+type 55
+click 0 0 shift
+wait 100
+expect-not radius row
+click 0 0 shift
+wait 100
+expect radius row 55
+# so does another page
+press radius field
+type 66
+press Layers
+command UnSelectSelection
+press Entities
+click 0 0 shift
+wait 100
+expect radius row 66
+# buttons
+press dir down
+expect dir row -2
+press dir yaw
+expect dir row 0
+press angles field 1
+type 361.5
+key Return
+expect angles row 0 1.5 0
+command Undo
+wait 100
+expect-not angles row
+# spawnflags
+press start_off
+expect spawnflags row 64
+press start_off
+expect-not spawnflags row
+# nothing is drawn if nothing changes
+press light row
+wait 1000
+cam expect-idle 300

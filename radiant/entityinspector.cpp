@@ -29,28 +29,11 @@
 #include "iselection.h"
 #include "iundo.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
-
-#include <gtkutil/guisettings.h>
-#include <QSplitter>
-#include <QTreeWidget>
-#include <QHeaderView>
-#include <QPlainTextEdit>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QGridLayout>
-#include <QScrollArea>
-#include <QCheckBox>
-#include "gtkutil/lineedit.h"
-#include <QLabel>
-#include <QFont>
-#include <QPushButton>
-#include <QToolButton>
-#include <QKeyEvent>
-#include <QButtonGroup>
-#include <QToolTip>
-#include "gtkutil/combobox.h"
+#include <string>
+#include <vector>
 
 #include "os/path.h"
 #include "eclasslib.h"
@@ -60,13 +43,12 @@
 #include "stream/stringstream.h"
 #include "moduleobserver.h"
 #include "stringio.h"
+#include "preferencesystem.h"
 
 #include "gtkutil/accelerator.h"
-#include "gtkutil/dialog.h"
 #include "gtkutil/filechooser.h"
-#include "gtkutil/nonmodal.h"
-#include "gtkutil/entry.h"
-#include "gtkutil/image.h"
+#include "gtkutil/idledraw.h"
+#include "ui/utf8.h"
 
 #include "qe3.h"
 #include "gtkmisc.h"
@@ -74,6 +56,7 @@
 #include "mainframe.h"
 #include "textureentry.h"
 #include "groupdialog.h"
+#include "camwindow.h"
 
 #include "select.h"
 
@@ -129,39 +112,215 @@ void Scene_EntitySetKeyValue_Selected_Undoable( const char* key, const char* val
 }
 
 
-class KeyValueValidator : public QValidator
-{
-	QWidget *m_parent;
-public:
-	KeyValueValidator( QWidget *parent ) : QValidator( parent ), m_parent( parent ){
-	}
-	QValidator::State validate( QString& input, int &pos ) const override {
-		auto it = std::remove_if( input.begin(), input.end(), []( QChar c ){
-			return strchr( "\n\r\"", c.toLatin1() ) != nullptr;
-		} );
-		if( it != input.end() ){
-			input.chop( std::distance( it, input.end() ) );
-			QToolTip::showText( m_parent->mapToGlobal( m_parent->rect().bottomLeft() ), "No newlines & quotes are allowed in entity key values.", m_parent );
-		}
-		return QValidator::State::Acceptable;
-	}
-};
+// interface helpers
 
-class KeyNameValidator : public QValidator
-{
-	QWidget *m_parent;
-public:
-	KeyNameValidator( QWidget *parent ) : QValidator( parent ), m_parent( parent ){
-	}
-	QValidator::State validate( QString& input, int &pos ) const override {
-		auto it = std::remove_if( input.begin(), input.end(), []( QChar c ){
-			return strchr( " \n\r\t\v\"", c.toLatin1() ) != nullptr;
-		} );
-		if( it != input.end() ){
-			input.chop( std::distance( it, input.end() ) );
-			QToolTip::showText( m_parent->mapToGlobal( m_parent->rect().bottomLeft() ), "No spaces, newlines, tabs, quotes are allowed in entity key names.", m_parent );
+static ui::Ui& globalUi(){
+	return shell::globalShell().ui();
+}
+static void place( ui::Ui& ui, const ui::Rect& rect ){
+	mu_layout_set_next( &ui.mu(), rect, 0 );
+}
+static bool mouseOver( ui::Ui& ui, const ui::Rect& rect ){
+	return mu_mouse_over( &ui.mu(), rect );
+}
+/// \brief Makes something without a text known to scripts.
+static void nameForScripts( ui::Ui& ui, const std::string& name, ui::Rect rect ){
+	if ( ui.onShown ) {
+		mu_push_clip_rect( &ui.mu(), rect );
+		rect = mu_get_clip_rect( &ui.mu() );
+		mu_pop_clip_rect( &ui.mu() );
+		if ( rect.w > 0 && rect.h > 0 ) {
+			ui.onShown( name, rect );
 		}
-		return QValidator::State::Acceptable;
+	}
+}
+static void drawBold( ui::Ui& ui, const ui::Rect& rect, std::string_view text, int align = 0 ){
+	ui.drawText( rect, text, ui.theme().text, align );
+	ui.drawText( { rect.x + 1, rect.y, rect.w, rect.h }, text, ui.theme().text, align );
+}
+
+/// \brief Length of the first line, if \p text is wrapped between words. A space at the end belongs to the line.
+static size_t wrappedLength( ui::Font& font, std::string_view text, int width ){
+	if ( font.width( text ) <= width ) {
+		return text.size();
+	}
+	size_t end = font.indexAt( text, width );
+	while ( end > 0 && font.width( text.substr( 0, end ) ) > width )
+		end = ui::utf8::previousIndex( text, end );
+	if ( end < text.size() && text[end] == ' ' ) {
+		return end + 1;
+	}
+	const size_t space = text.substr( 0, end ).rfind( ' ' );
+	return space != std::string_view::npos ? space + 1 : std::max( end, ui::utf8::nextIndex( text, 0 ) );
+}
+
+static std::string wrapped( ui::Ui& ui, std::string_view text ){
+	std::string result;
+	while ( !text.empty() )
+	{
+		const size_t end = std::min( text.find( '\n' ), text.size() );
+		for ( std::string_view line = text.substr( 0, end ); !line.empty(); )
+		{
+			const size_t length = wrappedLength( ui.font(), line, ui.px( 420 ) );
+			result.append( line.substr( 0, length ) ) += '\n';
+			line.remove_prefix( length );
+		}
+		text.remove_prefix( std::min( end + 1, text.size() ) );
+	}
+	if ( !result.empty() ) {
+		result.pop_back();
+	}
+	return result;
+}
+
+/// \brief What must not be typed into a field.
+struct Validator
+{
+	const char* characters;
+	const char* message;
+};
+constexpr Validator c_keyValueValidator{ "\n\r\"", "No newlines & quotes are allowed in entity key values." };
+constexpr Validator c_keyNameValidator{ " \n\r\t\v\"", "No spaces, newlines, tabs, quotes are allowed in entity key names." };
+
+/// \brief Text field, which leaves the keys it doesn't use to the shortcuts. This includes undo and redo:
+/// it's more useful to have working undo of editor.
+/// \return bits of ui::Result
+static int lineEdit( ui::Ui& ui, ui::Id id, const ui::Rect& rect, std::string& text, const Validator* validator, const ui::FieldOptions& options = {} ){
+	static ui::Id s_rejected; // field that shows the message of its validator
+	const auto activate = [&]( ui::Event& event ){
+		event.consumed = true;
+		ui.post( [key = event.key]{ GlobalShortcuts_activate( key ); } );
+	};
+	const auto forbidden = [validator]( char c ){
+		return strchr( validator->characters, c ) != nullptr;
+	};
+	bool rejected = false;
+	if ( ui.mu().focus == id && ui.field.id == id ) {
+		for ( ui::Event& event : ui.events() )
+			if ( event.consumed ) {
+				continue;
+			}
+			else if ( event.type == ui::Event::Text && validator != nullptr ) {
+				rejected |= std::erase_if( event.text, forbidden ) != 0;
+			}
+			else if ( event.type == ui::Event::KeyDown && ( event.key.mods & ui::ModCtrl ) && ( event.key.code == 'Z' || event.key.code == 'Y' ) ) {
+				activate( event );
+			}
+	}
+	const int result = ui::textFieldRaw( ui, id, rect, text, options );
+	if ( ui.field.id == id ) {
+		for ( ui::Event& event : ui.events() )
+			if ( !event.consumed && event.type == ui::Event::KeyDown ) {
+				if ( event.key.code == ui::KeyPageUp || event.key.code == ui::KeyPageDown ) {
+					event.consumed = true;
+				}
+				else{
+					activate( event );
+				}
+			}
+	}
+	if ( ( result & ui::Changed ) && validator != nullptr ) {
+		rejected |= std::erase_if( text, forbidden ) != 0; // pasted
+	}
+	if ( rejected ) {
+		s_rejected = id;
+	}
+	else if ( s_rejected == id && ( ( result & ui::Changed ) || ui.field.id != id ) ) {
+		s_rejected = 0;
+	}
+	if ( s_rejected == id && validator != nullptr ) {
+		ui.tooltip( validator->message );
+	}
+	return result;
+}
+
+/// \brief Runs a callback of an attribute after the build pass, unless the attributes were replaced in between.
+static unsigned g_attributesSerial;
+static bool g_updatingAfterApply;
+static void EntityInspector_updateAfterApply();
+static void postForAttribute( ui::Ui& ui, const Callback<void()>& callback, bool first = false ){
+	const auto action = [callback, first, serial = g_attributesSerial]{
+		if ( serial == g_attributesSerial ) {
+			callback();
+			if ( first ) { // now, as the next field may be used already
+				EntityInspector_updateAfterApply();
+			}
+		}
+	};
+	first ? ui.postFirst( action ) : ui.post( action );
+}
+
+/// \brief Text field that applies its text when it is left, and restores it with Escape.
+class NonModalEntry
+{
+	std::string m_text;
+	bool m_editing{};
+	const Validator* m_validator;
+	Callback<void()> m_apply;
+	Callback<void()> m_cancel;
+public:
+	NonModalEntry( const Callback<void()>& apply, const Callback<void()>& cancel, const Validator* validator = nullptr )
+		: m_validator( validator ), m_apply( apply ), m_cancel( cancel ){
+	}
+	const char* text() const {
+		return m_text.c_str();
+	}
+	void setText( const char* text ){
+		if ( m_editing && g_updatingAfterApply ) { // the update is for another field, which was left for this one
+			return;
+		}
+		m_text = text;
+		m_editing = false; // else the shown value of one entity would be applied to all
+	}
+	void setFloat( float f ){
+		char buf[32];
+		snprintf( buf, sizeof( buf ), "%g", f );
+		setText( buf );
+	}
+	double getFloat() const {
+		return atof( text() );
+	}
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect, const ui::FieldOptions& options = {} ){
+		const ui::Id id = ui.id( name );
+		const bool escape = ui.field.id == id && ui.mu().focus == id && std::ranges::any_of( ui.events(), []( const ui::Event& event ){
+			return !event.consumed && event.type == ui::Event::KeyDown && event.key.code == ui::KeyEscape;
+		} );
+		const bool active = ui.field.id == id;
+		const std::string before = m_text;
+		const int result = lineEdit( ui, id, rect, m_text, m_validator, options );
+		if ( !active && ui.field.id == id ) {
+			ui.field.edit.selectAll(); // also by a click
+			ui.field.dragging = false;
+			// it may have got the focus by Tab
+			mu_Container& container = *mu_get_current_container( &ui.mu() );
+			const int above = container.body.y - rect.y, below = rect.y + rect.h - container.body.y - container.body.h;
+			if ( above > 0 || below > 0 ) {
+				container.scroll.y = std::max( 0, container.scroll.y + ( above > 0 ? -above : below ) );
+				ui.requestRedraw();
+			}
+		}
+		if ( escape ) {
+			m_editing = false;
+			postForAttribute( ui, m_cancel );
+			return;
+		}
+		// on Enter m_apply() is always wanted, since not every selected instance necessarily has shown property applied
+		m_editing |= ( result & ( ui::Changed | ui::Submitted ) ) != 0;
+		if ( result & ui::Finished ) {
+			if ( std::exchange( m_editing, false ) ) {
+				postForAttribute( ui, m_apply, true );
+			}
+			else{
+				m_text = before; // the field may bring text of a time when other attributes were shown
+			}
+		}
+	}
+	/// \return true if the button at the end of the field was pressed
+	bool buildWithButton( ui::Ui& ui, const char* name, ui::Rect rect ){
+		place( ui, ui::cutRight( rect, rect.h ) );
+		const bool pressed = ui::iconButton( ui, "ellipsis.png", "" );
+		build( ui, name, rect );
+		return pressed;
 	}
 };
 
@@ -169,26 +328,20 @@ public:
 class EntityAttribute
 {
 public:
-	virtual QWidget* getWidget() const = 0;
+	/// \param name key, for scripts
+	virtual void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) = 0;
 	virtual void update() = 0;
 	virtual void release() = 0;
 };
 
 class SeparatorAttribute final : public EntityAttribute
 {
-	QLabel* m_label;
+	const std::string m_text;
 public:
-	SeparatorAttribute( const char* text ) :
-		m_label( new QLabel( text ) )
-	{
-		QFont font = m_label->font();
-		font.setBold( true );
-		m_label->setFont( font );
-		m_label->setAlignment( Qt::AlignmentFlag::AlignHCenter );
-		m_label->setStyleSheet( "padding-top: 6px; padding-bottom: 3px;" );
+	SeparatorAttribute( const char* text ) : m_text( text ){
 	}
-	QWidget* getWidget() const override {
-		return m_label;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		drawBold( ui, rect, m_text, MU_OPT_ALIGNCENTER );
 	}
 	void update() override {
 	}
@@ -200,53 +353,57 @@ public:
 class BooleanAttribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	QCheckBox* m_check;
+	bool m_checked{};
 public:
 	BooleanAttribute( const char* key ) :
-		m_key( key ),
-		m_check( new QCheckBox )
+		m_key( key )
 	{
-		QObject::connect( m_check, &QAbstractButton::clicked, [this](){ apply(); } );
 		update();
 	}
-	QWidget* getWidget() const override {
-		return m_check;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		place( ui, { rect.x, rect.y, rect.h, rect.h } );
+		if ( ui::checkbox( ui, "", m_checked ) ) {
+			postForAttribute( ui, ApplyCaller( *this ) );
+		}
+		nameForScripts( ui, StringStream<64>( name, " check" ).c_str(), { rect.x, rect.y, rect.h, rect.h } );
 	}
 	void release() override {
 		delete this;
 	}
 	void apply(){
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_check->isChecked() ? "1" : "" );
+		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_checked ? "1" : "" );
 	}
 	typedef MemberCaller<BooleanAttribute, void(), &BooleanAttribute::apply> ApplyCaller;
 
 	void update() override {
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
-		m_check->setChecked( atoi( value ) != 0 ); // atoi( empty ) is also 0
+		m_checked = atoi( value ) != 0; // atoi( empty ) is also 0
 	}
-	typedef MemberCaller<BooleanAttribute, void(), &BooleanAttribute::update> UpdateCaller;
 };
 
 class EditorHideColorAttribute final : public EntityAttribute
 {
-	QCheckBox* m_check;
+	bool m_checked{};
 public:
-	EditorHideColorAttribute() :
-		m_check( new QCheckBox ){
-		QObject::connect( m_check, &QAbstractButton::clicked, [this](){ apply(); } );
+	EditorHideColorAttribute(){
 		update();
 	}
-	QWidget* getWidget() const override {
-		return m_check;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		place( ui, { rect.x, rect.y, rect.h, rect.h } );
+		if ( ui::checkbox( ui, "", m_checked ) ) {
+			postForAttribute( ui, ApplyCaller( *this ) );
+		}
+		nameForScripts( ui, StringStream<64>( name, " check" ).c_str(), { rect.x, rect.y, rect.h, rect.h } );
 	}
 	void release() override {
 		delete this;
 	}
 	void apply(){
-		Scene_EntitySetEditorHideColor_Selected( m_check->isChecked() );
+		Scene_EntitySetEditorHideColor_Selected( m_checked );
 	}
+	typedef MemberCaller<EditorHideColorAttribute, void(), &EditorHideColorAttribute::apply> ApplyCaller;
 	void update() override {
-		m_check->setChecked( SelectedEntity_getEditorHideColor() );
+		m_checked = SelectedEntity_getEditorHideColor();
 	}
 };
 
@@ -254,132 +411,122 @@ public:
 class StringAttribute : public EntityAttribute
 {
 	const CopiedString m_key;
-	NonModalEntry *m_entry;
+protected:
+	NonModalEntry m_entry;
+	virtual ui::FieldOptions options() const {
+		return {};
+	}
 public:
 	StringAttribute( const char* key ) :
 		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ){
-		m_entry->setValidator( new KeyValueValidator( m_entry ) );
+		m_entry( ApplyCaller( *this ), UpdateCaller( *this ), &c_keyValueValidator ){
 	}
 	virtual ~StringAttribute() = default;
-	QWidget* getWidget() const override {
-		return m_entry;
-	}
-	QLineEdit* getEntry() const {
-		return m_entry;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		m_entry.build( ui, "!entry", rect, options() );
+		nameForScripts( ui, StringStream<64>( name, " field" ).c_str(), rect );
 	}
 
 	void release() override {
 		delete this;
 	}
 	void apply(){
-		const auto value = m_entry->text().toLatin1();
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), value.constData() );
+		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_entry.text() );
 	}
 	typedef MemberCaller<StringAttribute, void(), &StringAttribute::apply> ApplyCaller;
 
 	void update() override {
-		m_entry->setText( SelectedEntity_getValueForKey( m_key.c_str() ) );
+		m_entry.setText( SelectedEntity_getValueForKey( m_key.c_str() ) );
 	}
 	typedef MemberCaller<StringAttribute, void(), &StringAttribute::update> UpdateCaller;
 };
 
-class ShaderAttribute : public StringAttribute
+class ShaderAttribute final : public StringAttribute
 {
+	ui::FieldOptions options() const override {
+		return { .suggestions = GlobalShaderEntryCompletion::instance().suggestions() };
+	}
 public:
 	ShaderAttribute( const char* key ) : StringAttribute( key ){
-		GlobalShaderEntryCompletion::instance().connect( StringAttribute::getEntry() );
 	}
 };
 
-class TextureAttribute : public StringAttribute
+class TextureAttribute final : public StringAttribute
 {
+	ui::FieldOptions options() const override {
+		if( string_empty( GlobalRadiant().getGameDescriptionKeyValue( "show_wads" ) ) )
+			return { .suggestions = GlobalAllShadersEntryCompletion::instance().suggestions() };	// with textures/
+		else
+			return { .suggestions = GlobalTextureEntryCompletion::instance().suggestions() };	// w/o
+	}
 public:
 	TextureAttribute( const char* key ) : StringAttribute( key ){
-		if( string_empty( GlobalRadiant().getGameDescriptionKeyValue( "show_wads" ) ) )
-			GlobalAllShadersEntryCompletion::instance().connect( StringAttribute::getEntry() );	// with textures/
-		else
-			GlobalTextureEntryCompletion::instance().connect( StringAttribute::getEntry() );	// w/o
 	}
 };
 
-
-class ColorAttribute final : public EntityAttribute
+/// \brief Text with a button for a dialog.
+class BrowseAttribute : public StringAttribute
 {
-	const CopiedString m_key;
-	NonModalEntry *m_entry;
-public:
-	ColorAttribute( const char* key ) :
-		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ){
-		m_entry->setValidator( new KeyValueValidator( m_entry ) );
-		auto *button = m_entry->addAction( new_local_icon( "ellipsis.png" ), QLineEdit::ActionPosition::TrailingPosition );
-		QObject::connect( button, &QAction::triggered, [this](){ browse(); } );
-	}
-	void release() override {
-		delete this;
-	}
-	QWidget* getWidget() const override {
-		return m_entry;
-	}
-	void apply(){
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_entry->text().toLatin1().constData() );
-	}
-	typedef MemberCaller<ColorAttribute, void(), &ColorAttribute::apply> ApplyCaller;
-	void update() override {
-		m_entry->setText( SelectedEntity_getValueForKey( m_key.c_str() ) );
-	}
-	typedef MemberCaller<ColorAttribute, void(), &ColorAttribute::update> UpdateCaller;
-	void browse(){
-		Vector3 color( 1, 1, 1 );
-		string_parse_colour( m_entry->text().toLatin1().constData(), color );
-		if( color_dialog( m_entry->window(), color ) ){
-			char buffer[64];
-			sprintf( buffer, "%g %g %g", color[0], color[1], color[2] );
-			m_entry->setText( buffer );
+	/// \brief Shows the dialog.
+	/// \return false if it was cancelled
+	virtual bool browse( std::string& value ) = 0;
+	void browseAndApply(){
+		std::string value = m_entry.text();
+		const unsigned serial = g_attributesSerial;
+		if ( browse( value ) && serial == g_attributesSerial ) {
+			m_entry.setText( value.c_str() );
 			apply();
 		}
 	}
+	typedef MemberCaller<BrowseAttribute, void(), &BrowseAttribute::browseAndApply> BrowseCaller;
+public:
+	BrowseAttribute( const char* key ) : StringAttribute( key ){
+	}
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		if ( m_entry.buildWithButton( ui, "!entry", rect ) ) {
+			postForAttribute( ui, BrowseCaller( *this ) );
+		}
+		nameForScripts( ui, StringStream<64>( name, " field" ).c_str(), { rect.x, rect.y, rect.w - rect.h, rect.h } );
+		nameForScripts( ui, StringStream<64>( name, " browse" ).c_str(), { rect.x + rect.w - rect.h, rect.y, rect.h, rect.h } );
+	}
+};
+
+class ColorAttribute final : public BrowseAttribute
+{
+	bool browse( std::string& value ) override {
+		Vector3 color( 1, 1, 1 );
+		string_parse_colour( value.c_str(), color );
+		if( color_dialog( color ) ){
+			char buffer[64];
+			snprintf( buffer, sizeof( buffer ), "%g %g %g", color[0], color[1], color[2] );
+			value = buffer;
+			return true;
+		}
+		return false;
+	}
+public:
+	ColorAttribute( const char* key ) : BrowseAttribute( key ){
+	}
 };
 
 
-class ModelAttribute final : public EntityAttribute
+class ModelAttribute final : public BrowseAttribute
 {
-	const CopiedString m_key;
-	NonModalEntry *m_entry;
-public:
-	ModelAttribute( const char* key ) :
-		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ){
-		m_entry->setValidator( new KeyValueValidator( m_entry ) );
-		auto *button = m_entry->addAction( new_local_icon( "ellipsis.png" ), QLineEdit::ActionPosition::TrailingPosition );
-		QObject::connect( button, &QAction::triggered, [this](){ browse(); } );
-	}
-	void release() override {
-		delete this;
-	}
-	QWidget* getWidget() const override {
-		return m_entry;
-	}
-	void apply(){
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_entry->text().toLatin1().constData() );
-	}
-	typedef MemberCaller<ModelAttribute, void(), &ModelAttribute::apply> ApplyCaller;
-	void update() override {
-		m_entry->setText( SelectedEntity_getValueForKey( m_key.c_str() ) );
-	}
-	typedef MemberCaller<ModelAttribute, void(), &ModelAttribute::update> UpdateCaller;
-	void browse(){
-		const char *filename = misc_model_dialog( m_entry->window(), m_entry->text().toLatin1().constData() );
+	bool browse( std::string& value ) override {
+		const char *filename = misc_model_dialog( value.c_str() );
 
 		if ( filename != 0 ) {
-			m_entry->setText( filename );
-			apply();
+			value = filename;
+			return true;
 		}
+		return false;
+	}
+public:
+	ModelAttribute( const char* key ) : BrowseAttribute( key ){
 	}
 };
 
-const char* browse_sound( QWidget* parent, const char* filepath ){
+const char* browse_sound( const char* filepath ){
 	StringOutputStream buffer( 256 );
 
 	if( !string_empty( filepath ) ){
@@ -396,7 +543,7 @@ const char* browse_sound( QWidget* parent, const char* filepath ){
 		}
 	}
 
-	const char* filename = file_dialog( parent, true, "Open Sound File", buffer, "sound" );
+	const char* filename = file_dialog( true, "Open Sound File", buffer, "sound" );
 	if ( filename != 0 ) {
 		const char* relative = path_make_relative( filename, GlobalFileSystem().findRoot( filename ) );
 		if ( relative == filename ) {
@@ -407,39 +554,19 @@ const char* browse_sound( QWidget* parent, const char* filepath ){
 	return filename;
 }
 
-class SoundAttribute final : public EntityAttribute
+class SoundAttribute final : public BrowseAttribute
 {
-	const CopiedString m_key;
-	NonModalEntry *m_entry;
-public:
-	SoundAttribute( const char* key ) :
-		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ){
-		m_entry->setValidator( new KeyValueValidator( m_entry ) );
-		auto *button = m_entry->addAction( new_local_icon( "ellipsis.png" ), QLineEdit::ActionPosition::TrailingPosition );
-		QObject::connect( button, &QAction::triggered, [this](){ browse(); } );
-	}
-	void release() override {
-		delete this;
-	}
-	QWidget* getWidget() const override {
-		return m_entry;
-	}
-	void apply(){
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_entry->text().toLatin1().constData() );
-	}
-	typedef MemberCaller<SoundAttribute, void(), &SoundAttribute::apply> ApplyCaller;
-	void update() override {
-		m_entry->setText( SelectedEntity_getValueForKey( m_key.c_str() ) );
-	}
-	typedef MemberCaller<SoundAttribute, void(), &SoundAttribute::update> UpdateCaller;
-	void browse(){
-		const char *filename = browse_sound( m_entry->window(), m_entry->text().toLatin1().constData() );
+	bool browse( std::string& value ) override {
+		const char *filename = browse_sound( value.c_str() );
 
 		if ( filename != 0 ) {
-			m_entry->setText( filename );
-			apply();
+			value = filename;
+			return true;
 		}
+		return false;
+	}
+public:
+	SoundAttribute( const char* key ) : BrowseAttribute( key ){
 	}
 };
 
@@ -447,53 +574,43 @@ public:
 inline double angle_normalised( double angle ){
 	return float_mod( angle, 360.0 );
 }
-#include "camwindow.h"
-class CamAnglesButton
-{
-	typedef Callback<void(const Vector3&)> ApplyCallback;
-	ApplyCallback m_apply;
-public:
-	QPushButton* m_button;
-	CamAnglesButton( const ApplyCallback& apply ) : m_apply( apply ), m_button( new QPushButton( "<-cam" ) ){
-		QObject::connect( m_button, &QAbstractButton::clicked, [this](){
-			Vector3 angles( Camera_getAngles( *g_pParentWnd->GetCamWnd() ) );
-			if( !string_equal( GlobalRadiant().getRequiredGameDescriptionKeyValue( "entities" ), "quake" ) ) /* stupid quake bug */
-				angles[0] = -angles[0];
-			m_apply( angles );
-		} );
-	}
-};
 
-inline QWidget *new_container_widget(){
-	auto *w = new QWidget;
-	auto *l = new QHBoxLayout( w );
-	l->setContentsMargins( 0, 0, 0, 0 );
-	return w;
+static Vector3 camera_angles_for_entity(){
+	Vector3 angles( Camera_getAngles( *g_pParentWnd->GetCamWnd() ) );
+	if( !string_equal( GlobalRadiant().getRequiredGameDescriptionKeyValue( "entities" ), "quake" ) ) /* stupid quake bug */
+		angles[0] = -angles[0];
+	return angles;
+}
+
+/// \brief Cuts the button off \p rect.
+static bool camAnglesButton( ui::Ui& ui, ui::Rect& rect ){
+	place( ui, ui::cutRight( rect, ui.font().width( "<-cam" ) + ui.px( 16 ) ) );
+	ui::cutRight( rect, ui.px( 4 ) );
+	return ui::button( ui, "<-cam" );
 }
 
 class AngleAttribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	NonModalEntry* m_entry;
-	CamAnglesButton m_butt;
-	QWidget *m_hbox;
+	NonModalEntry m_entry;
 public:
 	AngleAttribute( const char* key ) :
 		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ),
-		m_butt( ApplyVecCaller( *this ) ),
-		m_hbox( new_container_widget() ){
-		m_hbox->layout()->addWidget( m_entry );
-		m_hbox->layout()->addWidget( m_butt.m_button );
+		m_entry( ApplyCaller( *this ), UpdateCaller( *this ) ){
 	}
 	void release() override {
 		delete this;
 	}
-	QWidget* getWidget() const override {
-		return m_hbox;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		ui::Rect area = rect;
+		if ( camAnglesButton( ui, area ) ) {
+			postForAttribute( ui, ApplyCamCaller( *this ) );
+		}
+		m_entry.build( ui, "!entry", area );
+		nameForScripts( ui, StringStream<64>( name, " field" ).c_str(), area );
 	}
 	void apply(){
-		const auto angle = StringStream<32>( angle_normalised( entry_get_float( m_entry ) ) );
+		const auto angle = StringStream<32>( angle_normalised( m_entry.getFloat() ) );
 		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), angle );
 	}
 	typedef MemberCaller<AngleAttribute, void(), &AngleAttribute::apply> ApplyCaller;
@@ -502,242 +619,205 @@ public:
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
 		if ( !string_empty( value ) ) {
 			const auto angle = StringStream<32>( angle_normalised( atof( value ) ) );
-			m_entry->setText( angle.c_str() );
+			m_entry.setText( angle.c_str() );
 		}
 		else
 		{
-			m_entry->setText( "0" );
+			m_entry.setText( "0" );
 		}
 	}
 	typedef MemberCaller<AngleAttribute, void(), &AngleAttribute::update> UpdateCaller;
 
-	void apply( const Vector3& angles ){
-		entry_set_float( m_entry, angles[1] );
+	void applyCam(){
+		m_entry.setFloat( camera_angles_for_entity()[1] );
 		apply();
 	}
-	typedef MemberCaller<AngleAttribute, void(const Vector3&), &AngleAttribute::apply> ApplyVecCaller;
+	typedef MemberCaller<AngleAttribute, void(), &AngleAttribute::applyCam> ApplyCamCaller;
 };
 
 class DirectionAttribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	NonModalEntry* m_entry;
-	RadioHBox m_radio;
-	CamAnglesButton m_butt;
-	QWidget* m_hbox;
+	NonModalEntry m_entry;
+	bool m_entryEnabled = true;
+	int m_radio = 2;
 	static constexpr const char *const buttons[] = { "up", "down", "yaw" };
 public:
 	DirectionAttribute( const char* key ) :
 		m_key( key ),
-		m_entry( new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) ),
-		m_radio( RadioHBox_new( StringArrayRange( buttons ) ) ),
-		m_butt( ApplyVecCaller( *this ) ),
-		m_hbox( new_container_widget() ){
-		static_cast<QHBoxLayout*>( m_hbox->layout() )->addLayout( m_radio.m_hbox );
-		m_hbox->layout()->addWidget( m_entry );
-		m_hbox->layout()->addWidget( m_butt.m_button );
-		QObject::connect( m_radio.m_radio, &QButtonGroup::idClicked, ApplyRadioCaller( *this ) );
+		m_entry( ApplyCaller( *this ), UpdateCaller( *this ) ){
 	}
 	void release() override {
 		delete this;
 	}
-	QWidget* getWidget() const override {
-		return m_hbox;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		ui::Rect area = rect;
+		if ( camAnglesButton( ui, area ) ) {
+			postForAttribute( ui, ApplyCamCaller( *this ) );
+		}
+		for ( int i = 0; i < 3; ++i )
+		{
+			const ui::Rect button = ui::cutLeft( area, ui.font().width( buttons[i] ) + ui.px( 32 ) );
+			place( ui, button );
+			ui::radio( ui, buttons[i], m_radio, i );
+			nameForScripts( ui, StringStream<64>( name, ' ', buttons[i] ).c_str(), button );
+			if ( ui.pressed( ui.id( buttons[i] ) ) ) { // also if it was active: other selected entities may differ
+				postForAttribute( ui, ApplyRadioCaller( *this ) );
+			}
+		}
+		m_entry.build( ui, "!entry", area, { .enabled = m_entryEnabled } );
+		nameForScripts( ui, StringStream<64>( name, " field" ).c_str(), area );
 	}
 	void apply(){
-		const auto angle = StringStream<32>( angle_normalised( entry_get_float( m_entry ) ) );
+		const auto angle = StringStream<32>( angle_normalised( m_entry.getFloat() ) );
 		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), angle );
 	}
 	typedef MemberCaller<DirectionAttribute, void(), &DirectionAttribute::apply> ApplyCaller;
 
 	void update() override {
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
+		m_entryEnabled = true;
 		if ( !string_empty( value ) ) {
 			const float f = atof( value );
 			if ( f == -1 ) {
-				m_entry->setEnabled( false );
-				m_radio.m_radio->button( 0 )->setChecked( true );
-				m_entry->clear();
+				m_entryEnabled = false;
+				m_radio = 0;
+				m_entry.setText( "" );
 			}
 			else if ( f == -2 ) {
-				m_entry->setEnabled( false );
-				m_radio.m_radio->button( 1 )->setChecked( true );
-				m_entry->clear();
+				m_entryEnabled = false;
+				m_radio = 1;
+				m_entry.setText( "" );
 			}
 			else
 			{
-				m_entry->setEnabled( true );
-				m_radio.m_radio->button( 2 )->setChecked( true );
+				m_radio = 2;
 				const auto angle = StringStream<32>( angle_normalised( f ) );
-				m_entry->setText( angle.c_str() );
+				m_entry.setText( angle.c_str() );
 			}
 		}
 		else
 		{
-			m_radio.m_radio->button( 2 )->setChecked( true );
-			m_entry->setText( "0" );
+			m_radio = 2;
+			m_entry.setText( "0" );
 		}
 	}
 	typedef MemberCaller<DirectionAttribute, void(), &DirectionAttribute::update> UpdateCaller;
 
-	void applyRadio( int id ){
-		if ( id == 0 ) {
+	void applyRadio(){
+		if ( m_radio == 0 ) {
 			Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), "-1" );
 		}
-		else if ( id == 1 ) {
+		else if ( m_radio == 1 ) {
 			Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), "-2" );
 		}
-		else if ( id == 2 ) {
+		else if ( m_radio == 2 ) {
 			apply();
 		}
 	}
-	typedef MemberCaller<DirectionAttribute, void(int), &DirectionAttribute::applyRadio> ApplyRadioCaller;
+	typedef MemberCaller<DirectionAttribute, void(), &DirectionAttribute::applyRadio> ApplyRadioCaller;
 
-	void apply( const Vector3& angles ){
-		entry_set_float( m_entry, angles[1] );
+	void applyCam(){
+		m_entry.setFloat( camera_angles_for_entity()[1] );
 		apply();
 	}
-	typedef MemberCaller<DirectionAttribute, void(const Vector3&), &DirectionAttribute::apply> ApplyVecCaller;
+	typedef MemberCaller<DirectionAttribute, void(), &DirectionAttribute::applyCam> ApplyCamCaller;
 };
 
 
-class AnglesEntry
-{
-public:
-	QLineEdit* m_roll;
-	QLineEdit* m_pitch;
-	QLineEdit* m_yaw;
-	AnglesEntry() : m_roll( 0 ), m_pitch( 0 ), m_yaw( 0 ){
+/// \brief Three fields side by side.
+static void buildEntries( ui::Ui& ui, const char* name, NonModalEntry ( &entries )[3], ui::Rect rect ){
+	constexpr const char* names[] = { "!0", "!1", "!2" };
+	const int gap = ui.px( 4 );
+	const int width = ( rect.w - gap * 2 ) / 3;
+	for ( int i = 0; i < 3; ++i )
+	{
+		const ui::Rect place = i == 2 ? rect : ui::cutLeft( rect, width );
+		ui::cutLeft( rect, gap );
+		entries[i].build( ui, names[i], place );
+		nameForScripts( ui, StringStream<64>( name, " field ", i ).c_str(), place );
 	}
-};
+}
 
 class AnglesAttribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	AnglesEntry m_angles;
-	CamAnglesButton m_butt;
-	QWidget* m_hbox;
+	NonModalEntry m_angles[3]; // pitch, yaw, roll
 public:
 	AnglesAttribute( const char* key ) :
 		m_key( key ),
-		m_butt( ApplyVecCaller( *this ) ),
-		m_hbox( new_container_widget() ){
-		m_hbox->layout()->addWidget( m_angles.m_pitch = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
-		m_hbox->layout()->addWidget( m_angles.m_yaw = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
-		m_hbox->layout()->addWidget( m_angles.m_roll = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
-		m_hbox->layout()->addWidget( m_butt.m_button );
+		m_angles{ { ApplyCaller( *this ), UpdateCaller( *this ) }, { ApplyCaller( *this ), UpdateCaller( *this ) }, { ApplyCaller( *this ), UpdateCaller( *this ) } }{
 	}
 	void release() override {
 		delete this;
 	}
-	QWidget* getWidget() const override {
-		return m_hbox;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		ui::Rect area = rect;
+		if ( camAnglesButton( ui, area ) ) {
+			postForAttribute( ui, ApplyCamCaller( *this ) );
+		}
+		buildEntries( ui, name, m_angles, area );
 	}
 	void apply(){
-		const auto angles = StringStream<64>( angle_normalised( entry_get_float( m_angles.m_pitch ) ),
-		                                 ' ', angle_normalised( entry_get_float( m_angles.m_yaw ) ),
-		                                 ' ', angle_normalised( entry_get_float( m_angles.m_roll ) ) );
+		const auto angles = StringStream<64>( angle_normalised( m_angles[0].getFloat() ),
+		                                 ' ', angle_normalised( m_angles[1].getFloat() ),
+		                                 ' ', angle_normalised( m_angles[2].getFloat() ) );
 		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), angles );
 	}
 	typedef MemberCaller<AnglesAttribute, void(), &AnglesAttribute::apply> ApplyCaller;
 
 	void update() override {
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
-		if ( !string_empty( value ) ) {
-			DoubleVector3 pitch_yaw_roll;
-			if ( !string_parse_vector3( value, pitch_yaw_roll ) ) {
-				pitch_yaw_roll = DoubleVector3( 0, 0, 0 );
-			}
-			StringOutputStream angle( 32 );
-
-			angle( angle_normalised( pitch_yaw_roll.x() ) );
-			m_angles.m_pitch->setText( angle.c_str() );
-
-			angle( angle_normalised( pitch_yaw_roll.y() ) );
-			m_angles.m_yaw->setText( angle.c_str() );
-
-			angle( angle_normalised( pitch_yaw_roll.z() ) );
-			m_angles.m_roll->setText( angle.c_str() );
+		DoubleVector3 pitch_yaw_roll( 0, 0, 0 );
+		if ( !string_empty( value ) && !string_parse_vector3( value, pitch_yaw_roll ) ) {
+			pitch_yaw_roll = DoubleVector3( 0, 0, 0 );
 		}
-		else
-		{
-			m_angles.m_pitch->setText( "0" );
-			m_angles.m_yaw->setText( "0" );
-			m_angles.m_roll->setText( "0" );
-		}
+		for ( int i = 0; i < 3; ++i )
+			m_angles[i].setText( StringStream<32>( angle_normalised( pitch_yaw_roll[i] ) ).c_str() );
 	}
 	typedef MemberCaller<AnglesAttribute, void(), &AnglesAttribute::update> UpdateCaller;
 
-	void apply( const Vector3& angles ){
-		entry_set_float( m_angles.m_pitch, angles[0] );
-		entry_set_float( m_angles.m_yaw, angles[1] );
-		entry_set_float( m_angles.m_roll, 0 );
+	void applyCam(){
+		const Vector3 angles = camera_angles_for_entity();
+		m_angles[0].setFloat( angles[0] );
+		m_angles[1].setFloat( angles[1] );
+		m_angles[2].setFloat( 0 );
 		apply();
 	}
-	typedef MemberCaller<AnglesAttribute, void(const Vector3&), &AnglesAttribute::apply> ApplyVecCaller;
-};
-
-class Vector3Entry
-{
-public:
-	QLineEdit* m_x;
-	QLineEdit* m_y;
-	QLineEdit* m_z;
-	Vector3Entry() : m_x( 0 ), m_y( 0 ), m_z( 0 ){
-	}
+	typedef MemberCaller<AnglesAttribute, void(), &AnglesAttribute::applyCam> ApplyCamCaller;
 };
 
 class Vector3Attribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	Vector3Entry m_vector3;
-	QWidget* m_hbox;
+	NonModalEntry m_vector3[3];
 public:
 	Vector3Attribute( const char* key ) :
 		m_key( key ),
-		m_hbox( new_container_widget() ){
-		m_hbox->layout()->addWidget( m_vector3.m_x = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
-		m_hbox->layout()->addWidget( m_vector3.m_y = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
-		m_hbox->layout()->addWidget( m_vector3.m_z = new NonModalEntry( ApplyCaller( *this ), UpdateCaller( *this ) ) );
+		m_vector3{ { ApplyCaller( *this ), UpdateCaller( *this ) }, { ApplyCaller( *this ), UpdateCaller( *this ) }, { ApplyCaller( *this ), UpdateCaller( *this ) } }{
 	}
 	void release() override {
 		delete this;
 	}
-	QWidget* getWidget() const override {
-		return m_hbox;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		buildEntries( ui, name, m_vector3, rect );
 	}
 	void apply(){
-		const auto vector3 = StringStream<64>( entry_get_float( m_vector3.m_x ),
-		                                  ' ', entry_get_float( m_vector3.m_y ),
-		                                  ' ', entry_get_float( m_vector3.m_z ) );
+		const auto vector3 = StringStream<64>( m_vector3[0].getFloat(),
+		                                  ' ', m_vector3[1].getFloat(),
+		                                  ' ', m_vector3[2].getFloat() );
 		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), vector3 );
 	}
 	typedef MemberCaller<Vector3Attribute, void(), &Vector3Attribute::apply> ApplyCaller;
 
 	void update() override {
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
-		if ( !string_empty( value ) ) {
-			DoubleVector3 x_y_z;
-			if ( !string_parse_vector3( value, x_y_z ) ) {
-				x_y_z = DoubleVector3( 0, 0, 0 );
-			}
-			StringOutputStream buffer( 32 );
-
-			buffer( x_y_z.x() );
-			m_vector3.m_x->setText( buffer.c_str() );
-
-			buffer( x_y_z.y() );
-			m_vector3.m_y->setText( buffer.c_str() );
-
-			buffer( x_y_z.z() );
-			m_vector3.m_z->setText( buffer.c_str() );
+		DoubleVector3 x_y_z( 0, 0, 0 );
+		if ( !string_empty( value ) && !string_parse_vector3( value, x_y_z ) ) {
+			x_y_z = DoubleVector3( 0, 0, 0 );
 		}
-		else
-		{
-			m_vector3.m_x->setText( "0" );
-			m_vector3.m_y->setText( "0" );
-			m_vector3.m_z->setText( "0" );
-		}
+		for ( int i = 0; i < 3; ++i )
+			m_vector3[i].setText( StringStream<32>( x_y_z[i] ).c_str() );
 	}
 	typedef MemberCaller<Vector3Attribute, void(), &Vector3Attribute::update> UpdateCaller;
 };
@@ -745,28 +825,51 @@ public:
 class ListAttribute final : public EntityAttribute
 {
 	const CopiedString m_key;
-	QComboBox* m_combo;
+	int m_index{};
 	const ListAttributeType& m_type;
 public:
 	ListAttribute( const char* key, const ListAttributeType& type ) :
 		m_key( key ),
-		m_combo( new ComboBox ),
 		m_type( type ){
-		for ( const auto&[ name, value ] : type )
-		{
-			m_combo->addItem( name.c_str() );
-		}
-		QObject::connect( m_combo, QOverload<int>::of( &QComboBox::activated ), ApplyCaller( *this ) );
 	}
 	void release() override {
 		delete this;
 	}
-	QWidget* getWidget() const override {
-		return m_combo;
+	void build( ui::Ui& ui, const char* name, const ui::Rect& rect ) override {
+		// ui::combo() doesn't tell when the current item is chosen again, which applies it to all selected entities
+		const ui::Id id = ui.id( "!combo" );
+		mu_update_control( &ui.mu(), id, rect, 0 );
+		const bool open = ui.isPopupOpen( id );
+		const ui::Theme& theme = ui.theme();
+		ui.drawRect( rect, open ? theme.buttonActive : ui.mu().hover == id ? theme.buttonHover : theme.button );
+		ui.drawBox( rect, open ? theme.accent : theme.border );
+		ui::Rect area = rect;
+		ui.drawIcon( ui::cutRight( area, area.h ), ":down", ui.px( 14 ), theme.text );
+		ui::cutLeft( area, ui.px( 6 ) );
+		const int count = int( std::distance( m_type.begin(), m_type.end() ) );
+		if ( m_index < count ) {
+			ui.drawText( area, m_type[m_index].first.c_str(), theme.text );
+		}
+		nameForScripts( ui, StringStream<64>( name, " combo" ).c_str(), rect );
+		if ( ui.pressed( id ) ) {
+			open ? ui.closePopups() : ui.openPopup( id, rect );
+		}
+		if ( ui.beginPopup( id, rect.w ) ) {
+			for ( int i = 0; i < count; ++i )
+			{
+				const bool checked = i == m_index;
+				mu_push_id( &ui.mu(), &i, sizeof( i ) );
+				if ( ui::menuItem( ui, m_type[i].first.c_str(), { .checked = &checked } ) ) {
+					m_index = i;
+					postForAttribute( ui, ApplyCaller( *this ) );
+				}
+				mu_pop_id( &ui.mu() );
+			}
+			ui.endPopup();
+		}
 	}
 	void apply(){
-		// looks safe to assume that user actions wont make m_combo->currentIndex() -1
-		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_type[m_combo->currentIndex()].second.c_str() );
+		Scene_EntitySetKeyValue_Selected_Undoable( m_key.c_str(), m_type[m_index].second.c_str() );
 	}
 	typedef MemberCaller<ListAttribute, void(), &ListAttribute::apply> ApplyCaller;
 
@@ -774,11 +877,11 @@ public:
 		const char* value = SelectedEntity_getValueForKey( m_key.c_str() );
 		ListAttributeType::const_iterator i = m_type.findValue( value );
 		if ( i != m_type.end() ) {
-			m_combo->setCurrentIndex( static_cast<int>( std::distance( m_type.begin(), i ) ) );
+			m_index = static_cast<int>( std::distance( m_type.begin(), i ) );
 		}
 		else
 		{
-			m_combo->setCurrentIndex( 0 );
+			m_index = 0;
 		}
 	}
 	typedef MemberCaller<ListAttribute, void(), &ListAttribute::update> UpdateCaller;
@@ -789,17 +892,57 @@ namespace
 {
 bool g_entityInspector_windowConstructed = false;
 
-QTreeWidget* g_entityClassList;
-QPlainTextEdit* g_entityClassComment;
+std::vector<EntityClass*> g_entityClassList; // sorted by name
+int g_entityClassCurrent = -1;
+bool g_entityClassScroll; // make the current one visible
 
-QCheckBox* g_entitySpawnflagsCheck[MAX_FLAGS];
+/// \brief Read-only text, wrapped, with a selection that can be copied.
+class CommentView
+{
+	struct Line
+	{
+		size_t begin, end;
+		size_t bold; // end of the bold part
+	};
+	ui::TextEdit m_edit{ true };
+	std::vector<Line> m_lines;
+	int m_width{};
+	int m_fontHeight{};
+	bool m_focused{};
+	bool m_dragging{};
+	bool m_scrollToTop{};
 
-QLineEdit* g_entityKeyEntry;
-QLineEdit* g_entityValueEntry;
+	void wrap( ui::Font& font, int width );
+public:
+	void setText( const char* text ){
+		m_edit.reset( text );
+		m_width = 0;
+		m_scrollToTop = true;
+	}
+	bool focused() const {
+		return m_focused;
+	}
+	void build( ui::Ui& ui, const ui::Rect& rect );
+}
+g_entityClassComment;
 
-QToolButton* g_focusToggleButton;
+struct Spawnflag
+{
+	std::string name;
+	std::string tooltip;
+	bool checked;
+};
+Spawnflag g_entitySpawnflagsCheck[MAX_FLAGS];
 
-QTreeWidget* g_entprops_store;
+std::string g_entityKeyEntry;
+std::string g_entityValueEntry;
+
+bool g_focusToggleButton;
+
+std::vector<std::pair<std::string, std::string>> g_entprops_store;
+int g_entpropsCurrent = -1;
+ui::Id g_entpropsId; // of the list, while it is the last thing that was used
+
 const EntityClass* g_current_flags = 0;
 const EntityClass* g_current_comment = 0;
 const EntityClass* g_current_attributes = 0;
@@ -808,13 +951,21 @@ const EntityClass* g_current_attributes = 0;
 int g_spawnflag_count;
 // table: index, match spawnflag item to the spawnflag index (i.e. which bit)
 int spawn_table[MAX_FLAGS];
-// we change the layout depending on how many spawn flags we need to display
-// the table is a 4x4 in which we need to put the comment box g_entityClassComment and the spawn flags..
-QGridLayout* g_spawnflagsTable;
 
-QGridLayout* g_attributeBox = nullptr;
 typedef std::vector<EntityAttribute*> EntityAttributes;
 EntityAttributes g_entityAttributes;
+
+/// \brief Line of the attribute list.
+struct AttributeRow
+{
+	std::string key; // empty: separator
+	std::string tooltip;
+	EntityAttribute* attribute;
+};
+std::vector<AttributeRow> g_attributeBox;
+
+// places of the lines between the parts, relative to the height
+float g_splitter[3] = { 55 / 740.f, 230 / 740.f, 485 / 740.f };
 }
 
 void GlobalEntityAttributes_clear(){
@@ -823,6 +974,8 @@ void GlobalEntityAttributes_clear(){
 		attr->release();
 	}
 	g_entityAttributes.clear();
+	g_attributeBox.clear();
+	++g_attributesSerial;
 }
 
 class GetKeyValueVisitor : public Entity::Visitor
@@ -883,28 +1036,148 @@ const char* keyvalues_valueforkey( KeyValues& keyvalues, const char* key ){
 	return "";
 }
 
-// required to store EntityClass* in QVariant
-Q_DECLARE_METATYPE( EntityClass* )
 class EntityClassListStoreAppend : public EntityClassVisitor
 {
-	QTreeWidget* tree;
 public:
-	EntityClassListStoreAppend( QTreeWidget* tree_ ) : tree( tree_ ){
-	}
 	void visit( EntityClass* e ) override {
-		auto *item = new QTreeWidgetItem( tree );
-		item->setData( 0, Qt::ItemDataRole::DisplayRole, e->name() );
-		item->setData( 0, Qt::ItemDataRole::UserRole, QVariant::fromValue( e ) );
+		g_entityClassList.push_back( e );
 	}
 };
 
 void EntityClassList_fill(){
-	EntityClassListStoreAppend append( g_entityClassList );
+	EntityClassListStoreAppend append;
 	GlobalEntityClassManager().forEach( append );
+	std::ranges::stable_sort( g_entityClassList, []( const EntityClass* one, const EntityClass* other ){
+		return string_less( one->name(), other->name() );
+	} );
 }
 
 void EntityClassList_clear(){
-	g_entityClassList->clear();
+	g_entityClassList.clear();
+	g_entityClassCurrent = -1;
+}
+
+void CommentView::wrap( ui::Font& font, int width ){
+	m_lines.clear();
+	const std::string_view text = m_edit.text();
+	const auto word = []( char c ){
+		return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
+	};
+	for ( size_t begin = 0; ; )
+	{
+		const size_t end = std::min( text.find( '\n', begin ), text.size() );
+		// Catch patterns like "\nstuff :" used to describe keys and spawnflags, and make them bold for readability.
+		size_t bold = begin;
+		while ( bold < end && char_is_whitespace( text[bold] ) )
+			++bold;
+		const size_t wordBegin = bold;
+		while ( bold < end && word( text[bold] ) )
+			++bold;
+		size_t colon = bold;
+		while ( colon < end && char_is_whitespace( text[colon] ) )
+			++colon;
+		if ( bold == wordBegin || colon == end || text[colon] != ':' ) {
+			bold = begin;
+		}
+		do {
+			const size_t length = wrappedLength( font, text.substr( begin, end - begin ), width );
+			m_lines.push_back( { begin, begin + length, std::clamp( bold, begin, begin + length ) } );
+			begin += length;
+		} while ( begin < end );
+		if ( end == text.size() ) {
+			break;
+		}
+		begin = end + 1;
+	}
+}
+
+void CommentView::build( ui::Ui& ui, const ui::Rect& rect ){
+	ui::Font& font = ui.font();
+	const int padding = ui.px( 5 ), rowHeight = font.height();
+	const int width = rect.w - padding * 2 - ui.px( 11 ); // of the scroll bar
+	if ( ( m_width != width || m_fontHeight != rowHeight ) && width > 0 ) {
+		m_width = width;
+		m_fontHeight = rowHeight;
+		wrap( font, width );
+	}
+	const std::string_view text = m_edit.text();
+	const int count = text.empty() ? 0 : int( m_lines.size() );
+	constexpr const char* name = "!comment";
+	if ( std::exchange( m_scrollToTop, false ) ) {
+		ui::listScrollTo( ui, name, 0, rowHeight );
+	}
+	if ( m_focused ) {
+		const int page = std::max( 1, rect.h / rowHeight - 1 );
+		const auto scroll = [&]( int lines ){
+			mu_Container& container = *mu_get_container( &ui.mu(), name );
+			container.scroll.y = std::clamp( container.scroll.y + lines * rowHeight, 0, std::max( 0, count * rowHeight - container.body.h ) );
+			ui.requestRedraw();
+		};
+		for ( const auto& [ key, lines ] : { std::pair<uint16_t, int>( ui::KeyUp, -1 ), { ui::KeyDown, 1 }, { ui::KeyPageUp, -page }, { ui::KeyPageDown, page }, { ui::KeyHome, -count }, { ui::KeyEnd, count } } )
+			if ( ui.keyPressed( { key } ) ) {
+				scroll( lines );
+			}
+		if ( ui.keyPressed( { 'C', ui::ModCtrl } ) && m_edit.hasSelection() && ui.clipboard.set ) {
+			ui.clipboard.set( m_edit.selected() );
+		}
+		if ( ui.keyPressed( { 'A', ui::ModCtrl } ) ) {
+			m_edit.selectAll();
+		}
+	}
+	ui::Rect first{}; // row that is shown at the top
+	int firstIndex = -1;
+	int none = -1;
+	const ui::ListEvent event = ui::list( ui, name, rect, count, none, [&]( const ui::ListRow& row ){
+		if ( firstIndex < 0 ) {
+			firstIndex = row.index;
+			first = row.rect;
+		}
+		const ui::Theme& theme = ui.theme();
+		ui.drawRect( row.rect, theme.panel ); // no mark below the mouse
+		const Line& line = m_lines[row.index];
+		const int x = row.rect.x + padding, y = row.rect.y;
+		const std::string_view content = text.substr( line.begin, line.end - line.begin );
+		if ( m_edit.hasSelection() && m_edit.selectionBegin() < line.end && m_edit.selectionEnd() > line.begin ) {
+			const int begin = font.width( content.substr( 0, std::max( m_edit.selectionBegin(), line.begin ) - line.begin ) );
+			const int end = font.width( content.substr( 0, std::min( m_edit.selectionEnd(), line.end ) - line.begin ) );
+			ui.drawRect( { x + begin, y, end - begin, row.rect.h }, theme.selection );
+		}
+		if ( !content.empty() ) {
+			ui.drawTextAt( font, content, x, y, theme.text );
+			if ( line.bold > line.begin ) {
+				ui.drawTextAt( font, content.substr( 0, line.bold - line.begin ), x + 1, y, theme.text );
+			}
+			nameForScripts( ui, std::string( content ), row.rect );
+		}
+	}, rowHeight );
+	m_focused = event.focused;
+
+	if ( firstIndex >= 0 ) {
+		const int row = std::clamp( firstIndex + int( std::floor( float( ui.mouseY() - first.y ) / rowHeight ) ), 0, count - 1 );
+		const Line& line = m_lines[row];
+		const size_t at = line.begin + font.indexAt( text.substr( line.begin, line.end - line.begin ), ui.mouseX() - first.x - padding );
+		if ( event.clicked >= 0 && event.button == ui::MouseLeft ) {
+			m_dragging = event.clicks == 1;
+			if ( event.clicks == 2 ) {
+				m_edit.selectWord( at );
+			}
+			else if ( event.clicks > 2 ) {
+				m_edit.select( line.begin, line.end );
+			}
+			else{
+				m_edit.setCursor( at, ui.modifiers() & ui::ModShift );
+			}
+		}
+		else if ( m_dragging && m_focused && ui.mu().mouse_down == MU_MOUSE_LEFT ) {
+			if ( m_edit.cursor() != at ) {
+				m_edit.setCursor( at, true );
+				ui::listScrollTo( ui, name, row, rowHeight );
+			}
+		}
+		else{
+			m_dragging = false;
+		}
+	}
 }
 
 void SetComment( EntityClass* eclass ){
@@ -914,33 +1187,19 @@ void SetComment( EntityClass* eclass ){
 
 	g_current_comment = eclass;
 
-	if( eclass == nullptr ){
-		g_entityClassComment->clear();
-		return;
-	}
-
-	g_entityClassComment->setPlainText( eclass->comments() );
-
-	{	// Catch patterns like "\nstuff :" used to describe keys and spawnflags, and make them bold for readability.
-		QTextCharFormat format;
-		format.setFontWeight( QFont::Weight::Bold );
-
-		QTextDocument *document = g_entityClassComment->document();
-		const QRegularExpression rx( "^\\s*\\w+(?=\\s*:)", QRegularExpression::PatternOption::MultilineOption );
-		for( QTextCursor cursor( document ); cursor = document->find( rx, cursor ), !cursor.isNull(); )
-			cursor.mergeCharFormat( format );
-	}
+	g_entityClassComment.setText( eclass == nullptr ? "" : eclass->comments() );
 }
 
-void EntityAttribute_setTooltip( QWidget* widget, const char* name, const char* description ){
+std::string EntityAttribute_getTooltip( const char* name, const char* description ){
 	StringOutputStream stream( 256 );
 	if( string_not_empty( name ) )
-		stream << "<b>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" << name << "</b>&nbsp;&nbsp;&nbsp;&nbsp;";
+		stream << name;
 	if( string_not_empty( description ) ){
-		stream << "<br>" << description;
+		if( !stream.empty() )
+			stream << '\n';
+		stream << description;
 	}
-	if( !stream.empty() )
-		widget->setToolTip( stream.c_str() );
+	return stream.c_str();
 }
 
 void SpawnFlags_setEntityClass( EntityClass* eclass ){
@@ -958,44 +1217,49 @@ void SpawnFlags_setEntityClass( EntityClass* eclass ){
 		if ( !string_empty( eclass->flagnames[i] ) ) {
 			spawn_table[g_spawnflag_count++] = i;
 		}
-		// hide all boxes
-		g_entitySpawnflagsCheck[i]->hide();
 	}
 
 	for ( int i = 0; i < g_spawnflag_count; ++i )
 	{
 		const auto str = StringStream<16>( LowerCase( eclass->flagnames[spawn_table[i]] ) );
 
-		QCheckBox *check = g_entitySpawnflagsCheck[i];
-		check->setText( str.c_str() );
-		check->show();
+		Spawnflag& check = g_entitySpawnflagsCheck[i];
+		check = {};
+		check.name = str.c_str();
 
 		if( const EntityClassAttribute* attribute = eclass->flagAttributes[spawn_table[i]] ){
-			EntityAttribute_setTooltip( check, attribute->m_name.c_str(), attribute->m_description.c_str() );
+			check.tooltip = EntityAttribute_getTooltip( attribute->m_name.c_str(), attribute->m_description.c_str() );
 		}
 	}
 }
 
+void EntityClassList_setCurrent( int index ){
+	if ( g_entityClassCurrent != index ) {
+		g_entityClassCurrent = index;
+		SetComment( index >= 0 ? g_entityClassList[index] : nullptr );
+	}
+}
+
 void EntityClassList_selectEntityClass( EntityClass* eclass ){
-	const auto list = g_entityClassList->findItems( eclass->name(), Qt::MatchFlag::MatchFixedString );
-	g_entityClassList->setCurrentItem( !list.isEmpty()
-	                                   ? list.first()
-	                                   : nullptr );
+	const auto found = std::ranges::find_if( g_entityClassList, [eclass]( const EntityClass* other ){
+		return string_equal_nocase( other->name(), eclass->name() );
+	} );
+	const int index = found != g_entityClassList.end() ? int( std::distance( g_entityClassList.begin(), found ) ) : -1;
+	g_entityClassScroll |= index != g_entityClassCurrent;
+	EntityClassList_setCurrent( index );
 	// g_entityClassComment is only updated via g_entityClassList selection change
-	// using special nullprt case to also update it on selection of unknown entity added during runtime
-	// hence this->EntityClassList_selection_changed()->SetComment() must handle nullptr
+	// using special -1 case to also update it on selection of unknown entity added during runtime
+	// hence SetComment() must handle nullptr
 }
 
 void EntityInspector_appendAttribute( const EntityClassAttributePair& attributePair, EntityAttribute& attribute ){
 	if( EntityClassAttribute_isSeparator( attributePair.second ) ) {
-		g_attributeBox->addWidget( attribute.getWidget(), g_attributeBox->rowCount(), 0, 1, 2 );
+		g_attributeBox.push_back( { "", "", &attribute } );
 		return;
 	}
 
 	const char* keyname = attributePair.first.c_str(); //EntityClassAttributePair_getName( attributePair );
-	auto *label = new QLabel( keyname );
-	EntityAttribute_setTooltip( label, attributePair.second.m_name.c_str(), attributePair.second.m_description.c_str() );
-	DialogGrid_packRow( g_attributeBox, attribute.getWidget(), label );
+	g_attributeBox.push_back( { keyname, EntityAttribute_getTooltip( attributePair.second.m_name.c_str(), attributePair.second.m_description.c_str() ), &attribute } );
 }
 
 
@@ -1072,11 +1336,6 @@ void EntityInspector_setEntityClass( EntityClass *eclass ){
 	if ( eclass != g_current_attributes ) {
 		g_current_attributes = eclass;
 
-		while( QLayoutItem *item = g_attributeBox->takeAt( 0 ) ){
-			delete item->widget();
-			delete item;
-		}
-		g_attributeBox->update(); // trigger scrollbar update
 		GlobalEntityAttributes_clear();
 
 		for ( const EntityClassAttributePair &pair : eclass->m_attributes )
@@ -1106,7 +1365,7 @@ void EntityInspector_updateSpawnflags(){
 		{
 			const bool v = !!( f & ( 1 << spawn_table[i] ) );
 
-			g_entitySpawnflagsCheck[i]->setChecked( v );
+			g_entitySpawnflagsCheck[i].checked = v;
 		}
 	}
 }
@@ -1116,7 +1375,7 @@ void EntityInspector_applySpawnflags(){
 
 	for ( int i = 0; i < g_spawnflag_count; ++i )
 	{
-		const int v = g_entitySpawnflagsCheck[i]->isChecked();
+		const int v = g_entitySpawnflagsCheck[i].checked;
 		f |= v << spawn_table[i];
 	}
 
@@ -1134,6 +1393,9 @@ void EntityInspector_applySpawnflags(){
 
 
 void EntityInspector_updateKeyValues(){
+	if ( !g_entityInspector_windowConstructed ) {
+		return;
+	}
 	g_selectedKeyValues.clear();
 	g_selectedDefaultKeyValues.clear();
 	Entity_GetKeyValues_Selected( g_selectedKeyValues, g_selectedDefaultKeyValues );
@@ -1142,34 +1404,31 @@ void EntityInspector_updateKeyValues(){
 
 	EntityInspector_updateSpawnflags();
 
-	g_entprops_store->clear();
+	g_entprops_store.clear();
+	g_entpropsCurrent = -1;
 	// Walk through list and add pairs
 	for ( const auto&[ key, value ] : g_selectedKeyValues )
 	{
-		g_entprops_store->addTopLevelItem( new QTreeWidgetItem( { key.c_str(), value.c_str() } ) );
+		g_entprops_store.emplace_back( key.c_str(), value.c_str() );
 	}
 
 	for ( EntityAttribute *attr : g_entityAttributes )
 	{
 		attr->update();
 	}
+	globalUi().requestRedraw();
 }
 
 std::string EntityInspector_selectedColorKey(){
-	if ( !g_entityInspector_windowConstructed || g_entprops_store == nullptr || !g_entprops_store->hasFocus() ) {
+	if ( !g_entityInspector_windowConstructed || g_entpropsCurrent < 0 || g_entpropsId == 0 || globalUi().mu().focus != g_entpropsId ) {
 		return {};
 	}
 
-	const QTreeWidgetItem* item = g_entprops_store->currentItem();
-	if ( item == nullptr ) {
+	const std::string& key = g_entprops_store[g_entpropsCurrent].first;
+	if ( string_in_string_nocase( key.c_str(), "color" ) == nullptr ) {
 		return {};
 	}
-
-	const auto key = item->text( 0 ).toLatin1();
-	if ( string_in_string_nocase( key.constData(), "color" ) == nullptr ) {
-		return {};
-	}
-	return std::string( key.constData() );
+	return key;
 }
 
 class EntityInspectorDraw
@@ -1181,10 +1440,19 @@ public:
 	void queueDraw(){
 		m_idleDraw.queueDraw();
 	}
+	void flush(){
+		m_idleDraw.flush();
+	}
 };
 
 EntityInspectorDraw g_EntityInspectorDraw;
 
+
+static void EntityInspector_updateAfterApply(){
+	g_updatingAfterApply = true;
+	g_EntityInspectorDraw.flush();
+	g_updatingAfterApply = false;
+}
 
 void EntityInspector_keyValueChanged(){
 	g_EntityInspectorDraw.queueDraw();
@@ -1195,56 +1463,40 @@ void EntityInspector_selectionChanged( const Selectable& ){
 
 void EntityInspector_applyKeyValue(){
 	// Get current selection text
-	const auto key = g_entityKeyEntry->text().toLatin1();
-	const auto value = g_entityValueEntry->text().toLatin1();
+	const std::string key = g_entityKeyEntry;
+	const std::string value = g_entityValueEntry;
 
 	// TTimo: if you change the classname to worldspawn you won't merge back in the structural brushes but create a parasite entity
 //	if ( !strcmp( key.c_str(), "classname" ) && !strcmp( value.c_str(), "worldspawn" ) ) {
-//		qt_MessageBox( g_entityKeyEntry->window(), "Cannot change \"classname\" key back to worldspawn." );
+//		message_box( "Cannot change \"classname\" key back to worldspawn." );
 //		return;
 //	}
 
 	// avoid empty key name; empty value is okay: deletes key
-	if( key.isEmpty() )
+	if( key.empty() )
 		return;
 
-	if ( string_equal( key.constData(), "classname" ) ) {
-		Scene_EntitySetClassname_Selected( value.constData() );
+	if ( key == "classname" ) {
+		Scene_EntitySetClassname_Selected( value.c_str() );
 	}
 	else
 	{
-		Scene_EntitySetKeyValue_Selected_Undoable( key.constData(), value.constData() );
+		Scene_EntitySetKeyValue_Selected_Undoable( key.c_str(), value.c_str() );
 	}
 }
 
 void EntityInspector_clearKeyValue(){
 	// Get current selection text
-	if( const auto *item = g_entprops_store->currentItem() ){
-		const auto key = item->text( 0 ).toLatin1();
+	if( g_entpropsCurrent >= 0 ){
+		const std::string key = g_entprops_store[g_entpropsCurrent].first;
 
-		if ( !string_equal( key.constData(), "classname" ) ) {
-			const auto command = StringStream<64>( "entityDeleteKey -key ", key.constData() );
+		if ( key != "classname" ) {
+			const auto command = StringStream<64>( "entityDeleteKey -key ", key.c_str() );
 			UndoableCommand undo( command );
-			Scene_EntitySetKeyValue_Selected( key.constData(), "" );
+			Scene_EntitySetKeyValue_Selected( key.c_str(), "" );
 		}
 	}
 }
-
-class : public QObject
-{
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ) {
-			auto *keyEvent = static_cast<QKeyEvent *>( event );
-			if( keyEvent->key() == Qt::Key_Delete ){
-				EntityInspector_clearKeyValue();
-				event->accept();
-			}
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-}
-g_EntityProperties_keypress;
 
 void EntityInspector_clearAllKeyValues(){
 	UndoableCommand undo( "entityClear" );
@@ -1259,248 +1511,285 @@ void EntityInspector_clearAllKeyValues(){
 }
 
 // =============================================================================
-// callbacks
+// interface
 
-static void EntityClassList_selection_changed( QTreeWidgetItem *current, QTreeWidgetItem *previous ){
-	SetComment( current != nullptr
-	            ? current->data( 0, Qt::ItemDataRole::UserRole ).value<EntityClass*>()
-	            : nullptr );
-}
-
-static void EntityProperties_selection_changed( QTreeWidgetItem *item, int column ){
-	if( item != nullptr ){
-		g_entityKeyEntry->setText( item->text( 0 ) );
-		g_entityValueEntry->setText( item->text( 1 ) );
-	}
-}
-
-
-class : public QObject
+class EntityInspectorPanel final : public Panel
 {
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ) {
-			auto *keyEvent = static_cast<QKeyEvent *>( event );
-			if( keyEvent->key() == Qt::Key_Return
-			 || keyEvent->key() == Qt::Key_Enter
-			 || keyEvent->key() == Qt::Key_Tab
-			 || keyEvent->key() == Qt::Key_Up
-			 || keyEvent->key() == Qt::Key_Down
-			 || keyEvent->key() == Qt::Key_PageUp
-			 || keyEvent->key() == Qt::Key_PageDown ){
-				event->accept();
-			}
+	bool m_listFocused{}; // a list or the comment has the keyboard
+
+	void buildClassList( ui::Ui& ui, const ui::Rect& rect ){
+		constexpr const char* name = "!classes";
+		if ( std::exchange( g_entityClassScroll, false ) && g_entityClassCurrent >= 0 ) {
+			ui::listScrollTo( ui, name, g_entityClassCurrent );
 		}
-		// clear focus widget while showing to keep global shortcuts working
-		else if( event->type() == QEvent::Show ) {
-			QTimer::singleShot( 0, [obj](){
-				if( static_cast<QWidget*>( obj )->focusWidget() != nullptr )
-					static_cast<QWidget*>( obj )->focusWidget()->clearFocus();
+		int current = g_entityClassCurrent;
+		const ui::ListEvent event = ui::list( ui, name, rect, int( g_entityClassList.size() ), current, [&]( const ui::ListRow& row ){
+			ui.drawText( ui::inset( row.rect, ui.px( 4 ) ), g_entityClassList[row.index]->name(), ui.theme().text );
+			nameForScripts( ui, std::string( g_entityClassList[row.index]->name() ) + " class", row.rect );
+		} );
+		if ( event.changed ) {
+			ui.post( [current]{
+				if ( current < int( g_entityClassList.size() ) ) {
+					EntityClassList_setCurrent( current );
+				}
 			} );
 		}
-		return QObject::eventFilter( obj, event ); // standard event processing
+		if ( event.clicks == 2 && event.button != ui::MouseRight && event.button != ui::MouseMiddle ) { // also Return
+			ui.post( [classname = std::string( g_entityClassList[event.clicked]->name() )]{
+				Scene_EntitySetClassname_Selected( classname.c_str() );
+			} );
+		}
+		m_listFocused |= event.focused;
 	}
-}
-g_pressedKeysFilter;
 
+	void buildSpawnflags( ui::Ui& ui, ui::Rect& area ){
+		if ( g_spawnflag_count == 0 ) {
+			return;
+		}
+		// 4 colums wide max, or window gets too wide
+		int columns = std::min( 4, g_spawnflag_count );
+		int widths[4];
+		for ( ; ; --columns )
+		{
+			int total = 0;
+			std::ranges::fill( widths, 0 );
+			for ( int i = 0; i < g_spawnflag_count; ++i )
+				widths[i % columns] = std::max( widths[i % columns], ui.font().width( g_entitySpawnflagsCheck[i].name ) + ui.px( 34 ) );
+			for ( int i = 0; i < columns; ++i )
+				total += widths[i];
+			if ( total <= area.w || columns == 1 ) {
+				break;
+			}
+		}
+		ui::Rect line{};
+		for ( int i = 0; i < g_spawnflag_count; ++i )
+		{
+			if ( i % columns == 0 ) {
+				line = ui::cutTop( area, ui.rowHeight() );
+				ui::cutLeft( line, ui.px( 4 ) );
+			}
+			Spawnflag& check = g_entitySpawnflagsCheck[i];
+			const ui::Rect rect = ui::cutLeft( line, widths[i % columns] );
+			mu_push_id( &ui.mu(), &i, sizeof( i ) );
+			place( ui, rect );
+			if ( ui::checkbox( ui, check.name, check.checked ) ) {
+				ui.post( EntityInspector_applySpawnflags );
+			}
+			mu_pop_id( &ui.mu() );
+			if ( !check.tooltip.empty() && mouseOver( ui, rect ) ) {
+				ui.tooltip( wrapped( ui, check.tooltip ) );
+			}
+		}
+		ui::cutTop( area, ui.px( 2 ) );
+	}
 
-void EntityInspector_destroyWindow(){
-	g_entityInspector_windowConstructed = false;
-	GlobalEntityAttributes_clear();
-}
-
-QWidget* EntityInspector_constructWindow( QWidget* toplevel ){
-	auto *splitter = new QSplitter( Qt::Vertical );
-
-	QObject::connect( splitter, &QObject::destroyed, EntityInspector_destroyWindow );
-	splitter->installEventFilter( &g_pressedKeysFilter );
-
-	{
-		// class list
-		auto *tree = g_entityClassList = new QTreeWidget;
-		tree->setColumnCount( 1 );
-		tree->setSortingEnabled( true );
-		tree->sortByColumn( 0, Qt::SortOrder::AscendingOrder );
-		tree->setUniformRowHeights( true ); // optimization
-		tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-		tree->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents ); // scroll area will inherit column size
-		tree->header()->setStretchLastSection( false ); // non greedy column sizing
-		tree->header()->setSectionResizeMode( QHeaderView::ResizeMode::ResizeToContents ); // no text elision
-		tree->setHeaderHidden( true );
-		tree->setRootIsDecorated( false );
-		tree->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-		tree->setAutoScroll( true );
-
-		QObject::connect( tree, &QTreeWidget::itemActivated, []( QTreeWidgetItem *item, int column ){
-			Scene_EntitySetClassname_Selected( item->text( 0 ).toLatin1().constData() );
+	void buildKeyValues( ui::Ui& ui, const ui::Rect& rect ){
+		int keyWidth = 0;
+		for ( const auto& [ key, value ] : g_entprops_store )
+			keyWidth = std::max( keyWidth, ui.font().width( key ) );
+		keyWidth += ui.px( 12 );
+		const ui::ListEvent event = ui::list( ui, "!keyvalues", rect, int( g_entprops_store.size() ), g_entpropsCurrent, [&]( const ui::ListRow& row ){
+			ui::Rect area = ui::inset( row.rect, ui.px( 2 ) );
+			ui::cutLeft( area, ui.px( 3 ) );
+			ui.drawText( ui::cutLeft( area, keyWidth ), g_entprops_store[row.index].first, ui.theme().text );
+			ui.drawText( area, g_entprops_store[row.index].second, ui.theme().text );
+			nameForScripts( ui, g_entprops_store[row.index].first + " row " + g_entprops_store[row.index].second, row.rect );
 		} );
-		QObject::connect( tree, &QTreeWidget::currentItemChanged, EntityClassList_selection_changed );
-
-		splitter->addWidget( tree );
-	}
-	{
-		auto *text = g_entityClassComment = new QPlainTextEdit;
-		text->setReadOnly( true );
-		text->setUndoRedoEnabled( false );
-
-		splitter->addWidget( text );
-	}
-	{
-		auto *containerWidget = new QWidget; // Adding a QLayout to a QSplitter is not supported, use proxy widget
-		splitter->addWidget( containerWidget );
-		auto *vbox = new QVBoxLayout( containerWidget );
-		vbox->setContentsMargins( 0, 0, 0, 0 );
-		{
-			// Spawnflags (4 colums wide max, or window gets too wide.)
-			auto *grid = g_spawnflagsTable = new QGridLayout;
-			grid->setAlignment( Qt::AlignmentFlag::AlignLeft );
-			vbox->addLayout( grid );
-			for ( int i = 0; i < MAX_FLAGS; ++i )
-			{
-				auto *check = g_entitySpawnflagsCheck[i] = new QCheckBox;
-				grid->addWidget( check, i / 4, i % 4 );
-				check->hide();
-				QObject::connect( check, &QAbstractButton::clicked, EntityInspector_applySpawnflags );
-			}
+		if ( event.button != 0 ) {
+			std::tie( g_entityKeyEntry, g_entityValueEntry ) = g_entprops_store[event.clicked];
 		}
-		{
-			// key/value list
-			auto *tree = g_entprops_store = new QTreeWidget;
-			tree->setColumnCount( 2 );
-			tree->setUniformRowHeights( true ); // optimization
-			tree->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-			tree->header()->setSectionResizeMode( 0, QHeaderView::ResizeMode::ResizeToContents ); // no text elision
-			tree->setHeaderHidden( true );
-			tree->setRootIsDecorated( false );
-			tree->setEditTriggers( QAbstractItemView::EditTrigger::NoEditTriggers );
-
-			QObject::connect( tree, &QTreeWidget::itemPressed, EntityProperties_selection_changed );
-			tree->installEventFilter( &g_EntityProperties_keypress );
-
-			vbox->addWidget( tree );
-		}
-
-		{
-			// key/value entry
-			auto *grid = new QGridLayout;
-			grid->setContentsMargins( 4, 0, 4, 0 );
-			vbox->addLayout( grid );
-			{
-				grid->addWidget( new QLabel( "Key" ), 0, 0 );
-				grid->addWidget( new QLabel( "Value" ), 1, 0 );
-			}
-			{
-				auto *line = g_entityKeyEntry = new LineEdit;
-				grid->addWidget( line, 0, 1 );
-				QObject::connect( line, &QLineEdit::returnPressed, [](){ g_entityValueEntry->setFocus(); g_entityValueEntry->selectAll(); } );
-				line->setValidator( new KeyNameValidator( line ) );
-			}
-
-			{
-				auto *line = g_entityValueEntry = new LineEdit;
-				grid->addWidget( line, 1, 1 );
-				QObject::connect( line, &QLineEdit::returnPressed, [](){ EntityInspector_applyKeyValue(); } );
-				line->setValidator( new KeyValueValidator( line ) );
-			}
-			/* select by key/value buttons */
-			{
-				auto *b = new QToolButton;
-				b->setIcon( new_local_icon( "select.png" ) );
-				b->setToolTip( "Select by key" );
-				grid->addWidget( b, 0, 2 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){
-					Select_EntitiesByKeyValue( g_entityKeyEntry->text().toLatin1().constData(), nullptr );
-				} );
-			}
-			{
-				auto *b = new QToolButton;
-				b->setIcon( new_local_icon( "select.png" ) );
-				b->setToolTip( "Select by value" );
-				grid->addWidget( b, 1, 2 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){
-					Select_EntitiesByKeyValue( nullptr, g_entityValueEntry->text().toLatin1().constData() );
-				} );
-			}
-			{
-				auto *b = new QToolButton;
-				b->setIcon( new_local_icon( "select.png" ) );
-				b->setToolTip( "Select by key + value" );
-				grid->addWidget( b, 0, 3, 2, 1 );
-				QObject::connect( b, &QAbstractButton::clicked, [](){
-					Select_EntitiesByKeyValue( g_entityKeyEntry->text().toLatin1().constData(), g_entityValueEntry->text().toLatin1().constData() );
-				} );
-			}
-		}
-		{
-			auto *hbox = new QHBoxLayout;
-			hbox->setContentsMargins( 4, 0, 4, 0 );
-			vbox->addLayout( hbox );
-			{
-				auto *b = new QPushButton( "Clear All" );
-				hbox->addWidget( b );
-				QObject::connect( b, &QAbstractButton::clicked, EntityInspector_clearAllKeyValues );
-			}
-			{
-				auto *b = new QPushButton( "Delete Key" );
-				hbox->addWidget( b );
-				QObject::connect( b, &QAbstractButton::clicked, EntityInspector_clearKeyValue );
-			}
-			{
-				auto *b = new QToolButton;
-				hbox->addWidget( b );
-				b->setIcon( new_local_icon( "arrow_left.png" ) );
-				b->setToolTip( "Select targeting entities" );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ Select_ConnectedEntities( true, false, g_focusToggleButton->isChecked() ); } );
-			}
-			{
-				auto *b = new QToolButton;
-				hbox->addWidget( b );
-				b->setIconSize( QSize( b->iconSize().width() * 2, b->iconSize().height() ) );
-				b->setIcon( new_local_icon( "arrow_left_right.png" ) );
-				b->setToolTip( "Select connected entities" );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ Select_ConnectedEntities( true, true, g_focusToggleButton->isChecked() ); } );
-			}
-			{
-				auto *b = new QToolButton;
-				hbox->addWidget( b );
-				b->setIcon( new_local_icon( "arrow_right.png" ) );
-				b->setToolTip( "Select targets" );
-				QObject::connect( b, &QAbstractButton::clicked, [](){ Select_ConnectedEntities( false, true, g_focusToggleButton->isChecked() ); } );
-			}
-			{
-				auto *b = g_focusToggleButton = new QToolButton;
-				hbox->addWidget( b );
-				b->setIcon( new_local_icon( "eyes.png" ) );
-				b->setToolTip( "AutoFocus on Selection" );
-				b->setCheckable( true );
-				QObject::connect( b, &QAbstractButton::clicked, []( bool checked ){ if( checked ) FocusAllViews(); } );
-			}
+		g_entpropsId = event.focused ? ui.mu().focus : 0;
+		if ( event.focused ) {
+			m_listFocused = true;
+			for ( ui::Event& keyEvent : ui.events() )
+				if ( keyEvent.type == ui::Event::KeyDown && !keyEvent.consumed && keyEvent.key.code == ui::KeyDelete ) {
+					keyEvent.consumed = true;
+					ui.post( EntityInspector_clearKeyValue );
+				}
 		}
 	}
-	{
-		auto *scroll = new QScrollArea;
-		scroll->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-		scroll->setWidgetResizable( true );
-		splitter->addWidget( scroll );
 
-		auto *containerWidget = new QWidget; // Adding a QLayout to a QScrollArea is not supported, use proxy widget
-		g_attributeBox = new QGridLayout( containerWidget );
-		g_attributeBox->setAlignment( Qt::AlignmentFlag::AlignTop );
-		g_attributeBox->setColumnStretch( 0, 111 );
-		g_attributeBox->setColumnStretch( 1, 333 );
-		scroll->setWidget( containerWidget ); // widget's layout must be set b4 this!
+	void buildEntries( ui::Ui& ui, ui::Rect area ){
+		const int height = ui.rowHeight(), gap = ui.px( 4 );
+		ui::cutLeft( area, gap );
+		ui::cutRight( area, gap );
+		const auto button = [&]( const char* icon, const char* tooltip, const ui::Rect& rect, bool active, const auto& action ){
+			mu_push_id( &ui.mu(), tooltip, int( strlen( tooltip ) ) );
+			place( ui, rect );
+			const bool wide = rect.w > rect.h; // the icon too
+			if ( wide ? ui::button( ui, "" ) : ui::iconButton( ui, icon, tooltip, active ) ) {
+				ui.post( action );
+			}
+			if ( wide ) {
+				ui.drawIcon( rect, icon, rect.w - ui.px( 6 ) );
+				if ( mouseOver( ui, rect ) ) {
+					ui.tooltip( tooltip );
+				}
+			}
+			mu_pop_id( &ui.mu() );
+			nameForScripts( ui, tooltip, rect );
+		};
+
+		ui::cutTop( area, gap );
+		ui::Rect entries = ui::cutTop( area, height * 2 + gap );
+		/* select by key/value buttons */
+		const ui::Rect both = ui::cutRight( entries, height );
+		button( "select.png", "Select by key + value", { both.x, both.y + ( both.h - height ) / 2, height, height }, false, []{
+			Select_EntitiesByKeyValue( g_entityKeyEntry.c_str(), g_entityValueEntry.c_str() );
+		} );
+		ui::cutRight( entries, gap );
+		const ui::Rect single = ui::cutRight( entries, height );
+		button( "select.png", "Select by key", { single.x, single.y, height, height }, false, []{
+			Select_EntitiesByKeyValue( g_entityKeyEntry.c_str(), nullptr );
+		} );
+		button( "select.png", "Select by value", { single.x, single.y + height + gap, height, height }, false, []{
+			Select_EntitiesByKeyValue( nullptr, g_entityValueEntry.c_str() );
+		} );
+		ui::cutRight( entries, gap );
+
+		const int labelWidth = ui.font().width( "Value" ) + ui.px( 8 );
+		ui::Rect keyRect = ui::cutTop( entries, height );
+		ui.drawText( ui::cutLeft( keyRect, labelWidth ), "Key", ui.theme().text );
+		ui::cutTop( entries, gap );
+		ui::Rect valueRect = entries;
+		ui.drawText( ui::cutLeft( valueRect, labelWidth ), "Value", ui.theme().text );
+
+		// both keep the focus and their text, whatever keys are pressed
+		const ui::Id keyId = ui.id( "!key" ), valueId = ui.id( "!value" );
+		const auto pressed = [&]( ui::Id id, const auto& action ){
+			if ( ui.mu().focus != id || ui.field.id != id ) {
+				return;
+			}
+			for ( ui::Event& event : ui.events() )
+				if ( event.type == ui::Event::KeyDown && !event.consumed ) {
+					if ( event.key.code == ui::KeyReturn || event.key.code == ui::KeyEnter ) {
+						event.consumed = true;
+						action();
+					}
+					else if ( event.key.code == ui::KeyEscape ) {
+						event.consumed = true;
+						ui.post( [key = event.key]{ GlobalShortcuts_activate( key ); } );
+					}
+				}
+		};
+		pressed( keyId, [&]{
+			ui.field.focusRequest = valueId;
+			ui.requestRedraw();
+		} );
+		lineEdit( ui, keyId, keyRect, g_entityKeyEntry, &c_keyNameValidator );
+		nameForScripts( ui, "Key field", keyRect );
+		pressed( valueId, [&]{ ui.post( EntityInspector_applyKeyValue ); } );
+		lineEdit( ui, valueId, valueRect, g_entityValueEntry, &c_keyValueValidator );
+		nameForScripts( ui, "Value field", valueRect );
+
+		ui::cutTop( area, gap );
+		ui::Rect bar = ui::cutTop( area, height );
+		button( "eyes.png", "AutoFocus on Selection", ui::cutRight( bar, height ), g_focusToggleButton, []{
+			g_focusToggleButton ^= 1;
+			if( g_focusToggleButton )
+				FocusAllViews();
+		} );
+		ui::cutRight( bar, gap );
+		button( "arrow_right.png", "Select targets", ui::cutRight( bar, height ), false, []{ Select_ConnectedEntities( false, true, g_focusToggleButton ); } );
+		ui::cutRight( bar, gap );
+		button( "arrow_left_right.png", "Select connected entities", ui::cutRight( bar, height * 3 / 2 ), false, []{ Select_ConnectedEntities( true, true, g_focusToggleButton ); } );
+		ui::cutRight( bar, gap );
+		button( "arrow_left.png", "Select targeting entities", ui::cutRight( bar, height ), false, []{ Select_ConnectedEntities( true, false, g_focusToggleButton ); } );
+		ui::cutRight( bar, gap );
+		place( ui, ui::cutLeft( bar, ( bar.w - gap ) / 2 ) );
+		if ( ui::button( ui, "Clear All" ) ) {
+			ui.post( EntityInspector_clearAllKeyValues );
+		}
+		ui::cutLeft( bar, gap );
+		place( ui, bar );
+		if ( ui::button( ui, "Delete Key" ) ) {
+			ui.post( EntityInspector_clearKeyValue );
+		}
 	}
+
+	void buildAttributes( ui::Ui& ui, const ui::Rect& rect ){
+		ui::beginRegion( ui, "!attributes", rect );
+		int labelWidth = 0;
+		for ( const AttributeRow& row : g_attributeBox )
+			labelWidth = std::max( labelWidth, ui.font().width( row.key ) );
+		for ( const AttributeRow& row : g_attributeBox )
+		{
+			ui::row( ui, { -1 } );
+			ui::Rect area = ui::next( ui );
+			mu_push_id( &ui.mu(), &row.attribute, sizeof( row.attribute ) );
+			if ( row.key.empty() ) {
+				row.attribute->build( ui, "", area );
+			}
+			else{
+				const ui::Rect label = ui::cutLeft( area, std::clamp( labelWidth, area.w / 4, std::max( area.w / 4, area.w / 2 ) ) );
+				ui::cutLeft( area, ui.px( 6 ) );
+				ui.drawText( label, row.key, ui.theme().text, MU_OPT_ALIGNRIGHT );
+				if ( !row.tooltip.empty() && mouseOver( ui, label ) ) {
+					ui.tooltip( wrapped( ui, row.tooltip ) );
+				}
+				row.attribute->build( ui, row.key.c_str(), area );
+			}
+			mu_pop_id( &ui.mu() );
+		}
+		ui::endRegion( ui );
+	}
+
+public:
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		m_listFocused = false;
+		// each line only changes the parts beside it
+		ui::Rect parts[4], rest = rect;
+		constexpr const char* names[] = { "!split0", "!split1", "!split2" };
+		const int thickness = ui.px( 5 );
+		for ( int i = 0; i < 3; ++i )
+		{
+			const float height = std::max( 1, rest.h - thickness ), top = rest.y - rect.y;
+			float ratio = std::clamp( ( g_splitter[i] * rect.h - top ) / height, 0.f, 1.f );
+			const float before = ratio;
+			const ui::Split split = ui::splitter( ui, names[i], rest, false, ratio );
+			if ( ratio != before ) {
+				g_splitter[i] = ( top + ratio * height ) / std::max( 1, rect.h );
+				for ( int j = i + 1; j < 3; ++j )
+					g_splitter[j] = std::max( g_splitter[j], g_splitter[j - 1] );
+			}
+			parts[i] = split.first;
+			rest = split.second;
+		}
+		parts[3] = rest;
+
+		buildClassList( ui, parts[0] );
+		g_entityClassComment.build( ui, parts[1] );
+		m_listFocused |= g_entityClassComment.focused();
+		ui::Rect area = parts[2];
+		buildSpawnflags( ui, area );
+		const ui::Rect entries = ui::cutBottom( area, ui.rowHeight() * 3 + ui.px( 4 ) * 4 );
+		buildKeyValues( ui, area );
+		ui.drawBox( area, ui.theme().border );
+		buildEntries( ui, entries );
+		buildAttributes( ui, parts[3] );
+
+		if ( m_listFocused ) { // these keys don't get to the shortcuts
+			for ( ui::Event& event : ui.events() )
+				if ( event.type == ui::Event::KeyDown && !event.consumed ) {
+					constexpr uint16_t keys[] = { ui::KeyReturn, ui::KeyEnter, ui::KeyTab, ui::KeyUp, ui::KeyDown, ui::KeyPageUp, ui::KeyPageDown };
+					event.consumed = std::ranges::find( keys, event.key.code ) != std::end( keys );
+				}
+		}
+	}
+};
+
+Panel* EntityInspector_constructWindow(){
+	static EntityInspectorPanel panel;
 
 	g_entityInspector_windowConstructed = true;
+	EntityClassList_clear();
 	EntityClassList_fill();
 
 	typedef FreeCaller<void(const Selectable&), EntityInspector_selectionChanged> EntityInspectorSelectionChangedCaller;
 	GlobalSelectionSystem().addSelectionChangeCallback( EntityInspectorSelectionChangedCaller() );
 	GlobalEntityCreator().setKeyValueChangedFunc( EntityInspector_keyValueChanged );
 
-	g_guiSettings.addSplitter( splitter, "EntityInspector/splitter", { 55, 175, 255, 255 } );
-
-	return splitter;
+	return &panel;
 }
 
 class EntityInspector : public ModuleObserver
@@ -1514,6 +1803,7 @@ public:
 			if ( g_entityInspector_windowConstructed ) {
 				//globalOutputStream() << "Entity Inspector: realise\n";
 				EntityClassList_fill();
+				EntityInspector_keyValueChanged();
 			}
 		}
 	}
@@ -1522,6 +1812,11 @@ public:
 			if ( g_entityInspector_windowConstructed ) {
 				//globalOutputStream() << "Entity Inspector: unrealise\n";
 				EntityClassList_clear();
+				// everything that refers to the classes
+				GlobalEntityAttributes_clear();
+				g_spawnflag_count = 0;
+				g_current_flags = g_current_attributes = nullptr;
+				SetComment( nullptr );
 			}
 		}
 	}
@@ -1529,12 +1824,23 @@ public:
 
 EntityInspector g_EntityInspector;
 
-#include "stringio.h"
+static void SplitterImport( const char* string ){
+	float sizes[3];
+	if ( sscanf( string, "%f %f %f", &sizes[0], &sizes[1], &sizes[2] ) == 3 && std::ranges::is_sorted( sizes ) && sizes[0] >= 0 && sizes[2] <= 1 ) {
+		std::ranges::copy( sizes, g_splitter );
+	}
+}
+static void SplitterExport( const StringImportCallback& importer ){
+	importer( StringStream<64>( g_splitter[0], ' ', g_splitter[1], ' ', g_splitter[2] ) );
+}
 
 void EntityInspector_construct(){
+	GlobalPreferenceSystem().registerPreference( "EntityInspectorSplitter", makeCallbackF( SplitterImport ), makeCallbackF( SplitterExport ) );
 	GlobalEntityClassManager().attach( g_EntityInspector );
 }
 
 void EntityInspector_destroy(){
+	g_entityInspector_windowConstructed = false;
+	GlobalEntityAttributes_clear();
 	GlobalEntityClassManager().detach( g_EntityInspector );
 }

@@ -99,37 +99,6 @@ void Unported_registerCommands(){
 	unportedCommand( "SurfaceInspector", Accelerator( "S" ) );
 }
 
-// 3A: entity inspector and list
-
-Panel* EntityInspector_constructWindow(){
-	static UnportedPanel panel( "Entity inspector" );
-	GlobalEntityCreator().setKeyValueChangedFunc( []{} ); // must be set
-	return &panel;
-}
-void EntityInspector_construct(){
-}
-void EntityInspector_destroy(){
-}
-std::string EntityInspector_selectedColorKey(){
-	return {};
-}
-void EntityList_Construct(){
-}
-void EntityList_Destroy(){
-}
-void EntityList_toggleShown(){
-	Unported_show( "Entity List" );
-}
-class GraphTreeModel* graph_tree_model_new(){
-	return nullptr;
-}
-void graph_tree_model_delete( GraphTreeModel* model ){
-}
-void graph_tree_model_insert( GraphTreeModel* model, const scene::Instance& instance ){
-}
-void graph_tree_model_erase( GraphTreeModel* model, const scene::Instance& instance ){
-}
-
 // 3C: surface inspector
 
 si_globals_t g_si_globals;

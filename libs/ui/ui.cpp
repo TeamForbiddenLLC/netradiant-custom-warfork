@@ -181,6 +181,11 @@ void Ui::post( std::function<void()> action ){
 	m_redraw = true;
 }
 
+void Ui::postFirst( std::function<void()> action ){
+	m_posted.insert( m_posted.begin(), std::move( action ) );
+	m_redraw = true;
+}
+
 /// \brief Moves events to the current pass. microui sees one button change per pass, and only after it has noticed what is below the mouse.
 /// \return true if there was something
 bool Ui::takeInput(){
