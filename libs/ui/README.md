@@ -17,4 +17,9 @@ Rules for build functions:
 - Pass actions that open modal dialogs or rebuild large parts of the program to `Ui::post()`.
 - Strings that identify widgets have to be unique in their region.
 
+Keyboard: between `Ui::beginNavigation()` and `Ui::endNavigation()` (dialogs and the active tool window have them)
+Tab goes through the widgets in the order they are built, Space and the arrow keys use them, and Return presses a button.
+`Ui::navigate()` handles these keys before anything is built, so dialogs only see a Return that no button has used.
+Elsewhere they stay shortcuts. Own widgets take part by calling `Ui::control()` instead of `mu_update_control()`.
+
 `extern/`: stb_truetype and stb_image_write (public domain), nanosvg (zlib license).

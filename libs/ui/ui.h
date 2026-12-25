@@ -193,8 +193,9 @@ public:
 	}
 	/// \brief Consumes a press of \p key.
 	bool keyPressed( Key key );
+	/// \brief The mouse button was pressed on the widget, or a key activates it.
 	bool pressed( Id id, int button = MouseLeft ) const {
-		return m_mu->mouse_pressed == button && m_mu->focus == id;
+		return ( m_mu->mouse_pressed == button && m_mu->focus == id ) || ( button == MouseLeft && id != 0 && navigation.activated == id );
 	}
 	Id id( std::string_view name ){
 		return mu_get_id( m_mu.get(), name.data(), int( name.size() ) );
@@ -202,12 +203,14 @@ public:
 	enum class Claim : uint8_t
 	{
 		None,
-		Text, ///< keys that can type something. Ctrl with a key and the function keys still trigger shortcuts, if the widget has not consumed them
+		Text, ///< keys that can type something. Function keys, and keys with Ctrl or Alt that type nothing, still trigger shortcuts, if the widget has not consumed them
 		All,
 	};
 	/// \brief A widget has to call this while it uses the keyboard, so that shortcuts are not triggered.
 	void claimKeyboard( Claim claim = Claim::All ){
-		m_keyboardClaimed = std::max( m_keyboardClaimed, claim );
+		if ( m_layerActive ) {
+			m_keyboardClaimed = std::max( m_keyboardClaimed, claim );
+		}
 	}
 	bool keyboardClaimed() const {
 		return keyboardClaim() != Claim::None;
@@ -220,6 +223,33 @@ public:
 	bool popupOpen() const {
 		return !m_popups.empty();
 	}
+
+	// navigation with the keyboard
+
+	/// \brief The following widgets are reached with Tab, until endNavigation(). For dialogs and the active tool window; elsewhere these keys are shortcuts.
+	void beginNavigation();
+	void endNavigation(){
+		navigation.collecting = false;
+	}
+	enum class Control : uint8_t { Button, Toggle, Radio, Combo, Slider, Field, List, Editor };
+	/// \brief mu_update_control() for widgets, which the keyboard can reach too.
+	/// \param group same for the radio buttons that belong together
+	void control( Id id, Rect rect, Control kind, bool enabled = true, const void* group = nullptr, bool checked = false );
+	/// \brief The widget was reached by the keyboard.
+	bool focused( Id id ) const {
+		return navigation.visible && m_mu->focus == id;
+	}
+	/// \brief Frame of the widget that has the keyboard.
+	void drawFocus( Id id, Rect rect );
+	/// \brief Steps that the keyboard moves a slider or combo box. \see Navigation::toEnd
+	int keySteps( Id id ) const {
+		return navigation.stepped == id ? navigation.steps : 0;
+	}
+	/// \brief Steps of a button, which repeats while it is held.
+	int heldSteps( Id id, Rect rect );
+	/// \brief Whole notches of the wheel over the widget, positive is up. They don't scroll the page.
+	/// \param always false: 0 on a page that can scroll, so that it doesn't change values that happen to be below the mouse
+	int wheelSteps( Id id, Rect rect, bool always );
 
 	// drawing
 	void drawRect( Rect rect, Color colour ){
@@ -240,6 +270,18 @@ public:
 	// popups
 	void openPopup( std::string_view name, Rect anchor, bool beside = false );
 	void openPopup( Id id, Rect anchor, bool beside = false );
+	/// \brief Popup of menu items, which gets all keys.
+	/// \param highlighted index of the enabled item to begin with, or -1
+	void openList( Id id, Rect anchor, int highlighted = -1 );
+	enum class ItemState : uint8_t { None, Highlighted, Activated };
+	/// \brief What the keyboard does with the next item of openList(). For menuItem().
+	ItemState nextItem( Rect rect, bool enabled );
+	/// \brief The keyboard and not the mouse chooses in the current popup.
+	bool itemsByKeyboard() const {
+		return m_popupDepth > 0 && m_popupDepth <= int( m_popups.size() ) && m_popups[m_popupDepth - 1].highlighted >= 0;
+	}
+	/// \brief The mouse is over an open popup, not over the widget it belongs to.
+	bool popupHovered() const;
 	bool isPopupOpen( Id id ) const;
 	/// \brief Starts the content of an open popup.
 	bool beginPopup( Id id, int minWidth = 0 );
@@ -252,8 +294,13 @@ public:
 	void tooltip( std::string_view text );
 	/// \brief The interface changes soon without any input.
 	bool animating() const {
-		return m_tooltipPending;
+		return m_tooltipPending || m_repeating;
 	}
+	/// \brief Milliseconds, for delays. Tests can replace it.
+	std::function<uint64_t()> clock;
+	uint64_t time() const;
+	/// \brief Opens an address. Links in texts can only be clicked if this is set.
+	std::function<void( const std::string& address )> openLink;
 
 	// shared state of widgets, there is only one of these at a time
 
@@ -273,6 +320,29 @@ public:
 		Id focusRequest{};
 		bool focusNext{};
 	} field;
+	/// \brief Widgets that Tab goes through, in the order of the last pass.
+	struct Navigation
+	{
+		struct Item
+		{
+			Id id;
+			Control kind;
+			Rect rect;
+			const void* group;
+			bool checked;
+		};
+		static constexpr int toEnd = 1 << 20; ///< steps of the Home and End keys
+		std::vector<Item> items, building;
+		bool collecting{};
+		bool visible{}; ///< the keyboard was used last to choose a widget
+		Id origin{}; ///< the last used widget, where Tab goes on
+		Id activated{}, stepped{}; // valid for one pass
+		int steps{};
+		Id reveal{}; ///< scrolls the page to this widget
+	} navigation;
+	/// \brief Pages around the current widget; null if they don't scroll.
+	std::vector<mu_Container*> pages;
+	std::unordered_map<Id, mu_Vec2> dialogSizes; ///< that resizable dialogs have asked for
 	std::unordered_map<Id, int> listScroll; ///< rows that lists have to show as soon as their size is known
 	struct Drag
 	{
@@ -312,6 +382,11 @@ private:
 		int width{}, wantedWidth{}, height{};
 		int openedPass{};
 		mu_Container* container{};
+		mu_Container* shown{}; ///< container of the last pass
+		// of openList()
+		bool list{};
+		int highlighted{ -1 }, items{}, next{}; ///< only enabled items count
+		bool activate{}, reveal{};
 	};
 	struct Input
 	{
@@ -320,6 +395,11 @@ private:
 		std::vector<Event> events;
 	};
 
+	bool navigates( const Event& event ) const;
+	void navigate();
+	void navigatePopup( Popup& popup );
+	void focusNext( bool back );
+	void focusItem( Id id );
 	bool takeInput();
 	void pass( const std::function<void()>& build );
 	Input disableInput();
@@ -337,6 +417,18 @@ private:
 	bool m_redraw{ true };
 	bool m_keyboardUsedLast{};
 	bool m_building{};
+	bool m_layerActive{ true }; ///< not below a modal dialog
+	bool m_repeating{};
+	struct Repeat
+	{
+		Id id;
+		uint64_t next;
+	} m_repeat{};
+	struct WheelRest
+	{
+		Id id;
+		float notches;
+	} m_wheelRest{};
 
 	std::vector<Event> m_queue, m_events;
 	bool m_unsettled{}; // the mouse has moved since the last two passes
@@ -384,15 +476,17 @@ int tabs( Ui& ui, std::string_view name, std::span<const char* const> labels, in
 // simple widgets
 
 void label( Ui& ui, std::string_view text, int align = 0 );
-/// \brief Wrapped text in the full width.
+/// \brief Wrapped text in the full width. Web and mail addresses can be clicked, see Ui::openLink.
 void paragraph( Ui& ui, const std::string& text );
 void heading( Ui& ui, std::string_view text );
 bool button( Ui& ui, std::string_view text, bool enabled = true );
 /// \param name icon file, also identifies the button
 bool iconButton( Ui& ui, const std::string& name, std::string_view tooltip, bool active = false, bool enabled = true );
-bool checkbox( Ui& ui, std::string_view text, bool& value );
-bool radio( Ui& ui, std::string_view text, int& value, int option );
-bool slider( Ui& ui, std::string_view name, float& value, float min, float max, const char* format = "%.2f" );
+bool checkbox( Ui& ui, std::string_view text, bool& value, bool enabled = true );
+/// \param group address that the buttons of one group have in common, if it is not the one of \p value
+bool radio( Ui& ui, std::string_view text, int& value, int option, bool enabled = true, const void* group = nullptr );
+/// \param step of the arrow keys, 0: a hundredth of the range. The wheel moves by three, Page Up and Page Down by ten of them
+bool slider( Ui& ui, std::string_view name, float& value, float min, float max, const char* format = "%.2f", float step = 0, bool enabled = true );
 bool combo( Ui& ui, std::string_view name, int& current, std::span<const std::string> options );
 
 struct FieldOptions
@@ -412,6 +506,11 @@ struct SpinOptions
 };
 bool spinBox( Ui& ui, std::string_view name, double& value, const SpinOptions& options = {} );
 bool colourPicker( Ui& ui, std::string_view name, float ( &rgb )[3] );
+/// \brief The colour picker \p name shows this hue (0 to 1) for grey, which has none.
+void setPickerHue( Ui& ui, std::string_view name, float hue );
+// all values are from 0 to 1
+void hsvToRgb( const float ( &hsv )[3], float ( &colour )[3] );
+void rgbToHsv( const float ( &colour )[3], float ( &hsv )[3] );
 
 // menus
 
@@ -505,6 +604,7 @@ struct Editor
 	Rect cursor{}; // where it was drawn, for popups
 
 	TextEdit edit{ true };
+	bool readOnly{}; ///< the menu of the right mouse button can only copy. Keys that change the text have to be filtered by the owner
 	std::string search;
 	bool searching{};
 	int scrollX{};
@@ -518,7 +618,8 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor );
 // dialogs and more
 
 /// \brief Centered window with a title. The size is in unscaled pixels. Call endDialog() after the content.
-void beginDialog( Ui& ui, std::string_view title, int width, int height );
+/// \param resizable the corner can be dragged; \p width and \p height are the size at first, and later changes of them are added
+void beginDialog( Ui& ui, std::string_view title, int width, int height, bool resizable = false );
 void endDialog( Ui& ui );
 /// \return index of the pressed button; -1 if closed by Escape
 int messageBox( Ui& ui, std::string_view title, std::string_view text, std::span<const char* const> buttons );
