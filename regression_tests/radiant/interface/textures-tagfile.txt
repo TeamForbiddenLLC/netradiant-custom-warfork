@@ -1,0 +1,14 @@
+# needs WARFORK_DATA
+# own tags are saved when the editor quits. See textures-tagfile.again
+window 1600 1000
+press double billboard
+press texbro_view.png
+press Tags GUI
+press Tags
+command TagAdd
+type apple
+key Return
+press textures/billboard/bigbill1
+press apple
+key Space
+expect :check

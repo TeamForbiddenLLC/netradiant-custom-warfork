@@ -1,0 +1,11 @@
+# after a restart the tag is still there. It is changed, but the file belongs to ShaderPlug since then
+window 1600 1000
+press double billboard
+press Tags
+expect apple
+press textures/billboard/bigbill1
+press apple
+key Space
+answer-box Yes
+command shaderPlug::CreateTagFile
+expect-file again.txt 1 Tag file saved to

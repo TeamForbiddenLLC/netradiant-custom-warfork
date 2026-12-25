@@ -1,0 +1,15 @@
+# the editor doesn't overwrite the tag file that ShaderPlug makes, although it has tags of its own. See plugin-shaderplug-tagfile.again
+window 1600 1000
+# its buttons have names with "light"
+press right Edit
+press Filter Toolbar
+key Escape
+press texbro_view.png
+press Tags GUI
+press Tags
+expect light
+press Textures
+command TagsToggleGui
+command TagPaste
+command shaderPlug::CreateTagFile
+expect-file log.txt 1 Tag file saved to
