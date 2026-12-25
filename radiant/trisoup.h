@@ -1034,19 +1034,19 @@ public:
 			m_render_vertices.reserve( m_vertexInstances.size() );
 			for ( const auto& instance : m_vertexInstances )
 			{
-				m_render_vertices.push_back( PointVertex( vertex3f_for_vector3( instance.getVertex() ), Colour4b( 255, 128, 0, 255 ) ) );
+				m_render_vertices.push_back( PointVertex( vertex3f_for_vector3( instance.getVertex() ), colour_vertex ) );
 			}
 			m_render_faces.clear();
 			m_render_faces.reserve( m_faceInstances.size() );
 			for ( const auto& instance : m_faceInstances )
 			{
-				m_render_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), Colour4b( 255, 128, 0, 255 ) ) );
+				m_render_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), colour_vertex ) );
 			}
 			m_render_polygon_faces.clear();
 			m_render_polygon_faces.reserve( m_polygonFaceInstances.size() );
 			for ( const auto& instance : m_polygonFaceInstances )
 			{
-				m_render_polygon_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), Colour4b( 255, 128, 0, 255 ) ) );
+				m_render_polygon_faces.push_back( PointVertex( vertex3f_for_vector3( instance.getCentroid() ), colour_vertex ) );
 			}
 			m_componentGeometryDirty = false;
 		}
@@ -1055,7 +1055,7 @@ public:
 			for ( const auto& instance : m_vertexInstances )
 			{
 				if ( instance.m_selectable.isSelected() ) {
-					m_render_selected.push_back( PointVertex( vertex3f_for_vector3( instance.getVertex() ), Colour4b( 0, 0, 255, 255 ) ) );
+					m_render_selected.push_back( PointVertex( vertex3f_for_vector3( instance.getVertex() ), colour_selected ) );
 				}
 			}
 			m_render_selected_edges.clear();

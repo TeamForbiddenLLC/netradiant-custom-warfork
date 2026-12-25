@@ -786,23 +786,24 @@ public:
 
 		for ( const CutPoint& point : m_points )
 		{
+			// On an existing vertex: unselected vertex color; new point: selected color
 			const Colour4b colour = point.m_endpoint.isExistingVertex()
-			    ? Colour4b( 255, 255, 0, 255 )
-			    : Colour4b( 0, 255, 0, 255 );
+			    ? colour_vertex
+			    : colour_selected;
 			m_render_points.push_back( PointVertex( vertex3f_for_vector3( point.m_position ), colour ) );
 		}
 		if ( !m_pathMode && m_first.m_valid ) {
 			const Colour4b colour = m_first.m_endpoint.isExistingVertex()
-			    ? Colour4b( 255, 255, 0, 255 )
-			    : Colour4b( 0, 255, 0, 255 );
+			    ? colour_vertex
+			    : colour_selected;
 			m_render_points.push_back( PointVertex( vertex3f_for_vector3( m_first.m_position ), colour ) );
 		}
 		if ( m_hover.m_valid ) {
 			const Colour4b colour = !m_hoverAllowed
 			    ? Colour4b( 255, 0, 0, 255 )
 			    : m_hover.m_endpoint.isExistingVertex()
-			        ? Colour4b( 0, 255, 255, 255 )
-			        : Colour4b( 255, 128, 0, 255 );
+			        ? colour_vertex
+			        : colour_selected;
 			m_render_points.push_back( PointVertex( vertex3f_for_vector3( m_hover.m_position ), colour ) );
 		}
 
