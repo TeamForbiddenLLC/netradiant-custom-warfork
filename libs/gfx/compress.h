@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 
 #if defined( __GNUC__ )
 #pragma GCC diagnostic push
@@ -137,8 +138,10 @@ inline void compressBlock( BlockFormat format, uint8_t ( &block )[64], uint8_t* 
 /// \brief Blocks beyond the right and lower edge repeat the last pixels.
 /// \param pixels RGBA8, tightly packed
 /// \param pitch bytes between rows of blocks in \p out
-inline void compressImage( BlockFormat format, const uint8_t* pixels, uint32_t width, uint32_t height, uint8_t* out, size_t pitch ){
-	for ( uint32_t y = 0; y < height; y += 4, out += pitch )
+/// \param first,last rows of blocks to compress
+inline void compressRows( BlockFormat format, const uint8_t* pixels, uint32_t width, uint32_t height, uint8_t* out, size_t pitch, uint32_t first, uint32_t last ){
+	out += first * pitch;
+	for ( uint32_t y = first * 4; y < last * 4; y += 4, out += pitch )
 	{
 		uint8_t* row = out;
 		for ( uint32_t x = 0; x < width; x += 4, row += blockBytes( format ) )
@@ -158,5 +161,20 @@ inline void compressImage( BlockFormat format, const uint8_t* pixels, uint32_t w
 			compressBlock( format, block, row );
 		}
 	}
+}
+
+/// \brief Compresses the whole image, see compressRows(). Large ones are shared between threads, as rows do not depend on each other.
+inline void compressImage( BlockFormat format, const uint8_t* pixels, uint32_t width, uint32_t height, uint8_t* out, size_t pitch ){
+	const uint32_t rows = ( height + 3 ) / 4;
+	const uint32_t threads = uint64_t( width ) * height < 256 * 256 ? 1 : std::min( { std::max( std::thread::hardware_concurrency(), 1u ), 4u, rows } );
+	const auto run = [=]( uint32_t part ){
+		compressRows( format, pixels, width, height, out, pitch, rows * part / threads, rows * ( part + 1 ) / threads );
+	};
+	std::thread others[3];
+	for ( uint32_t i = 1; i < threads; ++i )
+		others[i - 1] = std::thread( run, i );
+	run( 0 );
+	for ( uint32_t i = 1; i < threads; ++i )
+		others[i - 1].join();
 }
 }
