@@ -98,4 +98,8 @@ inline constexpr char kGetMapFeedback[]      = "get_map_feedback";
 inline constexpr char kHighlightFeedback[]   = "highlight_feedback";
 inline constexpr char kSetMcpDeveloperMode[] = "set_mcp_developer_mode";
 
+// Trisoup branch only (catalog entries are __has_include-guarded).
+inline constexpr char kGetTrisoup[]            = "get_trisoup";
+inline constexpr char kSelectTrisoupVertices[] = "select_trisoup_vertices";
+
 } // namespace McpTools

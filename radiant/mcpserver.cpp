@@ -68,6 +68,12 @@
 #include "map.h"
 #include "patch.h"
 #include "patchmanip.h"
+#if defined(__has_include) && __has_include("trisoup.h")
+#define MCP_HAS_TRISOUP 1
+#include "trisoup.h"
+#else
+#define MCP_HAS_TRISOUP 0
+#endif
 #include "preferences.h"
 #include "select.h"
 #include "tools.h"
@@ -494,6 +500,11 @@ public:
 	// --- descriptors -------------------------------------------------------
 
 	QString instanceKind( scene::Instance& instance ){
+#if MCP_HAS_TRISOUP
+		if ( InstanceTypeCast<TriSoupInstance>::cast( instance ) != nullptr ){
+			return "trisoup";
+		}
+#endif
 		if ( Instance_getBrush( instance ) != nullptr ){
 			return "brush";
 		}
@@ -1317,6 +1328,10 @@ private:
 		m_handlers.insert( { McpTools::kGetMapFeedback, [this]( const QJsonObject& args, CallCtx& ){ return toolGetMapFeedback( args ); } } );
 		m_handlers.insert( { McpTools::kHighlightFeedback, [this]( const QJsonObject& args, CallCtx& ){ return toolHighlightFeedback( args ); } } );
 		m_handlers.insert( { McpTools::kSetMcpDeveloperMode, [this]( const QJsonObject& args, CallCtx& ){ return toolSetMcpDeveloperMode( args ); } } );
+#if MCP_HAS_TRISOUP
+		m_handlers.insert( { McpTools::kGetTrisoup, [this]( const QJsonObject& args, CallCtx& ){ return toolGetTrisoup( args ); } } );
+		m_handlers.insert( { McpTools::kSelectTrisoupVertices, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupVertices( args ); } } );
+#endif
 		m_handlers.insert( { "_bridge_info", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeInfo( args ); } } );
 		m_handlers.insert( { "_bridge_trace", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeTrace( args ); } } );
 		m_handlers.insert( { "_set_log_level", [this]( const QJsonObject& args, CallCtx& ){ return toolSetLogLevel( args ); } } );
@@ -1360,6 +1375,20 @@ private:
 			{ "SelectNudgeUp", { true, "" } }, { "SelectNudgeDown", { true, "" } },
 			{ "SelectNudgeLeft", { true, "" } }, { "SelectNudgeRight", { true, "" } },
 			{ "SnapToGrid", { true, "" } },
+#if MCP_HAS_TRISOUP
+			// Trisoup commands (self-undoing, dialog-free; operate on the
+			// current selection / workzone). CutFace/CutFacesTool excluded:
+			// they enter the interactive cut tool instead of completing.
+			{ "TriSoupPlane", { true, "creates trisoup plane at workzone" } },
+			{ "TriSoupBox", { true, "creates trisoup box at workzone" } },
+			{ "TriSoupFlipDiagonal", { true, "needs selected trisoup faces" } },
+			{ "TriSoupSubdivide", { true, "needs selected trisoup instance" } },
+			{ "TriSoupExtrudeEdges", { true, "needs selected trisoup edges" } },
+			{ "TriSoupExtrudeFaces", { true, "needs selected trisoup faces" } },
+			{ "TriSoupFill", { true, "needs selected trisoup edges" } },
+			{ "TriSoupMergeVertices", { true, "needs >=2 selected trisoup vertices" } },
+			{ "TriSoupDeleteFaces", { true, "deletes selected trisoup faces" } },
+#endif
 		};
 		return policy;
 	}
@@ -4056,6 +4085,91 @@ private:
 		data["index"] = index;
 		return okReply( data );
 	}
+
+#if MCP_HAS_TRISOUP
+	QJsonObject toolGetTrisoup( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		int limit = args["limit"].toInt( 500 );
+		if ( limit < 1 ) limit = 1;
+		if ( limit > 5000 ) limit = 5000;
+		const std::set<TriSoupId> selectedIds = triSoupInstance->selectedVertexIds();
+		QJsonArray vertices;
+		const std::size_t total = triSoup->vertexCount();
+		for ( std::size_t i = 0; i < total && static_cast<int>( i ) < limit; ++i ){
+			const TriSoupId id = triSoup->vertexId( i );
+			QJsonObject vertex;
+			vertex["index"] = static_cast<double>( i );
+			vertex["id"] = static_cast<double>( id );
+			vertex["position"] = vec3Json( triSoup->vertexTransformed( id ) );
+			vertex["selected"] = selectedIds.contains( id );
+			vertices.append( vertex );
+		}
+		QJsonObject data = describeInstance( *instance );
+		data["vertex_count"] = static_cast<double>( total );
+		data["edge_count"] = static_cast<double>( triSoup->edgeCount() );
+		data["polygon_count"] = static_cast<double>( triSoup->polygonCount() );
+		data["face_count"] = static_cast<double>( triSoup->faceCount() );
+		data["selected_vertex_count"] = static_cast<double>( selectedIds.size() );
+		data["vertices"] = vertices;
+		data["vertices_truncated"] = static_cast<double>( total ) > static_cast<double>( vertices.size() );
+		return okReply( data );
+	}
+
+	QJsonObject toolSelectTrisoupVertices( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		const bool add = args["add"].toBool( false );
+		SelectionSystem& sel = GlobalSelectionSystem();
+		if ( !add ){
+			sel.setSelectedAll( false );
+			sel.setSelectedAllComponents( false );
+		}
+		Instance_setSelected( *instance, true );
+		sel.SetMode( SelectionSystem::eComponent );
+		sel.SetComponentMode( SelectionSystem::eVertex );
+		ComponentSelectionState state;
+		if ( add ){
+			state = triSoupInstance->exportComponentSelection();
+		}
+		for ( const QJsonValue& value : args["indices"].toArray() ){
+			const int index = value.toInt( -1 );
+			if ( index < 0 || static_cast<std::size_t>( index ) >= triSoup->vertexCount() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "vertex index %1 out of range (trisoup has %2 vertices)" ).arg( index ).arg( triSoup->vertexCount() ) );
+			}
+			state.m_vertices.push_back( triSoup->vertexId( static_cast<std::size_t>( index ) ) );
+		}
+		triSoupInstance->importComponentSelection( state );
+		SceneChangeNotify();
+		QJsonObject data;
+		data["handle"] = registerHandle( *instance );
+		data["selected_vertices"] = static_cast<double>( triSoupInstance->selectedVertexIds().size() );
+		return okReply( data );
+	}
+#endif
 
 	QJsonObject toolSetMcpDeveloperMode( const QJsonObject& args ){
 		const bool enabled = args["enabled"].toBool( false );

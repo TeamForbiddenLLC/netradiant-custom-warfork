@@ -66,7 +66,7 @@ inline constexpr ToolDef kTools[] = {
 	  true, false, true },
 	{ McpTools::kQueryScene, "Query scene",
 	  "Find instances by classname, key/value, shader, kind (entity|brush|patch) and/or bounds overlap. Returns descriptors with handles, total count and a paging cursor.",
-	  R"({"type":"object","properties":{"classname":{"type":"string"},"key":{"type":"string"},"value":{"type":"string"},"shader":{"type":"string"},"kind":{"type":"string","enum":["entity","brush","patch"]},"bounds_overlap":{"type":"object"},"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":{"type":"string"}},"additionalProperties":false})",
+	  R"({"type":"object","properties":{"classname":{"type":"string"},"key":{"type":"string"},"value":{"type":"string"},"shader":{"type":"string"},"kind":{"type":"string","enum":["entity","brush","patch","trisoup"]},"bounds_overlap":{"type":"object"},"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":{"type":"string"}},"additionalProperties":false})",
 	  true, false, true },
 	{ McpTools::kGetEntity, "Get entity",
 	  "Classname, key/value pairs (insertion order), bounds and child descriptors for one entity handle.",
@@ -336,6 +336,16 @@ inline constexpr ToolDef kTools[] = {
 	  "Enable or disable MCP developer mode in the running editor (same switch as Preferences -> MCP -> developer (requires python); takes effect immediately, no restart). Enabling requires a Python interpreter on PATH (python3/python/py) and fails with precondition when none is found - in that case ask the user instead of forcing it. Disabling always succeeds and also hides the developer tools again.",
 	  R"({"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"],"additionalProperties":false})",
 	  false, false, true },
+#if defined(__has_include) && __has_include("trisoup.h")
+	{ McpTools::kGetTrisoup, "Get trisoup",
+	  "Trisoup mesh info: vertex/edge/polygon/face counts, selected vertex count, and vertex positions (index, id, selected) up to limit. Trisoup branch only.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":5000}},"required":["handle"],"additionalProperties":false})",
+	  true, false, true },
+	{ McpTools::kSelectTrisoupVertices, "Select trisoup vertices",
+	  "Select trisoup vertices by index (see get_trisoup) in component vertex mode. Without add, previous component selection is replaced. Then transform_selection moves them. Trisoup branch only.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"indices":{"type":"array","items":{"type":"integer"}},"add":{"type":"boolean"}},"required":["handle","indices"],"additionalProperties":false})",
+	  false, false, false },
+#endif
 };
 
 struct ResourceDef {

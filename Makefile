@@ -882,7 +882,7 @@ libwebplib.$(A): \
 
 $(INSTALLDIR)/netradiant-mcp.$(EXE): LDFLAGS_EXTRA := $(MWINDOWS)
 $(INSTALLDIR)/netradiant-mcp.$(EXE): LIBS_EXTRA := $(LIBS_QTCORE) $(LIBS_QTNETWORK)
-$(INSTALLDIR)/netradiant-mcp.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_QTCORE) $(CPPFLAGS_QTNETWORK) -Itools/mcp
+$(INSTALLDIR)/netradiant-mcp.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_QTCORE) $(CPPFLAGS_QTNETWORK) -Itools/mcp -Iradiant
 $(INSTALLDIR)/netradiant-mcp.$(EXE): \
 	tools/mcp/netradiant_mcp.o \
 

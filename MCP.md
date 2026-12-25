@@ -331,6 +331,32 @@ above. Useful surfaces:
 - **Screenshot precondition** — GL view not ready or screen updates off;
   bring the camera window to front / re-enable updates and retry.
 
+## Trisoups (trisoup branch only)
+
+On the `trisoup` branch the endpoint adds trisoup awareness:
+
+- `get_trisoup {handle, limit?}` — vertex/edge/polygon/face counts and
+  vertex positions (`index`, `id`, `position`, `selected`). Indices are
+  positional within the current topology: re-query after topology
+  changes (subdivide/extrude/delete/cut).
+- `select_trisoup_vertices {handle, indices[], add?}` — select mesh
+  vertices by index (component vertex mode). `transform_selection` then
+  moves them; `TriSoupMergeVertices` (below) merges ≥2 selected vertices.
+- `execute_command` additionally allowlists the dialog-free trisoup
+  commands, all self-undoing and selection-driven:
+  `TriSoupPlane`/`TriSoupBox` (create at the workzone),
+  `TriSoupFlipDiagonal`, `TriSoupSubdivide`, `TriSoupExtrudeEdges`,
+  `TriSoupExtrudeFaces`, `TriSoupFill`, `TriSoupMergeVertices`,
+  `TriSoupDeleteFaces`. Each is a no-op when its selection prerequisite
+  isn't met — check the editor log/`undo.added`.
+  `TriSoupCutFace`/`TriSoupCutFacesTool` are deliberately **not**
+  allowlisted: they enter the interactive cut tool, which MCP cannot
+  drive.
+
+Brush-face tools (`get_brush`, `select_faces`, `transform_face_uv`, ...)
+do not apply to trisoup instances, and trisoup UV editing remains
+unsupported (no UV storage model for trisoups yet).
+
 ## Safety
 
 - The bridge is **local only** (127.0.0.1, ephemeral port, per-launch
