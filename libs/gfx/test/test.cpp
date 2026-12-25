@@ -924,7 +924,7 @@ static void testCompression(){
 	desc.filter = Filter::NearestMipmapNearest;
 	desc.clamp = true;
 	// all levels of a gradient, compared with the uncompressed texture
-	const uint32_t sizes[][2] = { { 64, 64 }, { 13, 7 }, { 1, 1 }, { 2, 3 }, { 3, 1 }, { 5, 4 }, { 6, 130 }, { 130, 6 }, { 257, 2 } };
+	const uint32_t sizes[][2] = { { 64, 64 }, { 13, 7 }, { 1, 1 }, { 2, 3 }, { 3, 1 }, { 5, 4 }, { 6, 130 }, { 130, 6 }, { 257, 2 }, { 300, 259 } }; // the last one uses threads
 	for ( const auto& [ width, height ] : sizes )
 		for ( const bool opaque : { true, false } )
 		{
