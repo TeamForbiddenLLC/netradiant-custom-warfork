@@ -28,6 +28,7 @@
 #include "rect_t.h"
 
 inline int g_SELECT_EPSILON = 12;
+inline int g_vertexPointSize = 10; // draw size (px) of vertex points; preference "VertexSize"
 extern float g_manipulatorScale;
 
 using DeviceVector = Vector2;

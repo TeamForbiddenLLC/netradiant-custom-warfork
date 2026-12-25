@@ -20,6 +20,7 @@
  */
 
 #include "renderstate.h"
+#include "selection_.h"
 
 #include "debugging/debugging.h"
 
@@ -1717,6 +1718,19 @@ public:
 
 OpenGLStateMap* g_openglStates = 0;
 
+void RenderState_setVertexPointSize( int size ){
+	if ( g_openglStates == nullptr ){
+		return;
+	}
+	for ( auto it = g_openglStates->begin(); it != g_openglStates->end(); ++it ){
+		const char* name = it->first.c_str();
+		if ( string_equal( name, "$POINT" ) || string_equal( name, "$DEEPPOINT" ) ||
+		     string_equal( name, "$BIGPOINT" ) || string_equal( name, "$SELPOINT" ) ){
+			it->second.m_pointsize = static_cast<unsigned int>( size );
+		}
+	}
+}
+
 inline GLenum convertBlendFactor( BlendFactor factor ){
 	switch ( factor )
 	{
@@ -1801,30 +1815,30 @@ void OpenGLShader::construct( const char* name ){
 			state.m_sort = OpenGLState::eSortText;
 		}
 		else if ( string_equal( name + 1, "POINT" ) ) {
-			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_BLEND;
 			state.m_sort = OpenGLState::eSortControlFirst;
-			state.m_pointsize = 6;
+			state.m_pointsize = static_cast<unsigned int>( g_vertexPointSize );
 		}
 		else if ( string_equal( name + 1, "DEEPPOINT" ) ) {
-			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_BLEND;
 			state.m_sort = OpenGLState::eSortControlFirst;
-			state.m_pointsize = 6;
+			state.m_pointsize = static_cast<unsigned int>( g_vertexPointSize );
 
 			OpenGLState& hiddenLine = appendDefaultPass(); // glBeginQuery glEndQuery
 			hiddenLine.m_state = RENDER_DEPTHTEST;
 			hiddenLine.m_sort = OpenGLState::eSortControlFirst - 1;
-			hiddenLine.m_pointsize = 6;
+			hiddenLine.m_pointsize = static_cast<unsigned int>( g_vertexPointSize );
 			hiddenLine.m_depthfunc = GL_LEQUAL;
 		}
 		else if ( string_equal( name + 1, "SELPOINT" ) ) {
-			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_BLEND;
 			state.m_sort = OpenGLState::eSortControlFirst + 1;
-			state.m_pointsize = 4;
+			state.m_pointsize = static_cast<unsigned int>( g_vertexPointSize );
 		}
 		else if ( string_equal( name + 1, "BIGPOINT" ) ) {
-			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
+			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHWRITE | RENDER_BLEND;
 			state.m_sort = OpenGLState::eSortGUI1 + 1;
-			state.m_pointsize = 6;
+			state.m_pointsize = static_cast<unsigned int>( g_vertexPointSize );
 		}
 		else if ( string_equal( name + 1, "PIVOT" ) ) {
 			state.m_state = RENDER_COLOURARRAY | RENDER_COLOURWRITE | RENDER_DEPTHTEST | RENDER_DEPTHWRITE;

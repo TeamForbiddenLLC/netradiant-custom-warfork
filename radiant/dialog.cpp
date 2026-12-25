@@ -51,6 +51,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QString>
+#include <QColorDialog>
+#include <QPushButton>
 
 
 struct DialogSliderRow
@@ -484,6 +486,43 @@ QWidget* Dialog::addTextEntry( QGridLayout* grid, const char* name, const String
 	AddTextEntryData( *entry, importCallback, exportCallback );
 
 	DialogGrid_packRow( grid, entry, name );
+	return entry;
+}
+
+QWidget* Dialog::addColorEntry( QGridLayout* grid, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
+	auto *entry = new QLineEdit;
+	AddTextEntryData( *entry, importCallback, exportCallback );
+
+	auto *button = new QPushButton( QStringLiteral( "Pick…" ) );
+	button->setToolTip( QStringLiteral( "Choose color" ) );
+	const auto updateSwatch = [button, entry](){
+		int r = 0, g = 0, b = 0, a = 255;
+		if ( sscanf( entry->text().toLatin1().constData(), "%d %d %d %d", &r, &g, &b, &a ) >= 3 ){
+			const QColor color( qBound( 0, r, 255 ), qBound( 0, g, 255 ), qBound( 0, b, 255 ), qBound( 0, a, 255 ) );
+			button->setStyleSheet( QStringLiteral( "background-color: %1" ).arg( color.name( QColor::HexArgb ) ) );
+		}
+	};
+	QObject::connect( entry, &QLineEdit::textChanged, [updateSwatch]( const QString& ){ updateSwatch(); } );
+	QObject::connect( button, &QPushButton::clicked, [entry, updateSwatch](){
+		int r = 255, g = 255, b = 255, a = 255;
+		sscanf( entry->text().toLatin1().constData(), "%d %d %d %d", &r, &g, &b, &a );
+		const QColor chosen = QColorDialog::getColor(
+			QColor( qBound( 0, r, 255 ), qBound( 0, g, 255 ), qBound( 0, b, 255 ), qBound( 0, a, 255 ) ),
+			entry->window(), QStringLiteral( "Choose color" ), QColorDialog::ShowAlphaChannel );
+		if ( chosen.isValid() ){
+			entry->setText( QStringLiteral( "%1 %2 %3 %4" )
+				.arg( chosen.red() ).arg( chosen.green() ).arg( chosen.blue() ).arg( chosen.alpha() ) );
+			updateSwatch();
+		}
+	} );
+
+	auto *holder = new QWidget;
+	auto *hbox = new QHBoxLayout( holder );
+	hbox->setContentsMargins( 0, 0, 0, 0 );
+	hbox->addWidget( entry, 1 );
+	hbox->addWidget( button );
+
+	DialogGrid_packRow( grid, holder, name );
 	return entry;
 }
 

@@ -78,6 +78,9 @@ public:
 	QWidget* appendEntry( const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
 		return m_dialog.addTextEntry( m_grid, name, importCallback, exportCallback );
 	}
+	QWidget* appendColorEntry( const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback ){
+		return m_dialog.addColorEntry( m_grid, name, importCallback, exportCallback );
+	}
 	QWidget* appendEntry( const char* name, CopiedString& data ){
 		return m_dialog.addEntry( m_grid, name, data );
 	}

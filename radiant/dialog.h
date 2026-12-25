@@ -143,6 +143,10 @@ public:
 	void addRadioIcons    ( QGridLayout *grid, const char* name, StringArrayRange icons, const IntImportCallback& importCallback, const IntExportCallback& exportCallback );
 	void addRadioIcons    ( QGridLayout *grid, const char* name, int& data, StringArrayRange icons );
 	QWidget* addTextEntry ( QGridLayout *grid, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
+	// Text entry holding an "R G B A" color string, with a swatch button
+	// opening QColorDialog; the entry stays the bound widget (OK/Cancel
+	// semantics unchanged), the button only edits its text.
+	QWidget* addColorEntry( QGridLayout *grid, const char* name, const StringImportCallback& importCallback, const StringExportCallback& exportCallback );
 	QWidget* addEntry     ( QGridLayout *grid, const char* name, CopiedString& data ){
 		return addTextEntry( grid, name, StringImportCallback( StringImportCaller( data ) ), StringExportCallback( StringExportCaller( data ) ) );
 	}

@@ -292,9 +292,13 @@ inline Colour4b g_colour_x( 255, 0, 0, 255 );
 inline Colour4b g_colour_y( 0, 255, 0, 255 );
 inline Colour4b g_colour_z( 0, 0, 255, 255 );
 
-const Colour4b colour_vertex( 0, 255, 0, 255 );
-const Colour4b colour_occluded( 74, 150, 75, 255 );
-const Colour4b colour_selected( 0, 0, 255, 255 );
+// Vertex point colors (preferences: VertexColor / VertexColorSelected).
+inline Colour4b colour_vertex( 255, 0, 255, 255 );
+inline Colour4b colour_selected( 255, 255, 0, 255 );
+
+// Implemented in radiant/renderstate.cpp; updates $POINT/$SELPOINT-class
+// OpenGL states to the given size in pixels (no-op before states exist).
+void RenderState_setVertexPointSize( int size );
 
 inline bool operator<( const Colour4b& self, const Colour4b& other ){
 	if ( self.r != other.r ) {
@@ -963,7 +967,9 @@ public:
 				GLuint sampleCount;
 				gl().glGetQueryObjectuiv( p.query, GL_QUERY_RESULT, &sampleCount );
 				if ( sampleCount == 0 ){
-					p.colour = colour_occluded;
+					// Occluded (see-through) points: unselected color at 85% opacity
+					p.colour = colour_vertex;
+					p.colour.a = static_cast<unsigned char>( colour_vertex.a * 0.85f );
 				}
 				else{
 					p.colour = colour_vertex;
