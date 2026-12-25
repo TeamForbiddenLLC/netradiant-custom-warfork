@@ -25,12 +25,12 @@
 #include "ConfigDialog.h"
 
 void DoAboutDlg(){
-	constexpr char msg[] = "Version 1.000<br><br>"
-	                       "Gtk port by Leonardo Zide<br>"
-	                       "<a href='mailto:leo@lokigames.com'>leo@lokigames.com</a><br><br>"
-	                       "Written by Geoffrey DeWan<br>"
-	                       "<a href='mailto:gdewan@prairienet.org'>gdewan@prairienet.org</a><br><br>"
-	                       "Built against NetRadiant " RADIANT_VERSION "<br>"
+	constexpr char msg[] = "Version 1.000\n\n"
+	                       "Gtk port by Leonardo Zide\n"
+	                       "leo@lokigames.com\n\n"
+	                       "Written by Geoffrey DeWan\n"
+	                       "gdewan@prairienet.org\n\n"
+	                       "Built against NetRadiant " RADIANT_VERSION "\n"
 	                       __DATE__;
-	GlobalRadiant().m_pfnMessageBox( g_pRadiantWnd, msg, "About Portal Viewer", EMessageBoxType::Info, 0 );
+	GlobalRadiant().m_pfnMessageBox( msg, "About Portal Viewer", EMessageBoxType::Info, 0 );
 }

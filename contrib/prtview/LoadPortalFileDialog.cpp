@@ -25,64 +25,40 @@
 #include "stream/stringstream.h"
 #include "os/path.h"
 
-#include "qerplugin.h"
+#include "ipluginui.h"
 
 #include "prtview.h"
 #include "portals.h"
 
-#include <QDialog>
-#include <QLineEdit>
-#include <QDialogButtonBox>
-#include <QVBoxLayout>
-#include <QApplication>
-#include <QStyle>
-#include <QAction>
-#include <QCheckBox>
-
 
 bool DoLoadPortalFileDialog(){
-	QDialog dialog( g_pRadiantWnd, Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog.setWindowTitle( "Load .prt" );
-
-	QLineEdit *line;
-	QCheckBox *check3d, *check2d;
-
-	{
-		auto *vbox = new QVBoxLayout( &dialog );
-		{
-			vbox->addWidget( line = new QLineEdit );
-			auto *button = line->addAction( QApplication::style()->standardIcon( QStyle::SP_DialogOpenButton ), QLineEdit::ActionPosition::TrailingPosition );
-			QObject::connect( button, &QAction::triggered, [line](){
-				if ( const char* filename = GlobalRadiant().m_pfnFileDialog( g_pRadiantWnd, true, "Locate portal (.prt) file", line->text().toLatin1().constData(), "*.prt", true, false, false ) )
-					line->setText( filename );
-			} );
-		}
-		{
-			vbox->addWidget( check3d = new QCheckBox( "Show 3D" ) );
-			vbox->addWidget( check2d = new QCheckBox( "Show 2D" ) );
-		}
-		{
-			auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-			vbox->addWidget( buttons );
-			QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-			QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-		}
-	}
-
-
 	portals.fn = StringStream( PathExtensionless( GlobalRadiant().getMapName() ), ".prt" );
 
-	line->setText( portals.fn.c_str() );
-	check3d->setChecked( portals.show_3d );
-	check2d->setChecked( portals.show_2d );
+	std::string line = portals.fn.c_str();
+	bool show_3d = portals.show_3d;
+	bool show_2d = portals.show_2d;
 
-	if ( dialog.exec() ) {
-		portals.fn = line->text().toLatin1().constData();
+	if ( GlobalPluginUi().runDialog( "Load .prt", 420, 3, c_buttonsOkCancel, [&]( ui::Ui& ui ){
+		ui::row( ui, { -ui.rowHeight() - ui.style().spacing, -1 } );
+		ui::textField( ui, "!file", line );
+		if ( ui::iconButton( ui, "file_open.png", "" ) ) {
+			ui.post( [&line, &ui]{
+				if ( const char* filename = GlobalRadiant().m_pfnFileDialog( true, "Locate portal (.prt) file", line.c_str(), "*.prt", true, false, false ) ) {
+					line = filename;
+					ui.field.id = ui.field.finishedId = 0; // a field that is edited would keep its text
+				}
+			} );
+		}
+		ui::row( ui, { -1 } );
+		ui::checkbox( ui, "Show 3D", show_3d );
+		ui::checkbox( ui, "Show 2D", show_2d );
+	} ) == 0 ) {
+		portals.fn = line.c_str();
 
 		portals.Purge();
 
-		portals.show_3d = check3d->isChecked();
-		portals.show_2d = check2d->isChecked();
+		portals.show_3d = show_3d;
+		portals.show_2d = show_2d;
 		return true;
 	}
 

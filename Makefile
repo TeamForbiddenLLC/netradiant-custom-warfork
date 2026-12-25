@@ -442,7 +442,11 @@ binaries-radiant-modules: \
 .PHONY: binaries-radiant-plugins
 binaries-radiant-plugins: \
 	$(INSTALLDIR)/plugins/brushexport.$(DLL) \
+	$(INSTALLDIR)/plugins/prtview.$(DLL) \
+	$(INSTALLDIR)/plugins/shaderplug.$(DLL) \
 	$(INSTALLDIR)/plugins/sunplug.$(DLL) \
+	$(INSTALLDIR)/plugins/terrain_generator.$(DLL) \
+	$(INSTALLDIR)/plugins/ufoaiplug.$(DLL) \
 
 .PHONY: binaries-radiant
 binaries-radiant-core: \
@@ -1307,17 +1311,18 @@ $(INSTALLDIR)/plugins/brushexport.$(DLL): \
 	contrib/brushexport/plugin.o \
 	libui.$(A) \
 
-$(INSTALLDIR)/plugins/prtview.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/prtview.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/prtview.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/prtview.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/prtview.$(DLL): \
 	contrib/prtview/AboutDialog.o \
 	contrib/prtview/ConfigDialog.o \
 	contrib/prtview/LoadPortalFileDialog.o \
 	contrib/prtview/portals.o \
 	contrib/prtview/prtview.o \
+	libui.$(A) \
 
-$(INSTALLDIR)/plugins/shaderplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS) $(LIBS_XML)
-$(INSTALLDIR)/plugins/shaderplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) $(CPPFLAGS_XML) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/shaderplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_XML)
+$(INSTALLDIR)/plugins/shaderplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) $(CPPFLAGS_XML) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/shaderplug.$(DLL): \
 	contrib/shaderplug/shaderplug.o \
 	libxmllib.$(A) \
@@ -1328,13 +1333,14 @@ $(INSTALLDIR)/plugins/sunplug.$(DLL): \
 	contrib/sunplug/sunplug.o \
 	libui.$(A) \
 
-$(INSTALLDIR)/plugins/terrain_generator.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/terrain_generator.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/terrain_generator.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/terrain_generator.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/terrain_generator.$(DLL): \
 	contrib/terrain_generator/terrain_generator.o \
 	contrib/terrain_generator/noise.o \
 	contrib/terrain_generator/terrain_engine.o \
 	contrib/terrain_generator/brush_builder.o \
+	libui.$(A) \
 
 $(INSTALLDIR)/qdata3.$(EXE): LIBS_EXTRA := $(LIBS_XML)
 $(INSTALLDIR)/qdata3.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_XML) -Itools/quake2/common -Ilibs -Iinclude -Wno-format-overflow
@@ -1398,8 +1404,8 @@ $(INSTALLDIR)/q2map.$(EXE): \
 	libl_net.$(A) \
 	$(if $(findstring Win32,$(OS)),icons/q2map.o,) \
 
-$(INSTALLDIR)/plugins/ufoaiplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/ufoaiplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/ufoaiplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/ufoaiplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/ufoaiplug.$(DLL): \
 	contrib/ufoaiplug/ufoai_filters.o \
 	contrib/ufoaiplug/ufoai_gtk.o \

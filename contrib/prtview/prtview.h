@@ -20,5 +20,3 @@
 #pragma once
 
 #define MSG_PREFIX "Portal Viewer plugin: "
-
-extern class QWidget *g_pRadiantWnd;

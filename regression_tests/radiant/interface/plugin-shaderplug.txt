@@ -1,0 +1,12 @@
+# message boxes of a plugin
+window 1200 800
+command shaderPlug::About
+expect-file log.txt 1 by Shaderman (shaderman@gmx.net)
+command shaderPlug::CreateTagFile
+expect-file log.txt 1 Tag file saved to
+command shaderPlug::CreateTagFile
+expect-file log.txt 1 A tag file already exists!
+expect-file log.txt 1 Tag file saved to
+answer-box Yes
+command shaderPlug::CreateTagFile
+expect-file log.txt 2 Tag file saved to

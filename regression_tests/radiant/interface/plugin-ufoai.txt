@@ -1,0 +1,13 @@
+# commands of the plugin for UFO:AI. Its toolbar needs that game
+window 1200 800
+expect-not ufoai_level1
+command uFO:AI::About
+expect-file log.txt 1 UFO:AI Plugin (http://ufoai.sf.net)
+command uFO:AI::PerformCheck
+expect-file log.txt 1 No civilian start positions (info_civilian_start)
+expect-file log.txt 1 Worldspawn: No maxlevel defined
+command uFO:AI::Worldspawn
+save worldspawn.map
+expect-file worldspawn.map 1 "maxlevel" "5"
+command uFO:AI::PerformCheck
+expect-file log.txt 1 Worldspawn: No maxlevel defined

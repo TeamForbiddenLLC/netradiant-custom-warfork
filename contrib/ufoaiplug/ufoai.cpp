@@ -57,10 +57,7 @@ public:
 
 namespace UFOAI
 {
-QWidget* g_mainwnd;
-
 const char* init( void* hApp, void* pMainWidget ){
-	g_mainwnd = static_cast<QWidget*>( pMainWidget );
 	return "Initializing GTKRadiant UFOAI plugin";
 }
 const char* getName(){
@@ -76,12 +73,11 @@ const char* getCommandTitleList(){
 void dispatch( const char* command, float* vMin, float* vMax, bool bSingleBrush ){
 	const char *message = nullptr;
 	if ( string_equal( command, "About" ) ) {
-		GlobalRadiant().m_pfnMessageBox( g_mainwnd,
-		                                 "UFO:AI Plugin (<a href='http://ufoai.sf.net'>http://ufoai.sf.net</a>)"
-										 "<br>Build: " __DATE__
-										 "<br>Radiant version: " RADIANT_VERSION
-										 "<br>Plugin version: " PLUGIN_VERSION
-										 "<br>Author: Martin Gerhardy (tlh2000/mattn)<br>",
+		GlobalRadiant().m_pfnMessageBox( "UFO:AI Plugin (http://ufoai.sf.net)"
+										 "\nBuild: " __DATE__
+										 "\nRadiant version: " RADIANT_VERSION
+										 "\nPlugin version: " PLUGIN_VERSION
+										 "\nAuthor: Martin Gerhardy (tlh2000/mattn)\n",
 										 "About", EMessageBoxType::Info, 0 );
 	}
 	else if ( string_equal( command, "Level 1" ) ) {
@@ -131,8 +127,7 @@ void dispatch( const char* command, float* vMin, float* vMax, bool bSingleBrush 
 	}
 
 	if ( message != nullptr ) {
-		GlobalRadiant().m_pfnMessageBox( g_mainwnd,
-		                                 message, "Note",
+		GlobalRadiant().m_pfnMessageBox( message, "Note",
 		                                 EMessageBoxType::Info, 0 );
 	}
 	SceneChangeNotify();
