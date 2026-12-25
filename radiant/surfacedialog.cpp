@@ -133,7 +133,9 @@ struct PatchUVOverlay
 
 class SurfaceTextureView final : public QOpenGLWidget
 {
-	static constexpr float kMinZoom = 0.125f;
+	// Faces can span dozens of tiles (large brushes at fine texel density);
+	// fitting those needs a zoom far below 1/8, so allow going much lower.
+	static constexpr float kMinZoom = 0.001f;
 	static constexpr float kMaxZoom = 32.0f;
 
 	enum class UVHandle { None, ScaleLeft, ScaleRight, ScaleTop, ScaleBottom, Rotate };
@@ -1475,10 +1477,14 @@ protected:
 					event->accept();
 					return;
 				}
+				// Scaling pivots on the opposite edge center (that side stays
+				// locked); the transformation origin is only for rotating.
+				// The side handles always manipulate the whole surface, in
+				// every edit mode (also for patches), so this applies always.
 				if ( handle == UVHandle::ScaleLeft || handle == UVHandle::ScaleRight ) {
 					CaptureDragStart();
 					m_uvDrag = UVDrag::ScaleU;
-					m_dragOrigin = m_origin;
+					m_dragOrigin = Vector2( handle == UVHandle::ScaleLeft ? bounds.maxU : bounds.minU, bounds.MidV() );
 					m_dragStartBounds = bounds;
 					m_dragEdge = handle == UVHandle::ScaleLeft ? bounds.minU : bounds.maxU;
 					m_dragGrab = Vector2( m_dragEdge - tile.x(), 0.0f );
@@ -1490,7 +1496,7 @@ protected:
 				if ( handle == UVHandle::ScaleTop || handle == UVHandle::ScaleBottom ) {
 					CaptureDragStart();
 					m_uvDrag = UVDrag::ScaleV;
-					m_dragOrigin = m_origin;
+					m_dragOrigin = Vector2( bounds.MidU(), handle == UVHandle::ScaleTop ? bounds.maxV : bounds.minV );
 					m_dragStartBounds = bounds;
 					m_dragEdge = handle == UVHandle::ScaleTop ? bounds.minV : bounds.maxV;
 					m_dragGrab = Vector2( 0.0f, m_dragEdge - tile.y() );
