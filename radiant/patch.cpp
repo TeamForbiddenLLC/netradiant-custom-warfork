@@ -186,7 +186,9 @@ void Patch::setDims( std::size_t w, std::size_t h ){
 }
 
 inline const Colour4b& colour_for_index( std::size_t i, std::size_t width ){
-	return ( i % 2 || ( i / width ) % 2 ) ? colour_inside : colour_corner;
+	(void)i;
+	(void)width;
+	return colour_vertex; // unselected-point preference color
 }
 
 inline bool float_valid( float f ){

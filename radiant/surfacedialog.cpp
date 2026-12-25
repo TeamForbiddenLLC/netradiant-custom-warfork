@@ -83,6 +83,7 @@
 #include "dialog.h"
 #include "brush.h"
 #include "patch.h"
+#include "selection_.h"
 #include "commands.h"
 #include "stream/stringstream.h"
 #include "grid.h"
@@ -1280,6 +1281,7 @@ protected:
 						}
 						gl().glEnd();
 						const float s = static_cast<float>( m_scale );
+						const float vscale = static_cast<float>( g_vertexPointSize ) / 6.0f;
 						const bool activePointPatch = m_uvDrag == UVDrag::PatchPoint
 						                              && m_dragPointPatch >= 0
 						                              && static_cast<std::size_t>( m_dragPointPatch ) < m_dragStartPatches.size()
@@ -1298,31 +1300,35 @@ protected:
 							const Vector2& p = patch.controlPoints[i];
 							const float x = toScreenX( p.x() );
 							const float y = toScreenY( p.y() );
-							const float half = ( active ? 4.5f : selected ? 3.6f : 3.0f ) * s;
+							const float half = ( active ? 4.5f : selected ? 3.6f : 3.0f ) * s * vscale;
 							gl().glVertex2f( x - half, y - half );
 							gl().glVertex2f( x + half, y - half );
 							gl().glVertex2f( x + half, y + half );
 							gl().glVertex2f( x - half, y + half );
 						}
 						gl().glEnd();
-						// fill pass: yellow normal, cyan selected, pale active
+						// fill pass: vertex preference colors (unselected/selected;
+						// active is the selected color lightened toward white)
 						for ( std::size_t i = 0; i < patch.controlPoints.size(); ++i ) {
 							bool active = false;
 							bool selected = false;
 							pointState( i, active, selected );
 							if ( active ) {
-								gl().glColor4f( 1.0f, 1.0f, 0.75f, 1.0f );
+								const auto mix = []( unsigned char c ){
+									return static_cast<float>( c ) / 255.0f * 0.5f + 0.5f;
+								};
+								gl().glColor4f( mix( colour_selected.r ), mix( colour_selected.g ), mix( colour_selected.b ), 1.0f );
 							}
 							else if ( selected ) {
-								gl().glColor4f( 0.35f, 0.95f, 1.0f, 1.0f );
+								gl().glColor4f( colour_selected.r / 255.0f, colour_selected.g / 255.0f, colour_selected.b / 255.0f, 1.0f );
 							}
 							else {
-								gl().glColor4f( 1.0f, 0.95f, 0.35f, 1.0f );
+								gl().glColor4f( colour_vertex.r / 255.0f, colour_vertex.g / 255.0f, colour_vertex.b / 255.0f, 1.0f );
 							}
 							const Vector2& p = patch.controlPoints[i];
 							const float x = toScreenX( p.x() );
 							const float y = toScreenY( p.y() );
-							const float half = ( active ? 3.2f : selected ? 2.6f : 2.0f ) * s;
+							const float half = ( active ? 3.2f : selected ? 2.6f : 2.0f ) * s * vscale;
 							gl().glBegin( GL_QUADS );
 							gl().glVertex2f( x - half, y - half );
 							gl().glVertex2f( x + half, y - half );

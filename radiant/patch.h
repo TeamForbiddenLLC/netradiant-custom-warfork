@@ -146,9 +146,6 @@ inline void copy_ctrl( PatchControlIter ctrl, PatchControlConstIter begin, Patch
 	std::copy( begin, end, ctrl );
 }
 
-const Colour4b colour_corner( 0, 255, 0, 255 );
-const Colour4b colour_inside( 255, 0, 255, 255 );
-
 class Patch;
 
 class PatchFilter
@@ -1442,7 +1439,6 @@ public:
 		for ( const auto& instance : m_ctrl_instances )
 		{
 			if ( instance.m_selectable.isSelected() ) {
-				const Colour4b colour_selected( 0, 0, 255, 255 );
 				m_render_selected.push_back( PointVertex( reinterpret_cast<Vertex3f&>( ctrl->m_vertex ), colour_selected ) );
 			}
 			++ctrl;

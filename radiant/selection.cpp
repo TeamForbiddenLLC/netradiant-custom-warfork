@@ -2633,6 +2633,41 @@ void ManipulatorDepthOcclusion_importBool( bool value ){
 void ManipulatorDepthOcclusion_exportBool( const BoolImportCallback& importer ){
 	importer( g_manipulatorDepthOcclusion );
 }
+
+int VertexSize_clamp( int value ){
+	return value < 1 ? 1 : value > 64 ? 64 : value;
+}
+
+void VertexSize_importString( const char* value ){
+	int parsed;
+	if ( !string_parse_int( value, parsed ) ){
+		parsed = 10;
+	}
+	g_vertexPointSize = VertexSize_clamp( parsed );
+	RenderState_setVertexPointSize( g_vertexPointSize );
+}
+
+void VertexSize_importInt( int value ){
+	g_vertexPointSize = VertexSize_clamp( value );
+	RenderState_setVertexPointSize( g_vertexPointSize );
+	SceneChangeNotify();
+}
+
+void VertexSize_exportInt( const IntImportCallback& importer ){
+	importer( g_vertexPointSize );
+}
+
+inline void VertexColour4b_importString( Colour4b& self, const char* string ){
+	if ( 4 != sscanf( string, "%hhu %hhu %hhu %hhu", &self.r, &self.g, &self.b, &self.a ) ){
+		self = Colour4b( 0, 0, 0, 255 );
+	}
+}
+
+inline void VertexColour4b_exportString( const Colour4b& self, const StringImportCallback& importer ){
+	char buffer[64];
+	sprintf( buffer, "%hhu %hhu %hhu %hhu", self.r, self.g, self.b, self.a );
+	importer( buffer );
+}
 }
 
 typedef FreeCaller<void(const char*), ManipulatorScale_importString> ManipulatorScaleImportStringCaller;
@@ -2641,11 +2676,19 @@ typedef FreeCaller<void(const FloatImportCallback&), ManipulatorScale_exportFloa
 typedef FreeCaller<void(const char*), ManipulatorDepthOcclusion_importString> ManipulatorDepthOcclusionImportStringCaller;
 typedef FreeCaller<void(bool), ManipulatorDepthOcclusion_importBool> ManipulatorDepthOcclusionImportBoolCaller;
 typedef FreeCaller<void(const BoolImportCallback&), ManipulatorDepthOcclusion_exportBool> ManipulatorDepthOcclusionExportBoolCaller;
+typedef FreeCaller<void(const char*), VertexSize_importString> VertexSizeImportStringCaller;
+typedef FreeCaller<void(int), VertexSize_importInt> VertexSizeImportIntCaller;
+typedef FreeCaller<void(const IntImportCallback&), VertexSize_exportInt> VertexSizeExportIntCaller;
+typedef ReferenceCaller<Colour4b, void(const char*), VertexColour4b_importString> VertexColourImportStringCaller;
+typedef ConstReferenceCaller<Colour4b, void(const StringImportCallback&), VertexColour4b_exportString> VertexColourExportStringCaller;
 
 void SelectionSystem_constructPreferences( PreferencesPage& page ){
 	page.appendSpinner( "Manipulator scale", kManipulatorScaleMin, kManipulatorScaleMax, FloatImportCallback( ManipulatorScaleImportFloatCaller() ), FloatExportCallback( ManipulatorScaleExportFloatCaller() ), 2 );
 	page.appendCheckBox( "", "Manipulator depth occlusion", BoolImportCallback( ManipulatorDepthOcclusionImportBoolCaller() ), BoolExportCallback( ManipulatorDepthOcclusionExportBoolCaller() ) );
 	page.appendSpinner( "Selector size (pixels)", g_SELECT_EPSILON, 2, 64 );
+	page.appendSpinner( "Vertex size (pixels)", 1, 64, IntImportCallback( VertexSizeImportIntCaller() ), IntExportCallback( VertexSizeExportIntCaller() ) );
+	page.appendColorEntry( "Vertex color (unselected)", StringImportCallback( VertexColourImportStringCaller( colour_vertex ) ), StringExportCallback( VertexColourExportStringCaller( colour_vertex ) ) );
+	page.appendColorEntry( "Vertex color (selected)", StringImportCallback( VertexColourImportStringCaller( colour_selected ) ), StringExportCallback( VertexColourExportStringCaller( colour_selected ) ) );
 	page.appendCheckBox( "", "Prefer point entities in 2D", getSelectionSystem().m_bPreferPointEntsIn2D );
 	page.appendCheckBox( "", "Create brushes in 3D", g_3DCreateBrushes );
 	{
@@ -2690,6 +2733,9 @@ void SelectionSystem_Construct(){
 	GlobalPreferenceSystem().registerPreference( "ManipulatorScale", ManipulatorScaleImportStringCaller(), FloatExportStringCaller( g_manipulatorScale ) );
 	GlobalPreferenceSystem().registerPreference( "ManipulatorDepthOcclusion", ManipulatorDepthOcclusionImportStringCaller(), BoolExportStringCaller( g_manipulatorDepthOcclusion ) );
 	GlobalPreferenceSystem().registerPreference( "SELECT_EPSILON", IntImportStringCaller( g_SELECT_EPSILON ), IntExportStringCaller( g_SELECT_EPSILON ) );
+	GlobalPreferenceSystem().registerPreference( "VertexSize", VertexSizeImportStringCaller(), IntExportStringCaller( g_vertexPointSize ) );
+	GlobalPreferenceSystem().registerPreference( "VertexColor", VertexColourImportStringCaller( colour_vertex ), VertexColourExportStringCaller( colour_vertex ) );
+	GlobalPreferenceSystem().registerPreference( "VertexColorSelected", VertexColourImportStringCaller( colour_selected ), VertexColourExportStringCaller( colour_selected ) );
 	GlobalPreferenceSystem().registerPreference( "PreferPointEntsIn2D", BoolImportStringCaller( getSelectionSystem().m_bPreferPointEntsIn2D ), BoolExportStringCaller( getSelectionSystem().m_bPreferPointEntsIn2D ) );
 	GlobalPreferenceSystem().registerPreference( "3DCreateBrushes", BoolImportStringCaller( g_3DCreateBrushes ), BoolExportStringCaller( g_3DCreateBrushes ) );
 	GlobalPreferenceSystem().registerPreference( "3DMoveStyle", IntImportStringCaller( TranslateFreeXY_Z::m_viewdependent ), IntExportStringCaller( TranslateFreeXY_Z::m_viewdependent ) );
