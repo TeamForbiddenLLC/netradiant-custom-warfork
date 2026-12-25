@@ -1,8 +1,8 @@
 # toolbars are dragged to other sides by their handle. The menu bar is 24 high, a toolbar 28
 window 1200 800
 expect-at 5 38 !moveMain
-expect-at 1160 57 !moveFilter
-expect-at 1190 57 !movePlugin
+expect-at 1186 57 !moveFilter
+expect-at 1186 616 !movePlugin
 expect-not !mark
 # a click does nothing
 mouse down !moveMain
@@ -60,27 +60,27 @@ expect-at 5 762 !moveMain
 expect-at 14 762 brush_flip_hor.png
 # next to the filters. Not all fits, the rest is in a menu
 mouse down !moveMain
-mouse move 1160 600
-mouse up 1160 600
+mouse move 1186 600
+mouse up 1186 600
 grab shared main
-expect-at 1160 28 !moveFilter
-expect-at 1160 767 :down
+expect-at 1186 28 !moveFilter
+expect-at 1186 767 :down
 press :down
 expect Transform (Q)
 key Escape
 # before them
 mouse down !moveMain
-mouse move 1160 30
-mouse up 1160 30
-expect-at 1160 28 !moveMain
+mouse move 1186 30
+mouse up 1186 30
+expect-at 1186 28 !moveMain
 # a new line at the same side
 mouse down !moveMain
 mouse move 1130 200
 mouse up 1130 200
-expect-at 1160 28 !moveFilter
+expect-at 1186 28 !moveFilter
 grab lines main
 press right !moveMain
 press Reset toolbars
 expect-at 5 38 !moveMain
-expect-at 1160 57 !moveFilter
-expect-at 1190 57 !movePlugin
+expect-at 1186 57 !moveFilter
+expect-at 1186 616 !movePlugin

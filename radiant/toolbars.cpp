@@ -66,7 +66,7 @@ struct Places
 	static Places defaults(){
 		Places places;
 		places.sides[eTop] = { { { .index = 0 } } };
-		places.sides[eRight] = { { { .index = 2 } }, { { .index = 1 } } };
+		places.sides[eRight] = { { { .index = 1 }, { .index = 2 } } };
 		return places;
 	}
 	template<typename Functor>

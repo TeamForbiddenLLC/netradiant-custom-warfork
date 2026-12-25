@@ -7,7 +7,7 @@ mouse up 700 200
 expect-not !mark
 expect-at 700 200 !moveFilter
 # what it has left is free
-expect-at 1190 57 !movePlugin
+expect-at 1186 616 !movePlugin
 grab float main
 # its buttons work, and it doesn't take the keyboard
 press f-world.png
@@ -47,4 +47,4 @@ mouse up 100 30
 expect-at 5 38 !moveMain
 # a double click returns it to its last place
 press double !moveFilter
-expect-at 1160 57 !moveFilter
+expect-at 1186 57 !moveFilter
