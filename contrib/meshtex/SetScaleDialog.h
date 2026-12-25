@@ -92,23 +92,47 @@ public: // public methods
    void PopulateTWidgets(float scale,
                          float tiles);
 
+private: // private types
+
+   /**
+    * Values of the widgets for one texture axis.
+    */
+   struct Axis
+   {
+      /**
+       * true if the axis is affected.
+       */
+      bool apply = true;
+      /**
+       * true if the natural scale is used, false if the number of tiles.
+       */
+      bool naturalScale = true;
+      float scale = 1;
+      float tiles = 1;
+      MeshEntity::SliceDesignation alignSlice = { false, 0 };
+      bool useRefSlice = true;
+      MeshEntity::RefSliceDescriptor refSlice = { { false, 0 }, true };
+
+      SetScaleVisitor::SliceArgs GetArgs() const;
+      void Populate(float scale,
+                    float tiles);
+   };
+
+private: // private methods
+
+   void BuildWidgets(DialogWidgets& widgets,
+                     ui::Rect area) override;
+   static void BuildAxis(DialogWidgets& widgets,
+                         ui::Rect area,
+                         const char *title,
+                         const char *alignTitle,
+                         const char *refTitle,
+                         Axis& axis);
+
 private: // private member vars
 
-   QGroupBox *s_apply;
-   QDoubleSpinBox *s_scale;
-   QDoubleSpinBox *s_tiles;
-   QSpinBox *col_num_align;
-   QGroupBox *row_ref;
-   QSpinBox *row_num_ref;
-   QCheckBox *row_ref_total;
-
-   QGroupBox *t_apply;
-   QDoubleSpinBox *t_scale;
-   QDoubleSpinBox *t_tiles;
-   QSpinBox *row_num_align;
-   QGroupBox *col_ref;
-   QSpinBox *col_num_ref;
-   QCheckBox *col_ref_total;
+   Axis _sAxis;
+   Axis _tAxis;
 
    /**
     * Action-less mesh visitor used purely to count the number of selected mesh

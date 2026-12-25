@@ -445,6 +445,7 @@ binaries-radiant-plugins: \
 	$(INSTALLDIR)/plugins/brushexport.$(DLL) \
 	$(INSTALLDIR)/plugins/prtview.$(DLL) \
 	$(INSTALLDIR)/plugins/shaderplug.$(DLL) \
+	$(INSTALLDIR)/plugins/meshtex.$(DLL) \
 	$(INSTALLDIR)/plugins/sunplug.$(DLL) \
 	$(INSTALLDIR)/plugins/terrain_generator.$(DLL) \
 	$(INSTALLDIR)/plugins/ufoaiplug.$(DLL) \
@@ -1414,9 +1415,10 @@ $(INSTALLDIR)/plugins/ufoaiplug.$(DLL): \
 	contrib/ufoaiplug/ufoai_level.o \
 	contrib/ufoaiplug/ufoai.o \
 
-$(INSTALLDIR)/plugins/meshtex.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/meshtex.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/meshtex.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/meshtex.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/meshtex.$(DLL): \
+	contrib/meshtex/DialogWidgets.o \
 	contrib/meshtex/GeneralFunctionDialog.o \
 	contrib/meshtex/GenericDialog.o \
 	contrib/meshtex/GenericMainMenu.o \
@@ -1430,6 +1432,7 @@ $(INSTALLDIR)/plugins/meshtex.$(DLL): \
 	contrib/meshtex/PluginUI.o \
 	contrib/meshtex/RefCounted.o \
 	contrib/meshtex/SetScaleDialog.o \
+	libui.$(A) \
 
 $(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
 $(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude

@@ -1,0 +1,113 @@
+# commands and windows of MeshTex
+window 1400 800
+view XY 0 0 0 1
+# without a mesh nothing happens, and OK leaves the window open
+command meshTex.STMinMaxAlignAuto
+expect-file log.txt 1 Warning: No valid patch meshes selected.
+command meshTex.SetScale
+press OK
+expect-file log.txt 2 Warning: No valid patch meshes selected.
+expect Set S/T Scale
+drag -200 -200 200 200
+command PatchCylinder
+save before.map
+expect-file before.map 1 ( ( -192 192 -64 43.75 0 ) ( -192 192 0 43.75 -2 )
+# Apply leaves the window open, and is one step of undo
+press #1 # Tiles
+press beside #1 # Tiles
+key Ctrl+A
+type 3
+press #2 # Tiles
+press beside #2 # Tiles
+key Ctrl+A
+type 2
+grab meshtex-scale main
+press Apply
+expect Set S/T Scale
+save tiles.map
+expect-file tiles.map 9  2 ) )
+expect-file tiles.map 1 ( ( -192 -8 -64 3 0 ) ( -192 -8 0 3 1 )
+expect-file log.txt 1 MeshTex.SetScale
+key Escape
+expect-not Set S/T Scale
+key Ctrl+Z
+save undone.map
+expect-file undone.map 1 ( ( -192 192 -64 43.75 0 ) ( -192 192 0 43.75 -2 )
+# only one axis: the fields of the other one can't be used. Return is OK
+command meshTex.SetScale
+press Set S
+press beside #1 # Tiles
+key Ctrl+A
+type 7
+expect-not 7.000
+press Set S
+press Set T
+press Set S
+press Set T
+key Return
+expect-not Set S/T Scale
+save t.map
+expect-file t.map 1 ( ( -192 192 -64 43.75 0 ) ( -192 192 0 43.75 1 )
+key Ctrl+Z
+# values are transferred to the window
+command meshTex.SetScale
+command meshTex.GetInfo
+press Transfer reference scale
+grab meshtex-info main
+press #2 Apply
+expect-file log.txt 1 Mesh Info: On row 0:
+expect-file log.txt 1   T natural scale: 1.000000
+expect 0.812
+expect 50.000
+expect -4.000
+press T ref col:
+press beside S ref row:
+key Ctrl+A
+type 9
+press #2 Apply
+expect-file log.txt 1 Error: Illegal row # specified.
+close Set S/T Scale
+press Cancel
+expect-not Get Info
+# the values are kept
+command meshTex.GetInfo
+expect 9
+key Escape
+# Escape keeps a number that is being edited; it is limited to the range
+command meshTex.SetScale
+press beside #2 # Tiles
+key Ctrl+A
+type 2000
+key Escape
+command meshTex.SetScale
+expect 999.000
+press beside #2 # Tiles
+key Down
+key Down
+key Escape
+command meshTex.SetScale
+expect 997.000
+key Escape
+# numbers of rows, on the control points
+command meshTex.GeneralFunction
+grab meshtex-function main
+press Control values
+press beside T =
+key Ctrl+A
+type 0
+press beside * col_dist
+key Ctrl+A
+type 2
+press beside * col_num
+key Ctrl+A
+type .25
+press OK
+expect-not General Function
+expect-file log.txt 1 MeshTex.GeneralFunction
+save function.map
+expect-file function.map 1 ( ( -192 192 -64 43.75 0.25 ) ( -192 192 0 43.75 2.25 ) ( -192 192 64 43.75 4.25 ) )
+command meshTex.SMaxAlign
+command meshTex.About
+expect-file log.txt 1 Joel Baxter ( jl@neogeographica.com )
+command meshTex.Help
+expect-file log.txt 1 http://neogeographica.com/site/pages/tools/meshtex.html

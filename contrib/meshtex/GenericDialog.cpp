@@ -24,24 +24,24 @@
  */
 
 #include "GenericDialog.h"
-#include "GenericPluginUI.h"
 
 
 /**
- * Constructor. Create the Qt widget for the dialog window (not visible
- * yet). Initialize callback IDs to zero (invalid). Note that as this is a
- * protected method, GenericDialog objects cannot be created directly; only
- * subclasses of GenericDialog can be created.
+ * Constructor. The window is created when it is shown the first time. Note
+ * that as this is a protected method, GenericDialog objects cannot be created
+ * directly; only subclasses of GenericDialog can be created.
  *
- * @param key Unique key to identify this dialog widget.
+ * @param key   Unique key to identify this dialog.
+ * @param title Title of the window.
+ * @param place Default place of the window, in units of the interface.
  */
-GenericDialog::GenericDialog(const std::string& key) :
-   _dialog(new QDialog( nullptr, Qt::Dialog | Qt::WindowCloseButtonHint )),
-   _window(nullptr),
+GenericDialog::GenericDialog(const std::string& key,
+                             const char *title,
+                             const ui::Rect& place) :
    _key(key),
-   _okCallbackID(0),
-   _applyCallbackID(0),
-   _cancelCallbackID(0)
+   _title(title),
+   _place(place),
+   _window(nullptr)
 {
 }
 
@@ -50,11 +50,11 @@ GenericDialog::GenericDialog(const std::string& key) :
  */
 GenericDialog::~GenericDialog()
 {
-   // destroyed by parent
+   // the window is owned by the editor
 }
 
 /**
- * Get the unique key that identifies this dialog widget.
+ * Get the unique key that identifies this dialog.
  *
  * @return The key.
  */
@@ -65,33 +65,15 @@ GenericDialog::GetKey() const
 }
 
 /**
- * Mark this window widget as a modal dialog for a parent window.
- *
- * @param window The parent window.
- */
-void
-GenericDialog::SetWindow(QWidget *window)
-{
-   // Remember the parent window.
-   _window = window;
-   // Mark this widget as a modal dialog for it.
-   if (_dialog != nullptr)
-   {
-      static_cast<QObject*>( _dialog )->setParent( _window );
-   }
-}
-
-/**
  * Raise this dialog window to the top of the window stack.
  */
 void
 GenericDialog::Raise()
 {
    // Don't bother if not visible.
-   if (_dialog->isVisible())
+   if (_window != nullptr && _window->shown())
    {
-      _dialog->raise();
-      _dialog->activateWindow();
+      _window->show();
    }
 }
 
@@ -106,13 +88,13 @@ GenericDialog::Show(const std::string& triggerCommand)
    // Remember the command token that summoned the dialog; subclasses can make
    // use of this information.
    _triggerCommand = triggerCommand;
-   // Show the window if it is currently hidden.
-   if (!_dialog->isVisible())
+   if (_window == nullptr)
    {
-      _dialog->show();
+      _window = &GlobalPluginUi().createWindow(*this, ("!meshTex" + _key).c_str(),
+                                               _title, _place);
    }
-   // Raise the window to the top of the stack.
-   Raise();
+   // Show the window, at the top of the stack.
+   _window->show();
 }
 
 /**
@@ -121,10 +103,9 @@ GenericDialog::Show(const std::string& triggerCommand)
 void
 GenericDialog::Hide()
 {
-   // Bail out if the window is already invisible.
-   if (_dialog->isVisible())
+   if (_window != nullptr)
    {
-      _dialog->hide();
+      _window->hide();
    }
 }
 
@@ -145,69 +126,74 @@ GenericDialog::Apply()
 }
 
 /**
- * Callback for clicking on OK/Apply/Cancel button.
+ * Build the content of the window: the widgets of the subclass, and the buttons
+ * below them.
  *
- * @param widget     This dialog window widget.
- * @param callbackID Unique numerical ID for the callback.
+ * @param ui   The user interface of the editor.
+ * @param rect The place.
  */
 void
-GenericDialog::FinalizeCallback(QAbstractButton *callbackID)
+GenericDialog::build(ui::Ui& ui,
+                     const ui::Rect& rect)
 {
-   // Assume success until we have to do something.
-   bool success = true;
-   // If this is not a Cancel callback, run the Apply logic.
-   if (callbackID != _cancelCallbackID)
+   ui::Rect area = ui::inset(rect, ui.px(4));
+   ui::Rect buttons = ui::cutBottom(area, ui.rowHeight());
+   if (_window->active())
    {
-      success = Apply();
+      // Escape closes the window, but keeps a number that is being edited. The
+      // field would restore its original text.
+      for (const ui::Event& event : ui.events())
+      {
+         if (event.type == ui::Event::KeyDown && event.key.code == ui::KeyEscape)
+         {
+            ui.field.id = 0;
+         }
+      }
    }
-   // Hide the window if this is a cancel or a successful OK callback.
-   if (success && callbackID != _applyCallbackID)
+   DialogWidgets widgets(ui);
+   BuildWidgets(widgets, area);
+
+   // From right to left.
+   const auto button = [&](const char *text)
+   {
+      mu_layout_set_next(&ui.mu(), ui::cutRight(buttons, ui.px(80)), 0);
+      ui::cutRight(buttons, ui.px(6));
+      return ui::button(ui, text);
+   };
+   if (button("Cancel"))
+   {
+      ui.post([this]{ Hide(); });
+   }
+   if (button("Apply"))
+   {
+      ui.post([this]{ Apply(); });
+   }
+   if (button("OK"))
+   {
+      ui.post([this]{ accept(); });
+   }
+}
+
+/**
+ * Return is the same as the OK button.
+ *
+ * @return true.
+ */
+bool
+GenericDialog::usesReturn() const
+{
+   return true;
+}
+
+/**
+ * Action of the OK button: run the Apply logic, and hide the window if that was
+ * successful.
+ */
+void
+GenericDialog::accept()
+{
+   if (Apply())
    {
       Hide();
    }
-}
-
-/**
- * Register the callback for the OK button.
- *
- * @param button The OK button widget.
- */
-void
-GenericDialog::CreateOkButtonCallback(QAbstractButton *button)
-{
-   // Clicking the OK button will trigger the FinalizeCallback method. Since
-   // FinalizeCallback can be used for multiple buttons, we'll save the specific
-   // callback ID associated with the OK button.
-   _okCallbackID = button;
-   QObject::connect( button, &QAbstractButton::clicked, [this, button](){ FinalizeCallback( button ); } );
-}
-
-/**
- * Register the callback for the Apply button.
- *
- * @param button The Apply button widget.
- */
-void
-GenericDialog::CreateApplyButtonCallback(QAbstractButton *button)
-{
-   // Clicking the Apply button will trigger the FinalizeCallback method. Since
-   // FinalizeCallback can be used for multiple buttons, we'll save the specific
-   // callback ID associated with the Apply button.
-   _applyCallbackID = button;
-   QObject::connect( button, &QAbstractButton::clicked, [this, button](){ FinalizeCallback( button ); } );
-}
-
-/**
- * Register the callback for the Cancel button.
- *
- * @param button The Cancel button widget.
- */
-void
-GenericDialog::CreateCancelButtonCallback(QAbstractButton *button)
-{
-   // Clicking the Cancel button will trigger the FinalizeCallback method. Since
-   // FinalizeCallback can be used for multiple buttons, we'll save the specific
-   // callback ID associated with the Cancel button.
-   _cancelCallbackID = button;
-   QObject::connect( button, &QAbstractButton::clicked, [this, button](){ FinalizeCallback( button ); } );
 }

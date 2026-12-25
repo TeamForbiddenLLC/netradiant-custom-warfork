@@ -31,13 +31,6 @@
 
 
 /**
- * Size of buffer for the text conversion of float values written to various
- * widgets.
- */
-#define ENTRY_BUFFER_SIZE 128
-
-
-/**
  * Constructor.
  *
  * @param rowArgs The row (S axis) arguments; NULL if none.
@@ -77,194 +70,14 @@ SetScaleDialog::SetScaleVisitor::Execute(MeshEntity& meshEntity) const
 }
 
 /**
- * Constructor. Configure the dialog window and create all the contained
- * widgets. Connect widgets to callbacks as necessary.
+ * Constructor.
  *
  * @param key The unique key identifying this dialog.
  */
 SetScaleDialog::SetScaleDialog(const std::string& key) :
-   GenericDialog(key),
+   GenericDialog(key, DIALOG_SET_SCALE_TITLE, { 610, 80, 400, 356 }),
    _nullVisitor(new MeshVisitor())
 {
-   // Configure the dialog window.
-   _dialog->setWindowTitle(DIALOG_SET_SCALE_TITLE);
-
-   // Create the contained widgets.
-   {
-      auto *dialog_grid = new QGridLayout( _dialog );
-      dialog_grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-      {
-         // Checkbox for the "S" grouping of widgets. All the widgets in that
-         // grouping will have a dependence registered on this checkbox; i.e. they
-         // will only be active when it is checked.
-         auto *group = s_apply = new QGroupBox( DIALOG_SET_SCALE_S_ACTIVE_OPT_LABEL );
-         dialog_grid->addWidget( group, 0, 0 );
-         group->setCheckable( true );
-         group->setChecked( true );
-         {
-            auto *vbox = new QVBoxLayout( group );
-            {
-               // Widgets for specifying S scaling.
-               auto *group = new QGroupBox( DIALOG_SET_SCALE_METHOD_FRAME_TITLE );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_NATURAL_OPT_LABEL );
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = s_scale = new DoubleSpinBox( -999, 999, 1, 3 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_TILES_OPT_LABEL );
-                  grid->addWidget( radio, 1, 0 );
-                  auto *spin = s_tiles = new DoubleSpinBox( -999, 999, 1, 3 );
-                  grid->addWidget( spin, 1, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  spin->setEnabled( false );
-               }
-            }
-            {
-               // Widgets for specifying the alignment column.
-               auto *group = new QGroupBox( DIALOG_SET_SCALE_S_ALIGN_FRAME_TITLE );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               grid->setColumnStretch( 2, 1 );
-               {
-                  auto *radio = new QRadioButton;
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = col_num_align = new SpinBox( 0, 30 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_MAX_OPT_LABEL );
-                  grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-               }
-            }
-            {
-               // Widgets for specifying the reference row & usage.
-               auto *group = row_ref = new QGroupBox( DIALOG_SET_SCALE_S_REF_ROW_OPT_LABEL );
-               group->setCheckable( true );
-               group->setChecked( true );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               grid->setColumnStretch( 2, 1 );
-               {
-                  auto *radio = new QRadioButton;
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = row_num_ref = new SpinBox( 0, 30 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_MAX_OPT_LABEL );
-                  grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-               }
-               {
-                  auto *check = row_ref_total = new QCheckBox( DIALOG_SET_SCALE_REF_TOTAL_OPT_LABEL );
-                  grid->addWidget( check, 1, 0, 1, 3 );
-                  check->setChecked( true );
-               }
-            }
-         }
-      }
-      {
-         // Checkbox for the "T" grouping of widgets. All the widgets in that
-         // grouping will have a dependence registered on this checkbox; i.e. they
-         // will only be active when it is checked.
-         auto *group = t_apply = new QGroupBox( DIALOG_SET_SCALE_T_ACTIVE_OPT_LABEL );
-         dialog_grid->addWidget( group, 0, 1 );
-         group->setCheckable( true );
-         group->setChecked( true );
-         {
-            auto *vbox = new QVBoxLayout( group );
-            {
-               // Widgets for specifying T scaling.
-               auto *group = new QGroupBox( DIALOG_SET_SCALE_METHOD_FRAME_TITLE );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_NATURAL_OPT_LABEL );
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = t_scale = new DoubleSpinBox( -999, 999, 1, 3 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_TILES_OPT_LABEL );
-                  grid->addWidget( radio, 1, 0 );
-                  auto *spin = t_tiles = new DoubleSpinBox( -999, 999, 1, 3 );
-                  grid->addWidget( spin, 1, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  spin->setEnabled( false );
-               }
-            }
-            {
-               // Widgets for specifying the alignment row.
-               auto *group = new QGroupBox( DIALOG_SET_SCALE_T_ALIGN_FRAME_TITLE );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               grid->setColumnStretch( 2, 1 );
-               {
-                  auto *radio = new QRadioButton;
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = row_num_align = new SpinBox( 0, 30 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_MAX_OPT_LABEL );
-                  grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-               }
-            }
-            {
-               // Widgets for specifying the reference column & usage.
-               auto *group = col_ref = new QGroupBox( DIALOG_SET_SCALE_T_REF_COL_OPT_LABEL );
-               group->setCheckable( true );
-               group->setChecked( true );
-               vbox->addWidget( group );
-
-               auto *grid = new QGridLayout( group );
-               grid->setColumnStretch( 2, 1 );
-               {
-                  auto *radio = new QRadioButton;
-                  grid->addWidget( radio, 0, 0 );
-                  auto *spin = col_num_ref = new SpinBox( 0, 30 );
-                  grid->addWidget( spin, 0, 1 );
-                  UIInstance().RegisterWidgetDependence( radio, spin );
-                  radio->setChecked( true );
-               }
-               {
-                  auto *radio = new QRadioButton( DIALOG_SET_SCALE_MAX_OPT_LABEL );
-                  grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-               }
-               {
-                  auto *check = col_ref_total = new QCheckBox( DIALOG_SET_SCALE_REF_TOTAL_OPT_LABEL );
-                  grid->addWidget( check, 1, 0, 1, 3 );
-                  check->setChecked( true );
-               }
-            }
-         }
-      }
-      {
-         auto *buttons = new QDialogButtonBox;
-         dialog_grid->addWidget( buttons, 1, 0, 1, 2 );
-         CreateOkButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Ok ) );
-         CreateApplyButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Apply ) );
-         CreateCancelButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ) );
-      }
-   }
 }
 
 /**
@@ -272,6 +85,97 @@ SetScaleDialog::SetScaleDialog(const std::string& key) :
  */
 SetScaleDialog::~SetScaleDialog()
 {
+}
+
+/**
+ * Build the contained widgets.
+ *
+ * @param widgets The widgets.
+ * @param area    The place.
+ */
+void
+SetScaleDialog::BuildWidgets(DialogWidgets& widgets,
+                             ui::Rect area)
+{
+   const int gap = widgets.ui.px(4);
+   ui::Rect left = ui::cutLeft(area, area.w / 2);
+   ui::cutRight(left, gap / 2);
+   ui::cutLeft(area, gap / 2);
+   BuildAxis(widgets, left, DIALOG_SET_SCALE_S_ACTIVE_OPT_LABEL,
+             DIALOG_SET_SCALE_S_ALIGN_FRAME_TITLE, DIALOG_SET_SCALE_S_REF_ROW_OPT_LABEL, _sAxis);
+   BuildAxis(widgets, area, DIALOG_SET_SCALE_T_ACTIVE_OPT_LABEL,
+             DIALOG_SET_SCALE_T_ALIGN_FRAME_TITLE, DIALOG_SET_SCALE_T_REF_COL_OPT_LABEL, _tAxis);
+}
+
+/**
+ * Build the group of widgets for one texture axis. They are only active while
+ * the checkbox in the title is checked.
+ *
+ * @param          widgets    The widgets.
+ * @param          area       The place.
+ * @param          title      Title of the group.
+ * @param          alignTitle Title of the group for the alignment row/column.
+ * @param          refTitle   Title of the group for the reference row/column.
+ * @param [in,out] axis       The values.
+ */
+void
+SetScaleDialog::BuildAxis(DialogWidgets& widgets,
+                          ui::Rect area,
+                          const char *title,
+                          const char *alignTitle,
+                          const char *refTitle,
+                          Axis& axis)
+{
+   mu_Context& mu = widgets.ui.mu();
+   mu_push_id(&mu, title, int(strlen(title)));
+   area = widgets.Group(area, area.h, title, &axis.apply);
+   widgets.enabled = axis.apply;
+   {
+      // Widgets for specifying the scaling.
+      ui::Rect group = widgets.Group(area, widgets.GroupHeight(2), DIALOG_SET_SCALE_METHOD_FRAME_TITLE);
+      const auto method = [&](const char *text, bool naturalScale, float& value)
+      {
+         ui::Rect line = widgets.CutLine(group);
+         widgets.Radio(ui::cutLeft(line, line.w / 2), text, axis.naturalScale, naturalScale);
+         widgets.enabled = axis.apply && axis.naturalScale == naturalScale;
+         widgets.Spin(line, text, value, 1);
+         widgets.enabled = axis.apply;
+      };
+      method(DIALOG_SET_SCALE_NATURAL_OPT_LABEL, true, axis.scale);
+      method(DIALOG_SET_SCALE_TILES_OPT_LABEL, false, axis.tiles);
+   }
+   widgets.Slice(area, alignTitle, axis.alignSlice);
+   widgets.RefSlice(area, refTitle, axis.useRefSlice, axis.refSlice);
+   widgets.enabled = true;
+   mu_pop_id(&mu);
+}
+
+/**
+ * Get the arguments for the visitor from the values of the widgets.
+ *
+ * @return The arguments. They point to this object.
+ */
+SetScaleDialog::SetScaleVisitor::SliceArgs
+SetScaleDialog::Axis::GetArgs() const
+{
+   return { &alignSlice, useRefSlice ? &refSlice : nullptr,
+            naturalScale, naturalScale ? scale : tiles };
+}
+
+/**
+ * Set some of the values.
+ *
+ * @param scale Texture scaling.
+ * @param tiles Texture tiles.
+ */
+void
+SetScaleDialog::Axis::Populate(float scale,
+                               float tiles)
+{
+   this->scale = DialogWidgets::RoundFactor(scale);
+   this->tiles = DialogWidgets::RoundFactor(tiles);
+   // A field that is being edited would keep its text.
+   GlobalPluginUi().ui().field.id = 0;
 }
 
 /**
@@ -295,81 +199,22 @@ SetScaleDialog::Apply()
    }
 
    // See if we're going to be affecting the S and/or T texture axis.
-   const bool sApply = s_apply->isChecked();
-   const bool tApply = t_apply->isChecked();
-
-   if (!sApply && !tApply)
+   if (!_sAxis.apply && !_tAxis.apply)
    {
       // Not affecting either, so bail out.
       return true;
    }
 
-   // OK read the remaining info from the widgets.
-
-   MeshEntity::SliceDesignation alignCol, alignRow;
-   MeshEntity::RefSliceDescriptor refRow, refCol;
-   SetScaleVisitor::SliceArgs row, col;
-   SetScaleVisitor::SliceArgs *rowArgs = nullptr;
-   SetScaleVisitor::SliceArgs *colArgs = nullptr;
-   if (sApply)
-   {
-      // S axis is affected, so read the S info.
-      row.naturalScale = s_scale->isEnabled();
-      if (row.naturalScale)
-      {
-         row.scaleOrTiles = s_scale->value();
-      }
-      else
-      {
-         row.scaleOrTiles = s_tiles->value();
-      }
-      alignCol.maxSlice = !col_num_align->isEnabled();
-      alignCol.index = col_num_align->value();
-      row.alignSlice = &alignCol;
-      row.refSlice = nullptr;
-      if ( row_ref->isChecked() )
-      {
-         // Reference row is specified, so get that info.
-         refRow.designation.maxSlice = !row_num_ref->isEnabled();
-         refRow.designation.index = row_num_ref->value();
-         refRow.totalLengthOnly = row_ref_total->isChecked();
-         row.refSlice = &refRow;
-      }
-      rowArgs = &row;
-   }
-   if (tApply)
-   {
-      // T axis is affected, so read the T info.
-      col.naturalScale = t_scale->isEnabled();
-      if (col.naturalScale)
-      {
-         col.scaleOrTiles = t_scale->value();
-      }
-      else
-      {
-         col.scaleOrTiles = t_tiles->value();
-      }
-      alignRow.maxSlice = !row_num_align->isEnabled();
-      alignRow.index = row_num_align->value();
-      col.alignSlice = &alignRow;
-      col.refSlice = nullptr;
-      if ( col_ref->isChecked() )
-      {
-         // Reference column is specified, so get that info.
-         refCol.designation.maxSlice = !col_num_ref->isEnabled();
-         refCol.designation.index = col_num_ref->value();
-         refCol.totalLengthOnly = col_ref_total->isChecked();
-         col.refSlice = &refCol;
-      }
-      colArgs = &col;
-   }
+   const SetScaleVisitor::SliceArgs row = _sAxis.GetArgs();
+   const SetScaleVisitor::SliceArgs col = _tAxis.GetArgs();
 
    // Let Radiant know the name of the operation responsible for the changes
    // that are about to happen.
    UndoableCommand undo(_triggerCommand.c_str());
 
    // Apply the specified scaling to every selected mesh.
-   SmartPointer<SetScaleVisitor> scaleVisitor(new SetScaleVisitor(rowArgs, colArgs));
+   SmartPointer<SetScaleVisitor> scaleVisitor(new SetScaleVisitor(_sAxis.apply ? &row : nullptr,
+                                                             _tAxis.apply ? &col : nullptr));
    GlobalSelectionSystem().foreachSelected(*scaleVisitor);
 
    // Done!
@@ -387,8 +232,7 @@ SetScaleDialog::PopulateSWidgets(float scale,
                                  float tiles)
 {
    // Use the texture info to populate some of our widgets.
-   s_scale->setValue( scale);
-   s_tiles->setValue( tiles);
+   _sAxis.Populate(scale, tiles);
 }
 
 /**
@@ -402,6 +246,5 @@ SetScaleDialog::PopulateTWidgets(float scale,
                                  float tiles)
 {
    // Use the texture info to populate some of our widgets.
-   t_scale->setValue( scale);
-   t_tiles->setValue( tiles);
+   _tAxis.Populate(scale, tiles);
 }

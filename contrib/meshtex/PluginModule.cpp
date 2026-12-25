@@ -64,7 +64,7 @@ PluginModule::getTable()
  * Initialize plugin.
  *
  * @param hApp        Dummy arg; ignored.
- * @param pMainWidget Main window widget.
+ * @param pMainWidget Dummy arg; ignored.
  *
  * @return The plugin name.
  */
@@ -72,8 +72,6 @@ const char *
 PluginModule::QERPluginInit(void *hApp,
                             void *pMainWidget)
 {
-   // Inform the UI of the main app window.
-   UIInstance().SetWindow(static_cast<QWidget*>(pMainWidget));
    // Return the plugin name.
    return PLUGIN_NAME;
 }

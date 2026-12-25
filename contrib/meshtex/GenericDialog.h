@@ -29,40 +29,28 @@
 
 #include "RefCounted.h"
 
-#include "qerplugin.h"
-
-#include <QDialog>
-#include <QWidget>
-#include <QFormLayout>
-#include <QCheckBox>
-#include <QDialogButtonBox>
-#include <QPushButton>
-#include <QGroupBox>
-#include <QRadioButton>
-#include <QGridLayout>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QFrame>
-#include <QLabel>
-#include "gtkutil/spinbox.h"
+#include "DialogWidgets.h"
 
 
 /**
- * Framework for a basic dialog window with OK/Apply/Cancel actions.
+ * Framework for a basic dialog window with OK/Apply/Cancel buttons. It stays
+ * open while the user works in the views.
  *
- * A subclass should handle decorating/customizing the window, populating it
- * with contained widgets, customizing the Apply logic, and registering the
- * appropriate OK/Apply/Cancel buttons.
+ * A subclass should handle building the contained widgets and customizing the
+ * Apply logic. The values of the widgets are its member variables, so they are
+ * kept while the window is hidden.
  *
  * @ingroup generic-ui
  */
-class GenericDialog : public RefCounted
+class GenericDialog : public RefCounted, private PluginWindow
 {
 protected: // protected methods
 
    /// @name Lifecycle
    //@{
-   GenericDialog(const std::string& key);
+   GenericDialog(const std::string& key,
+                 const char *title,
+                 const ui::Rect& place);
    virtual ~GenericDialog();
    //@}
 
@@ -82,34 +70,34 @@ public: // public methods
    //@}
    /// @name Window management
    //@{
-   virtual void SetWindow(QWidget *window);
    virtual void Raise();
    virtual void Show(const std::string& triggerCommand);
    virtual void Hide();
    //@}
-   /// @name Callback implementation
+   /// @name Button logic
    //@{
    virtual bool Apply();
-   virtual void FinalizeCallback(QAbstractButton *callbackID);
    //@}
-   /// @name Callback creation
+
+protected: // protected methods
+
+   /// @name Window content
    //@{
-   void CreateOkButtonCallback(QAbstractButton *button);
-   void CreateApplyButtonCallback(QAbstractButton *button);
-   void CreateCancelButtonCallback(QAbstractButton *button);
+   virtual void BuildWidgets(DialogWidgets& widgets,
+                             ui::Rect area) = 0;
+   //@}
+
+private: // private methods
+
+   /// @name PluginWindow implementation
+   //@{
+   void build(ui::Ui& ui,
+              const ui::Rect& rect) override;
+   bool usesReturn() const override;
+   void accept() override;
    //@}
 
 protected: // protected member vars
-
-   /**
-    * This dialog widget.
-    */
-   QDialog *_dialog;
-
-   /**
-    * Parent window.
-    */
-   QWidget *_window;
 
    /**
     * Unique key for this dialog.
@@ -121,18 +109,20 @@ protected: // protected member vars
     */
    std::string _triggerCommand;
 
-   /**
-    * Callback ID associated with an OK button; 0 if none.
-    */
-   QAbstractButton *_okCallbackID;
+private: // private member vars
 
    /**
-    * Callback ID associated with an Apply button; 0 if none.
+    * Title of the window.
     */
-   QAbstractButton *_applyCallbackID;
+   const char *_title;
 
    /**
-    * Callback ID associated with a Cancel button; 0 if none.
+    * Default place of the window, in units of the interface.
     */
-   QAbstractButton *_cancelCallbackID;
+   const ui::Rect _place;
+
+   /**
+    * The window; NULL until it is shown the first time.
+    */
+   IToolWindow *_window;
 };

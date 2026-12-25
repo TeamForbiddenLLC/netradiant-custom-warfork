@@ -26,7 +26,6 @@
 #include "GenericPluginUI.h"
 #include "GeneralFunctionDialog.h"
 #include "PluginUIMessages.h"
-#include <QButtonGroup>
 
 #include "iundo.h"
 
@@ -85,217 +84,25 @@ GeneralFunctionDialog::GeneralFunctionVisitor::Execute(MeshEntity& meshEntity) c
 }
 
 /**
- * Constructor. Configure the dialog window and create all the contained
- * widgets. Connect widgets to callbacks as necessary.
+ * Constructor.
  *
  * @param key The unique key identifying this dialog.
  */
 GeneralFunctionDialog::GeneralFunctionDialog(const std::string& key) :
-   GenericDialog(key),
+   GenericDialog(key, DIALOG_GEN_FUNC_TITLE, { 200, 80, 980, 314 }),
+   _surfaceValues(true),
+   _sApply(true),
+   _tApply(true),
+   _sFactors{ .oldValue = 1 },
+   _tFactors{ .oldValue = 1 },
+   _alignRow{ false, 0 },
+   _alignCol{ false, 0 },
+   _useRefRow(true),
+   _useRefCol(true),
+   _refRow{ { false, 0 }, true },
+   _refCol{ { false, 0 }, true },
    _nullVisitor(new MeshVisitor())
 {
-   // Configure the dialog window.
-   _dialog->setWindowTitle(DIALOG_GEN_FUNC_TITLE);
-
-   // Create the contained widgets.
-   {
-      auto *grid = new QGridLayout( _dialog ); // 6 x 13
-      grid->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-      grid->setColumnStretch( 0, 1 );
-      grid->setColumnStretch( 3, 1 );
-      {
-         // Mutually exclusive "Surface values" and "Control values" radio buttons.
-         {
-            auto *group = new QButtonGroup( _dialog );
-            {
-               auto *radio = surface = new QRadioButton( DIALOG_GEN_FUNC_SURFACE_VALUES );
-               grid->addWidget( radio, 0, 1 );
-               group->addButton( radio );
-               radio->setChecked( true );
-            }
-            {
-               auto *radio = new QRadioButton( DIALOG_GEN_FUNC_CONTROL_VALUES );
-               grid->addWidget( radio, 0, 2 );
-               group->addButton( radio );
-            }
-         }
-         {
-            auto *line = new QFrame;
-				line->setFrameShape( QFrame::Shape::HLine );
-				line->setFrameShadow( QFrame::Shadow::Raised );
-				grid->addWidget( line, 1, 0, 1, 4 );
-         }
-         // Checkbox for the "S" row of factors. All the other widgets on this row
-         // will have a dependence registered on this checkbox; i.e. they will only
-         // be active when it is checked.
-         {
-            auto *hbox = new QHBoxLayout;
-            grid->addLayout( hbox, 2, 0, 1, 4 );
-
-            auto *check = s_apply = new QCheckBox;
-            check->setChecked( true );
-            hbox->addWidget( check );
-
-            auto *container = new QWidget;
-            hbox->addWidget( container );
-            UIInstance().RegisterWidgetDependence( check, container );
-
-            auto *container_hbox = new QHBoxLayout( container );
-            container_hbox->setContentsMargins( 0, 0, 0, 0 );
-            {
-               const struct{ const char* name; QDoubleSpinBox *&spin; } data[] = {
-                  { DIALOG_GEN_FUNC_S_FUNC_LABEL, s_oldval },
-                  { DIALOG_GEN_FUNC_OLD_S_LABEL, s_rowdist },
-                  { DIALOG_GEN_FUNC_ROW_DIST_LABEL, s_coldist },
-                  { DIALOG_GEN_FUNC_COL_DIST_LABEL, s_rownum },
-                  { DIALOG_GEN_FUNC_ROW_NUM_LABEL, s_colnum },
-                  { DIALOG_GEN_FUNC_COL_NUM_LABEL, s_constant },
-               };
-               for( auto [ name, spin ] : data )
-               {
-                  container_hbox->addWidget( new QLabel( name ) );
-                  container_hbox->addWidget( spin = new DoubleSpinBox( -999, 999, 0, 3, .01 ) );
-               }
-               s_oldval->setValue( 1 );
-            }
-         }
-         // Checkbox for the "T" row of factors. All the other widgets on this row
-         // will have a dependence registered on this checkbox; i.e. they will only
-         // be active when it is checked.
-         {
-            auto *hbox = new QHBoxLayout;
-            grid->addLayout( hbox, 3, 0, 1, 4 );
-
-            auto *check = t_apply = new QCheckBox;
-            check->setChecked( true );
-            hbox->addWidget( check );
-
-            auto *container = new QWidget;
-            hbox->addWidget( container );
-            UIInstance().RegisterWidgetDependence( check, container );
-
-            auto *container_hbox = new QHBoxLayout( container );
-            container_hbox->setContentsMargins( 0, 0, 0, 0 );
-            {
-               const struct{ const char* name; QDoubleSpinBox *&spin; } data[] = {
-                  { DIALOG_GEN_FUNC_T_FUNC_LABEL, t_oldval },
-                  { DIALOG_GEN_FUNC_OLD_S_LABEL, t_rowdist },
-                  { DIALOG_GEN_FUNC_ROW_DIST_LABEL, t_coldist },
-                  { DIALOG_GEN_FUNC_COL_DIST_LABEL, t_rownum },
-                  { DIALOG_GEN_FUNC_ROW_NUM_LABEL, t_colnum },
-                  { DIALOG_GEN_FUNC_COL_NUM_LABEL, t_constant },
-               };
-               for( auto [ name, spin ] : data )
-               {
-                  container_hbox->addWidget( new QLabel( name ) );
-                  container_hbox->addWidget( spin = new DoubleSpinBox( -999, 999, 0, 3, .01 ) );
-               }
-               t_oldval->setValue( 1 );
-            }
-         }
-         {
-            // Widgets for specifying the alignment column.
-            auto *group = new QGroupBox( DIALOG_GEN_FUNC_COL_ALIGN_FRAME_LABEL );
-            grid->addWidget( group, 4, 1 );
-
-            auto *grid = new QGridLayout( group );
-            grid->setColumnStretch( 2, 1 );
-            {
-               auto *radio = new QRadioButton;
-               grid->addWidget( radio, 0, 0 );
-               auto *spin = col_num_align = new SpinBox( 0, 30 );
-               grid->addWidget( spin, 0, 1 );
-               UIInstance().RegisterWidgetDependence( radio, spin );
-               radio->setChecked( true );
-            }
-            {
-               auto *radio = new QRadioButton( DIALOG_GEN_FUNC_MAX_OPT_LABEL );
-               grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-            }
-         }
-         {
-            // Widgets for specifying the reference row & usage.
-            auto *group = row_ref = new QGroupBox( DIALOG_GEN_FUNC_REF_ROW_FRAME_LABEL );
-            group->setCheckable( true );
-            group->setChecked( true );
-            grid->addWidget( group, 5, 1 );
-
-            auto *grid = new QGridLayout( group );
-            grid->setColumnStretch( 2, 1 );
-            {
-               auto *radio = new QRadioButton;
-               grid->addWidget( radio, 0, 0 );
-               auto *spin = row_num_ref = new SpinBox( 0, 30 );
-               grid->addWidget( spin, 0, 1 );
-               UIInstance().RegisterWidgetDependence( radio, spin );
-               radio->setChecked( true );
-            }
-            {
-               auto *radio = new QRadioButton( DIALOG_GEN_FUNC_MAX_OPT_LABEL );
-               grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-            }
-            {
-               auto *check = row_ref_total = new QCheckBox( DIALOG_GEN_FUNC_REF_TOTAL_OPT_LABEL );
-               grid->addWidget( check, 1, 0, 1, 3 );
-               check->setChecked( true );
-            }
-         }
-         {
-            // Widgets for specifying the alignment row.
-            auto *group = new QGroupBox( DIALOG_GEN_FUNC_ROW_ALIGN_FRAME_LABEL );
-            grid->addWidget( group, 4, 2 );
-
-            auto *grid = new QGridLayout( group );
-            grid->setColumnStretch( 2, 1 );
-            {
-               auto *radio = new QRadioButton;
-               grid->addWidget( radio, 0, 0 );
-               auto *spin = row_num_align = new SpinBox( 0, 30 );
-               grid->addWidget( spin, 0, 1 );
-               UIInstance().RegisterWidgetDependence( radio, spin );
-               radio->setChecked( true );
-            }
-            {
-               auto *radio = new QRadioButton( DIALOG_GEN_FUNC_MAX_OPT_LABEL );
-               grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-            }
-         }
-         {
-            // Widgets for specifying the reference column & usage.
-            auto *group = col_ref = new QGroupBox( DIALOG_GEN_FUNC_REF_COL_FRAME_LABEL );
-            group->setCheckable( true );
-            group->setChecked( true );
-            grid->addWidget( group, 5, 2 );
-
-            auto *grid = new QGridLayout( group );
-            grid->setColumnStretch( 2, 1 );
-            {
-               auto *radio = new QRadioButton;
-               grid->addWidget( radio, 0, 0 );
-               auto *spin = col_num_ref = new SpinBox( 0, 30 );
-               grid->addWidget( spin, 0, 1 );
-               UIInstance().RegisterWidgetDependence( radio, spin );
-               radio->setChecked( true );
-            }
-            {
-               auto *radio = new QRadioButton( DIALOG_GEN_FUNC_MAX_OPT_LABEL );
-               grid->addWidget( radio, 0, 2, Qt::AlignmentFlag::AlignRight );
-            }
-            {
-               auto *check = col_ref_total = new QCheckBox( DIALOG_GEN_FUNC_REF_TOTAL_OPT_LABEL );
-               grid->addWidget( check, 1, 0, 1, 3 );
-               check->setChecked( true );
-            }
-         }
-         {
-            auto *buttons = new QDialogButtonBox;
-            grid->addWidget( buttons, 6, 0, 1, 4 );
-            CreateOkButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Ok ) );
-            CreateApplyButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Apply ) );
-            CreateCancelButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ) );
-         }
-      }
-   }
 }
 
 /**
@@ -303,6 +110,78 @@ GeneralFunctionDialog::GeneralFunctionDialog(const std::string& key) :
  */
 GeneralFunctionDialog::~GeneralFunctionDialog()
 {
+}
+
+/**
+ * Build the contained widgets.
+ *
+ * @param widgets The widgets.
+ * @param area    The place.
+ */
+void
+GeneralFunctionDialog::BuildWidgets(DialogWidgets& widgets,
+                                    ui::Rect area)
+{
+   ui::Ui& ui = widgets.ui;
+   // Everything except the equations is in two columns in the middle.
+   const int columnWidth = std::min(ui.px(250), area.w / 2);
+   const auto cutColumns = [&](int height)
+   {
+      ui::Rect rect = ui::cutTop(area, height);
+      ui::cutLeft(rect, rect.w / 2 - columnWidth);
+      return std::pair(ui::cutLeft(rect, columnWidth - ui.px(4)),
+                       ui::Rect{ rect.x + ui.px(4), rect.y, columnWidth - ui.px(4), rect.h });
+   };
+
+   // Mutually exclusive "Surface values" and "Control values" radio buttons.
+   {
+      auto [left, right] = cutColumns(ui.rowHeight());
+      widgets.Radio(left, DIALOG_GEN_FUNC_SURFACE_VALUES, _surfaceValues, true);
+      widgets.Radio(right, DIALOG_GEN_FUNC_CONTROL_VALUES, _surfaceValues, false);
+   }
+   ui::cutTop(area, ui.px(4));
+   ui.drawRect(ui::cutTop(area, 1), ui.theme().border);
+   ui::cutTop(area, ui.px(5));
+
+   // Rows of factors. All the other widgets on a row are only active when its
+   // checkbox is checked.
+   const auto equation = [&](const char *name, bool& apply, MeshEntity::GeneralFunctionFactors& factors)
+   {
+      const struct { const char *label; float& value; } data[] = {
+         { name, factors.oldValue },
+         { DIALOG_GEN_FUNC_OLD_S_LABEL, factors.rowDistance },
+         { DIALOG_GEN_FUNC_ROW_DIST_LABEL, factors.colDistance },
+         { DIALOG_GEN_FUNC_COL_DIST_LABEL, factors.rowNumber },
+         { DIALOG_GEN_FUNC_ROW_NUM_LABEL, factors.colNumber },
+         { DIALOG_GEN_FUNC_COL_NUM_LABEL, factors.constant },
+      };
+      ui::Rect line = widgets.CutLine(area);
+      mu_push_id(&ui.mu(), name, int(strlen(name)));
+      widgets.Check(ui::cutLeft(line, ui.px(22)), "", apply);
+      widgets.enabled = apply;
+      int spinWidth = line.w;
+      for (const auto& [label, value] : data)
+      {
+         spinWidth -= ui.font().width(label);
+      }
+      spinWidth /= std::size(data);
+      for (const auto& [label, value] : data)
+      {
+         widgets.Label(ui::cutLeft(line, ui.font().width(label)), label);
+         widgets.Spin(ui::cutLeft(line, spinWidth), label, value, .01f);
+      }
+      widgets.enabled = true;
+      mu_pop_id(&ui.mu());
+   };
+   equation(DIALOG_GEN_FUNC_S_FUNC_LABEL, _sApply, _sFactors);
+   equation(DIALOG_GEN_FUNC_T_FUNC_LABEL, _tApply, _tFactors);
+
+   // Widgets for specifying the alignment and reference row & column.
+   auto [left, right] = cutColumns(area.h);
+   widgets.Slice(left, DIALOG_GEN_FUNC_COL_ALIGN_FRAME_LABEL, _alignCol);
+   widgets.RefSlice(left, DIALOG_GEN_FUNC_REF_ROW_FRAME_LABEL, _useRefRow, _refRow);
+   widgets.Slice(right, DIALOG_GEN_FUNC_ROW_ALIGN_FRAME_LABEL, _alignRow);
+   widgets.RefSlice(right, DIALOG_GEN_FUNC_REF_COL_FRAME_LABEL, _useRefCol, _refCol);
 }
 
 /**
@@ -326,67 +205,11 @@ GeneralFunctionDialog::Apply()
    }
 
    // See if we're going to be affecting the S and/or T texture axis.
-   const bool sApply = s_apply->isChecked();
-   const bool tApply = t_apply->isChecked();
-
-   if (!sApply && !tApply)
+   if (!_sApply && !_tApply)
    {
       // Not affecting either, so bail out.
       return true;
    }
-
-   // OK read the remaining info from the widgets.
-
-   MeshEntity::GeneralFunctionFactors s, t;
-   MeshEntity::GeneralFunctionFactors *sFactors = nullptr;
-   MeshEntity::GeneralFunctionFactors *tFactors = nullptr;
-   if (sApply)
-   {
-      // S axis is affected, so read the S factors.
-      s.oldValue = s_oldval->value();
-      s.rowDistance = s_rowdist->value();
-      s.colDistance = s_coldist->value();
-      s.rowNumber = s_rownum->value();
-      s.colNumber = s_colnum->value();
-      s.constant = s_constant->value();
-      sFactors = &s;
-   }
-   if (tApply)
-   {
-      // T axis is affected, so read the T factors.
-      t.oldValue = t_oldval->value();
-      t.rowDistance = t_rowdist->value();
-      t.colDistance = t_coldist->value();
-      t.rowNumber = t_rownum->value();
-      t.colNumber = t_colnum->value();
-      t.constant = t_constant->value();
-      tFactors = &t;
-   }
-   MeshEntity::SliceDesignation alignRow, alignCol;
-   alignRow.maxSlice = !row_num_align->isEnabled();
-   alignRow.index = row_num_align->value();
-   alignCol.maxSlice = !col_num_align->isEnabled();
-   alignCol.index = col_num_align->value();
-   MeshEntity::RefSliceDescriptor row, col;
-   MeshEntity::RefSliceDescriptor *refRow = nullptr;
-   MeshEntity::RefSliceDescriptor *refCol = nullptr;
-   if ( row_ref->isChecked() )
-   {
-      // Reference row is specified, so get that info.
-      row.designation.maxSlice = !row_num_ref->isEnabled();
-      row.designation.index = row_num_ref->value();
-      row.totalLengthOnly = row_ref_total->isChecked();
-      refRow = &row;
-   }
-   if ( col_ref->isChecked() )
-   {
-      // Reference column is specified, so get that info.
-      col.designation.maxSlice = !col_num_ref->isEnabled();
-      col.designation.index = col_num_ref->value();
-      col.totalLengthOnly = col_ref_total->isChecked();
-      refCol = &col;
-   }
-   const bool surfaceValues = surface->isChecked();
 
    // Let Radiant know the name of the operation responsible for the changes
    // that are about to happen.
@@ -394,9 +217,12 @@ GeneralFunctionDialog::Apply()
 
    // Apply the specified equation to every selected mesh.
    SmartPointer<GeneralFunctionVisitor> funcVisitor(
-      new GeneralFunctionVisitor(sFactors, tFactors,
-                                 &alignRow, &alignCol, refRow, refCol,
-                                 surfaceValues));
+      new GeneralFunctionVisitor(_sApply ? &_sFactors : nullptr,
+                                 _tApply ? &_tFactors : nullptr,
+                                 &_alignRow, &_alignCol,
+                                 _useRefRow ? &_refRow : nullptr,
+                                 _useRefCol ? &_refCol : nullptr,
+                                 _surfaceValues));
    GlobalSelectionSystem().foreachSelected(*funcVisitor);
 
    // Done!

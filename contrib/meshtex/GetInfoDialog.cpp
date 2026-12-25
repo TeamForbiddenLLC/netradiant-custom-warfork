@@ -67,16 +67,19 @@ GetInfoDialog::GetInfoVisitor::Execute(MeshEntity& meshEntity) const
 
 /**
  * Constructor. Connect the row and column texture info callbacks to the
- * appropriate methods on the Set S/T Scale dialog object. Configure the
- * dialog window and create all the contained widgets. Connect widgets to
- * callbacks as necessary.
+ * appropriate methods on the Set S/T Scale dialog object.
  *
  * @param key            The unique key identifying this dialog.
  * @param setScaleDialog Reference-counted handle on the Set S/T Scale dialog.
  */
 GetInfoDialog::GetInfoDialog(const std::string& key,
                              SmartPointer<SetScaleDialog>& setScaleDialog) :
-   GenericDialog(key),
+   GenericDialog(key, DIALOG_GET_INFO_TITLE, { 300, 80, 300, 150 }),
+   _useRefRow(true),
+   _useRefCol(true),
+   _refRow(0),
+   _refCol(0),
+   _transfer(false),
    _setScaleDialog(setScaleDialog),
    _rowTexInfoCallback(
       MeshEntity::TexInfoCallbackMethod<SetScaleDialog,
@@ -86,42 +89,6 @@ GetInfoDialog::GetInfoDialog(const std::string& key,
                                         &SetScaleDialog::PopulateTWidgets>(*setScaleDialog)),
    _nullVisitor(new MeshVisitor())
 {
-   // Configure the dialog window.
-   _dialog->setWindowTitle(DIALOG_GET_INFO_TITLE);
-
-   // Create the contained widgets.
-   {
-      auto *form = new QFormLayout( _dialog );
-      form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-      {
-         // Widgets for specifying the reference row if any.
-         auto *check = new QCheckBox( DIALOG_GET_INFO_S_ROW_HEADER );
-         check->setChecked( true );
-         auto *spin = s_ref_row = new SpinBox( 0, 30 );
-         form->addRow( check, spin );
-         UIInstance().RegisterWidgetDependence( check, spin );
-      }
-      {
-         // Widgets for specifying the reference column if any.
-         auto *check = new QCheckBox( DIALOG_GET_INFO_T_COL_HEADER );
-         check->setChecked( true );
-         auto *spin = t_ref_col = new SpinBox( 0, 30 );
-         form->addRow( check, spin );
-         UIInstance().RegisterWidgetDependence( check, spin );
-      }
-      {
-         // Checkbox to enable the callbacks to Set S/T Scale.
-         auto *check = check_transfer = new QCheckBox( DIALOG_GET_INFO_XFER_OPT_LABEL );
-         form->addRow( check );
-      }
-      {
-         auto *buttons = new QDialogButtonBox;
-         form->addWidget( buttons );
-         CreateOkButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Ok ) );
-         CreateApplyButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Apply ) );
-         CreateCancelButtonCallback( buttons->addButton( QDialogButtonBox::StandardButton::Cancel ) );
-      }
-   }
 }
 
 /**
@@ -129,6 +96,31 @@ GetInfoDialog::GetInfoDialog(const std::string& key,
  */
 GetInfoDialog::~GetInfoDialog()
 {
+}
+
+/**
+ * Build the contained widgets.
+ *
+ * @param widgets The widgets.
+ * @param area    The place.
+ */
+void
+GetInfoDialog::BuildWidgets(DialogWidgets& widgets,
+                            ui::Rect area)
+{
+   const auto refSlice = [&](const char *text, bool& use, int& number)
+   {
+      ui::Rect line = widgets.CutLine(area);
+      widgets.Check(ui::cutLeft(line, line.w / 2), text, use);
+      widgets.enabled = use;
+      widgets.Spin(line, text, number);
+      widgets.enabled = true;
+   };
+   // Widgets for specifying the reference row and column if any.
+   refSlice(DIALOG_GET_INFO_S_ROW_HEADER, _useRefRow, _refRow);
+   refSlice(DIALOG_GET_INFO_T_COL_HEADER, _useRefCol, _refCol);
+   // Checkbox to enable the callbacks to Set S/T Scale.
+   widgets.Check(widgets.CutLine(area), DIALOG_GET_INFO_XFER_OPT_LABEL, _transfer);
 }
 
 /**
@@ -154,8 +146,7 @@ GetInfoDialog::Apply()
 
    // If the option to transfer info to Set S/T Scale is active, then only one
    // mesh may be selected.
-   const bool transfer = check_transfer->isChecked();
-   if (transfer && _nullVisitor->GetVisitedCount() != 1)
+   if (_transfer && _nullVisitor->GetVisitedCount() != 1)
    {
       // Multiple selected. Warn and bail out.
       GenericPluginUI::ErrorReportDialog(DIALOG_ERROR_TITLE,
@@ -163,35 +154,13 @@ GetInfoDialog::Apply()
       return false;
    }
 
-   // OK read the remaining info from the widgets.
-
-   int row, col;
-   int *refRow = nullptr;
-   int *refCol = nullptr;
-   MeshEntity::TexInfoCallback *rowTexInfoCallback = nullptr;
-   MeshEntity::TexInfoCallback *colTexInfoCallback = nullptr;
-   if ( s_ref_row->isEnabled() )
-   {
-      // Reference row is specified, so get that info.
-      row = s_ref_row->value();
-      refRow = &row;
-      if (transfer)
-      {
-         // If transferring to Set S/T Scale, get that callback.
-         rowTexInfoCallback = &_rowTexInfoCallback;
-      }
-   }
-   if ( t_ref_col->isEnabled() )
-   {
-      // Reference column is specified, so get that info.
-      col = t_ref_col->value();
-      refCol = &col;
-      if (transfer)
-      {
-         // If transferring to Set S/T Scale, get that callback.
-         colTexInfoCallback = &_colTexInfoCallback;
-      }
-   }
+   const int *refRow = _useRefRow ? &_refRow : nullptr;
+   const int *refCol = _useRefCol ? &_refCol : nullptr;
+   // If transferring to Set S/T Scale, get the callbacks.
+   const MeshEntity::TexInfoCallback *rowTexInfoCallback =
+      _useRefRow && _transfer ? &_rowTexInfoCallback : nullptr;
+   const MeshEntity::TexInfoCallback *colTexInfoCallback =
+      _useRefCol && _transfer ? &_colTexInfoCallback : nullptr;
 
    // We don't need to instantiate an UndoableCommand since we won't be making
    // any changes.
@@ -203,7 +172,7 @@ GetInfoDialog::Apply()
 
    // If we populated something in the Set S/T Scale dialog, give that dialog a
    // courtesy raise.
-   if (transfer)
+   if (_transfer)
    {
       _setScaleDialog->Raise();
    }
