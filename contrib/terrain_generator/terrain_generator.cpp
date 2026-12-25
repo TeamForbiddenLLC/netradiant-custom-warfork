@@ -220,6 +220,9 @@ class TerrainWindow final : public PluginWindow
 	}
 	void do_generate();
 	void build( ui::Ui& ui, const ui::Rect& rect ) override;
+	bool startsWithField() const override {
+		return true;
+	}
 public:
 	void show(){
 		if ( m_window == nullptr ) {

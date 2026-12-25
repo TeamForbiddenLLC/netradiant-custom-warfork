@@ -97,7 +97,8 @@ struct DialogItem
 	std::string tooltip;
 	std::string suffix; ///< Spinner: unit of the value
 	std::vector<std::string> options; ///< names, or icon files with RadioIcons; Text: for the autocompletion
-	double min{}, max{}, step{ 1 };
+	double min{}, max{}, step{ 1 }; ///< Slider: possible values
+	double keyStep{}; ///< Slider: step of the arrow keys
 	int decimals{};
 	bool directory{}; ///< Path: browse for a directory
 

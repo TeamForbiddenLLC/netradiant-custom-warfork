@@ -2198,6 +2198,9 @@ class TextEditor final : public ToolWindow
 		const ui::Id editorId = ui.id( "!text" );
 		if( std::exchange( m_focusEditor, false ) )
 			mu_set_focus( &mu, editorId );
+		if( mu.mouse_pressed == ui::MouseRight )
+			m_completion.list.clear(); // makes place for the menu
+		m_editor.readOnly = !m_editable;
 		if( mu.focus == editorId ){
 			windowKeys( ui );
 			editorEvents( ui );
