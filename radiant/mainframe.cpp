@@ -1555,6 +1555,7 @@ void MainFrame::Create(){
 		GlobalWindowObservers_updateModifiers( Modifiers() );
 		ViewWidget::focusLost();
 	};
+	shell.onWindowFocus = FloatingWindow::focusChanged;
 	shell.ui().openLink = []( const std::string& address ){ OpenURL( address.c_str() ); };
 	shell.ui().onKey = []( ui::Key key, bool down ){
 		// the state of modifiers follows from the key itself for modifier keys
@@ -1598,6 +1599,7 @@ void MainFrame::Shutdown(){
 	shell.onRender = {};
 	shell.onClose = {};
 	shell.onFocusLost = {};
+	shell.onWindowFocus = {};
 	shell.ui().onKey = {};
 
 	s_qe_every_second_timer.stop();

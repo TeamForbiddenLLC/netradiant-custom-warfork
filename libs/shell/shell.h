@@ -60,6 +60,60 @@ public:
 	}
 
 	/// \brief Sets the main interface. Modal dialogs also work without one.
+	// extra windows
+
+	/// \brief Place of a window in units of the screen, without its title bar.
+	struct WindowPlace
+	{
+		int x{}, y{}, width{}, height{};
+		bool operator==( const WindowPlace& ) const = default;
+	};
+	struct WindowOptions
+	{
+		bool title = true; ///< title bar of the system. Windows without one never get the keyboard
+		bool resizable = true;
+		bool raise = false; ///< put it in front and give it the keyboard
+	};
+	struct WindowState
+	{
+		ui::Rect area; ///< build the content here
+		bool closed{}; ///< the close button was pressed
+	};
+	/// \brief Whether window() works. Offscreen this is only the case after simulateWindows().
+	bool hasWindows() const {
+		return m_initialized && ( !m_offscreen || m_simulateWindows );
+	}
+	/// \brief The place of the main window is known.
+	bool ready() const {
+		return m_offscreen || m_ready;
+	}
+	void simulateWindows( bool simulate ){
+		m_simulateWindows = simulate;
+		m_ui.requestRedraw();
+	}
+	/// \brief Shows a window of the system as long as this is called in each build function. It shows \c area of the interface.
+	/// \param name unique
+	/// \param place changing it moves the window. It is changed if the user does that
+	WindowState window( const std::string& name, const std::string& title, WindowPlace& place, const WindowOptions& options );
+	/// \brief Place on the screen for something at \p rect in the main window. \p rect is in units of the interface.
+	WindowPlace placeFromMain( const ui::Rect& rect ) const;
+	/// \brief The opposite.
+	ui::Rect rectInMain( const WindowPlace& place ) const;
+	/// \brief Converts a position in any window to one of the main window, also if it is outside of it.
+	void toMain( int& x, int& y ) const;
+	/// \brief Where the mouse was in units of the main window at the last event, also if its window is moved meanwhile.
+	mu_Vec2 mouseInMain() const {
+		return hasWindows() ? m_mouseInMain : mu_Vec2{ m_ui.mouseX(), m_ui.mouseY() };
+	}
+	/// \brief For simulated windows: input at a place of the main window goes to the window in front of it, like on a screen.
+	void push( ui::Event event );
+	/// \brief For simulated windows: presses the close button of the last one with a title.
+	bool pressClose();
+	/// \brief Another window of the program has got the keyboard: its name, or an empty one for the main window.
+	std::function<void( const std::string& name )> onWindowFocus;
+	/// \brief Area of the shown window with this title, else an empty one. For tests.
+	ui::Rect windowArea( std::string_view title ) const;
+
 	void setBuild( std::function<void()> build ){
 		m_build = std::move( build );
 		m_ui.requestRedraw();
@@ -89,6 +143,8 @@ public:
 
 	/// \brief The last frame as RGBA8, only with initOffscreen(). Draws one if there is none yet.
 	const std::vector<uint8_t>& capture();
+	/// \brief The same for an extra window.
+	std::vector<uint8_t> capture( const ui::Rect& area );
 	int width() const {
 		return m_width;
 	}
@@ -154,14 +210,46 @@ private:
 		std::function<void()> callback;
 		bool running{}; // it may open a dialog, which runs the timers
 	};
+	struct SubWindow
+	{
+		std::string name, title;
+		int slot; // the area is at slot * ui::Ui::c_windowSpacing
+		WindowOptions options;
+		bool overlay{}; // popup or tooltip
+		bool passive{}; // tooltip: the mouse goes through
+		WindowPlace place; // that is wanted
+		WindowPlace applied; // of the system window as far as we know
+		bool moved{}; // by the user
+		bool requested{}, raise{}, closed{};
+		bool shown{}, visible{ true };
+		int width{}, height{}; // in pixels of the interface
+		SDL_Window* window{};
+		void* metalView{};
+		gfx::Surface surface;
+	};
 	enum class FileDialog { Open, Save, Folder };
 
 	void handle( const SDL_Event& event );
+	void handleWindow( const SDL_Event& event, SubWindow& window );
+	SDL_Window* windowBelow( float x, float y ) const;
 	void updatePlacement();
 	void step( bool wait );
+	SubWindow& requestWindow( const std::string& name, bool overlay );
+	ui::Rect placeOverlay( int index, const ui::Rect& anchor, int width, int height, bool beside );
+	void observeWindows();
+	void applyWindows();
+	void showWindows();
+	void createSystemWindow( SubWindow& window );
+	void destroySystemWindow( SubWindow& window );
+	void updateActivation();
+	SDL_Window* systemWindow( int x ) const;
+	SubWindow* findWindow( SDL_Window* window ) const;
+	WindowPlace mainPlace() const;
+	bool clampPlace( WindowPlace& place, const WindowOptions& options ) const;
+	float pixelsPerUnit() const;
+	bool createSurface( SDL_Window* window, void*& metalView, gfx::Surface& surface, int width, int height );
 	void applyCursor();
 	void draw();
-	void render( RICmd& cmd, const gfx::Target& target );
 	bool initInterface( const std::string& dataPath );
 	void runTimers();
 	int waitTime() const;
@@ -169,6 +257,17 @@ private:
 
 	SDL_Window* m_window{};
 	void* m_metalView{};
+	gfx::Surface m_surface;
+	std::vector<std::unique_ptr<SubWindow>> m_windows;
+	bool m_simulateWindows{};
+	bool m_ready{};
+	mu_Vec2 m_mouseInMain{};
+	int m_pressedSlot = -1; // while they are simulated
+	SDL_Window* m_pressedWindow{}; // gets the motion while a button is held
+	SDL_Window* m_lastWindow{}; // of the last mouse event
+	SDL_Window* m_capturedWindow{};
+	SDL_Window* m_focusBeforeModal{};
+	bool m_active{ true }, m_topmost{ true }, m_wasModal{};
 	gfx::Device m_device;
 	ui::Renderer m_renderer;
 	ui::Ui m_ui;

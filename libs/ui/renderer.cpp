@@ -162,18 +162,20 @@ static uint32_t pack( Color colour ){
 	return packed;
 }
 
-void Renderer::buildGeometry( Ui& ui, const gfx::Target& target ){
-	m_vertices.clear();
-	m_indices.clear();
-	m_batches.clear();
-	const Rect full{ 0, 0, int( target.width ), int( target.height ) };
+/// \brief Appends what is visible in \p area, relative to its corner.
+void Renderer::buildGeometry( Ui& ui, const Rect& area ){
+	const Rect full{ 0, 0, area.w, area.h };
+	const size_t firstBatch = m_batches.size(); // of this area
+	bool whole = true; // the clip rectangle is unlimited
 	Rect clip = full;
 
 	const auto quad = [&]( TextureId texture, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color ( &colours )[4] ){
-		if ( clip.w <= 0 || clip.h <= 0 ) {
+		x -= area.x;
+		y -= area.y;
+		if ( clip.w <= 0 || clip.h <= 0 || x >= area.w || y >= area.h || x + w <= 0 || y + h <= 0 ) {
 			return;
 		}
-		if ( m_batches.empty() || m_batches.back().texture != texture || m_batches.back().x != clip.x || m_batches.back().y != clip.y || m_batches.back().w != clip.w || m_batches.back().h != clip.h ) {
+		if ( m_batches.size() == firstBatch || m_batches.back().texture != texture || m_batches.back().x != clip.x || m_batches.back().y != clip.y || m_batches.back().w != clip.w || m_batches.back().h != clip.h ) {
 			m_batches.push_back( { texture, clip.x, clip.y, clip.w, clip.h, uint32_t( m_indices.size() ), 0 } );
 		}
 		const uint32_t base = uint32_t( m_vertices.size() );
@@ -199,8 +201,10 @@ void Renderer::buildGeometry( Ui& ui, const gfx::Target& target ){
 		{
 		case MU_COMMAND_CLIP: {
 			const Rect r = command->clip.rect;
-			const int x0 = std::clamp( r.x, 0, full.w ), y0 = std::clamp( r.y, 0, full.h );
-			clip = { x0, y0, std::clamp( r.x + r.w, x0, full.w ) - x0, std::clamp( r.y + r.h, y0, full.h ) - y0 };
+			const int x = r.x - area.x, y = r.y - area.y;
+			const int x0 = std::clamp( x, 0, full.w ), y0 = std::clamp( y, 0, full.h );
+			clip = { x0, y0, std::clamp( x + r.w, x0, full.w ) - x0, std::clamp( y + r.h, y0, full.h ) - y0 };
+			whole = r.w >= 0x1000000;
 			break;
 		}
 		case MU_COMMAND_RECT: {
@@ -209,6 +213,9 @@ void Renderer::buildGeometry( Ui& ui, const gfx::Target& target ){
 			break;
 		}
 		case MU_COMMAND_TEXT: {
+			if ( clip.w <= 0 || clip.h <= 0 || ( whole && !contains( area, command->text.pos.x, command->text.pos.y ) ) ) { // in another window
+				break;
+			}
 			Font& font = *static_cast<Font*>( command->text.font );
 			const std::string_view text = command->text.str;
 			float x = command->text.pos.x;
@@ -241,9 +248,19 @@ void Renderer::buildGeometry( Ui& ui, const gfx::Target& target ){
 	}
 }
 
-void Renderer::render( RICmd& cmd, const gfx::Target& target, Ui& ui ){
+void Renderer::render( RICmd& cmd, std::span<const Output> outputs, Ui& ui ){
 	RIDevice& device = m_device->ri();
-	buildGeometry( ui, target ); // adds missing glyphs to the atlas
+	m_vertices.clear();
+	m_indices.clear();
+	m_batches.clear();
+	std::vector<size_t> ends; // of the batches of each output
+	for ( const Output& output : outputs )
+	{
+		if ( output.target.texture != nullptr ) {
+			buildGeometry( ui, output.area ); // adds missing glyphs to the atlas
+		}
+		ends.push_back( m_batches.size() );
+	}
 	int begin, end;
 	if ( ui.atlas().takeDirtyRows( begin, end ) ) {
 		queueUpload( m_atlas, begin, Atlas::c_size, end - begin, ui.atlas().row( begin ), m_atlasInitialized );
@@ -273,40 +290,48 @@ void Renderer::render( RICmd& cmd, const gfx::Target& target, Ui& ui ){
 	pipeline.blend[0].srcAlpha = RI_BLEND_ONE;
 	pipeline.blend[0].dstAlpha = RI_BLEND_ONE_MINUS_SRC_ALPHA;
 	pipeline.renderTarget.colorCount = 1;
-	pipeline.renderTarget.colorFormats[0] = target.format;
 
-	gfx::renderPass( device, cmd, target, { 0, 0, 0, 1 }, [&]{
-		if ( m_batches.empty() ) {
-			return;
+	for ( size_t i = 0; i < outputs.size(); ++i )
+	{
+		const gfx::Target& target = outputs[i].target;
+		const std::span<const Batch> batches( m_batches.begin() + ( i == 0 ? 0 : ends[i - 1] ), m_batches.begin() + ends[i] );
+		if ( target.texture == nullptr ) {
+			continue;
 		}
-		m_program.bindPipeline( &device, &cmd, HASH_INITIAL_VALUE, "ui", pipeline );
-		const float scale[2] = { 2.f / target.width, 2.f / target.height };
-		cmd.vk_d3d12_setPushConstants( &device, m_program, 0, sizeof( scale ), scale );
-		cmd.bindVertexBuffers<1>( 0, 1, &vertexBuffer );
-		cmd.bindIndexBuffer( &device, indexBuffer, 0, RI_INDEX_TYPE_32 );
-		TextureId bound = ~0u;
-		for ( const Batch& batch : m_batches )
-		{
-			if ( batch.texture != bound ) {
-				const auto found = m_textures.find( batch.texture );
-				if ( batch.texture != 0 && found == m_textures.end() ) {
-					continue;
-				}
-				RIProgram::DescriptorBinding bindings[] = {
-					RIProgram::DescriptorBinding( "colourSampler", RIDescriptor::sampler( &device, &m_sampler ) ),
-					RIProgram::DescriptorBinding( "colourMap", batch.texture == 0 ? m_atlasDescriptor : found->second.descriptor ),
-				};
-				m_program.bindDescriptors( &device, &cmd, m_device->frameIndex(), bindings, std::size( bindings ) );
-				bound = batch.texture;
+		pipeline.renderTarget.colorFormats[0] = target.format;
+		gfx::renderPass( device, cmd, target, { 0, 0, 0, 1 }, [&]{
+			if ( batches.empty() ) {
+				return;
 			}
-			RIRect scissor;
-			scissor.x = batch.x;
-			scissor.y = batch.y;
-			scissor.width = batch.w;
-			scissor.height = batch.h;
-			cmd.setScissor( &device, scissor );
-			cmd.drawIndexed( &device, batch.indexCount, 1, batch.firstIndex, 0, 0 );
-		}
-	} );
+			m_program.bindPipeline( &device, &cmd, HASH_INITIAL_VALUE, "ui", pipeline );
+			const float scale[2] = { 2.f / outputs[i].area.w, 2.f / outputs[i].area.h };
+			cmd.vk_d3d12_setPushConstants( &device, m_program, 0, sizeof( scale ), scale );
+			cmd.bindVertexBuffers<1>( 0, 1, &vertexBuffer );
+			cmd.bindIndexBuffer( &device, indexBuffer, 0, RI_INDEX_TYPE_32 );
+			TextureId bound = ~0u;
+			for ( const Batch& batch : batches )
+			{
+				if ( batch.texture != bound ) {
+					const auto found = m_textures.find( batch.texture );
+					if ( batch.texture != 0 && found == m_textures.end() ) {
+						continue;
+					}
+					RIProgram::DescriptorBinding bindings[] = {
+						RIProgram::DescriptorBinding( "colourSampler", RIDescriptor::sampler( &device, &m_sampler ) ),
+						RIProgram::DescriptorBinding( "colourMap", batch.texture == 0 ? m_atlasDescriptor : found->second.descriptor ),
+					};
+					m_program.bindDescriptors( &device, &cmd, m_device->frameIndex(), bindings, std::size( bindings ) );
+					bound = batch.texture;
+				}
+				RIRect scissor;
+				scissor.x = batch.x;
+				scissor.y = batch.y;
+				scissor.width = batch.w;
+				scissor.height = batch.h;
+				cmd.setScissor( &device, scissor );
+				cmd.drawIndexed( &device, batch.indexCount, 1, batch.firstIndex, 0, 0 );
+			}
+		} );
+	}
 }
 }

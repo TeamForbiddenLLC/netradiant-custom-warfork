@@ -4,6 +4,7 @@
 /// \brief Parts of the main window: pages of the side panel, console and so on.
 
 #include "ui/ui.h"
+#include "shell/shell.h"
 
 #include <string>
 
@@ -22,14 +23,16 @@ struct FloatingWindowOptions
 	bool saved = true; ///< the place, in the preferences
 };
 
-/// \brief Movable window inside of the main window. The place is saved in the preferences.
+/// \brief Movable window of the system. Without a screen, in tests, it is inside of the main window. The place is saved in the preferences.
 class FloatingWindow
 {
 	const FloatingWindowOptions m_options;
 	const std::string m_name;
-	ui::Rect m_rect; // in units of the interface
+	ui::Rect m_rect; // in units of the interface, relative to the main window
+	shell::Shell::WindowPlace m_place; // of the system window; not known yet if the width is 0
 	bool m_raise{};
 	static FloatingWindow* s_active;
+	shell::Shell::WindowPlace systemPlace() const;
 public:
 	/// \param name unique, also in the preferences
 	/// \param rect default place in units of the interface
@@ -40,8 +43,11 @@ public:
 	const ui::Rect& rect() const {
 		return m_rect;
 	}
-	void setRect( const ui::Rect& rect ){
-		m_rect = rect;
+	/// \brief Moves the window relative to the main one. If only the size changes, it stays where the user has put it.
+	void setRect( const ui::Rect& rect );
+	/// \brief Where a window without a title is now. It doesn't follow the main one.
+	ui::Rect currentRect() const {
+		return m_place.width > 0 && shell::globalShell().hasWindows() ? shell::globalShell().rectInMain( m_place ) : m_rect;
 	}
 	/// \brief Puts the window in front of the others and activates it.
 	void raise(){
@@ -61,6 +67,8 @@ public:
 	bool build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content );
 
 	static void registerPreferences();
+	/// \brief A window of the system has got the keyboard; an empty name is the main one.
+	static void focusChanged( const std::string& name );
 };
 
 /// \brief Window of a tool, which stays open while the user works in the views. The main window builds all that are shown.

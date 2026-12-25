@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace gfx
@@ -26,6 +27,17 @@ struct Target
 	RI_Format_e format{};
 };
 
+/// \brief System window that frames are presented to.
+class Surface
+{
+	friend class Device;
+	RISwapchain m_swapchain;
+public:
+	bool isEmpty() const {
+		return m_swapchain.isEmpty();
+	}
+};
+
 class Device
 {
 public:
@@ -33,13 +45,15 @@ public:
 	bool init( const char* applicationName );
 	void shutdown();
 
-	/// \brief Creates or recreates the swapchain.
-	bool setWindow( const RIWindowHandle& window, uint32_t width, uint32_t height );
-	bool resize( uint32_t width, uint32_t height );
+	/// \brief Creates the swapchain of \p surface. It has to be destroyed before the window and the device.
+	bool createSurface( Surface& surface, const RIWindowHandle& window, uint32_t width, uint32_t height );
+	bool resize( Surface& surface, uint32_t width, uint32_t height );
+	void destroySurface( Surface& surface );
 
-	/// \brief Records \p record into the next swapchain image and presents it.
-	/// \return false if no image was available: try again later.
-	bool present( const std::function<void( RICmd&, const Target& )>& record );
+	/// \brief Records one frame into the next images of all \p surfaces and presents them.
+	/// \param record gets a target for each surface; its texture is null if no image was available
+	/// \return false if an image was not available: try again later.
+	bool present( std::span<Surface* const> surfaces, const std::function<void( RICmd&, std::span<const Target> )>& record );
 	/// \brief Records \p record into an offscreen image and returns its pixels as RGBA8.
 	std::vector<uint8_t> capture( uint32_t width, uint32_t height, const std::function<void( RICmd&, const Target& )>& record );
 	/// \brief Runs \p record, which returns an RGBA8 texture that is ready to be sampled, and returns the pixels of the texture.
@@ -81,7 +95,6 @@ private:
 	std::vector<uint8_t> takePixels( RIBuffer& buffer, uint32_t width, uint32_t height );
 
 	RIDevice m_device;
-	RISwapchain m_swapchain;
 	RITimeline m_timeline;
 	Frame m_frames[c_framesInFlight];
 	std::vector<Release> m_releases;

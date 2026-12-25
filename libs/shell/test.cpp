@@ -3,6 +3,7 @@
 
 #include "shell.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
@@ -156,6 +157,95 @@ int main( int argc, char* argv[] ){
 	shell.setSize( 200, 100 );
 	shell.processEvents();
 	CHECK( shell.capture().size() == 200 * 100 * 4 );
+
+	{ // extra windows are areas of the same interface
+		CHECK( !shell.hasWindows() );
+		shell.simulateWindows( true );
+		CHECK( shell.hasWindows() );
+		Shell::WindowPlace place{ 50, 30, 100, 60 };
+		bool open = true;
+		int inWindow = 0, inPopup = 0;
+		ui::Rect area{}, inner{}, item{};
+		shell.setBuild( [&]{
+			ui::beginRegion( ui, "main", ui.screen() );
+			ui::endRegion( ui );
+			if ( !open ) {
+				return;
+			}
+			area = shell.window( "tool", "Tool", place, {} ).area;
+			mu_get_container( &ui.mu(), "!tool" )->open = 1;
+			mu_get_container( &ui.mu(), "!tool" )->rect = area;
+			mu_begin_window_ex( &ui.mu(), "!tool", area, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
+			ui::beginRegion( ui, "tool", area );
+			ui::row( ui, { 80 } );
+			if ( ui::button( ui, "Open" ) ) {
+				++inWindow;
+				ui.openPopup( "list", { area.x, area.y + area.h - 10, area.w, 10 } );
+			}
+			inner = ui.mu().last_rect;
+			if ( ui.beginPopup( ui.id( "list" ), 150 ) ) {
+				ui::row( ui, { 80 } );
+				if ( ui::button( ui, "Item" ) ) {
+					++inPopup;
+					ui.closePopups();
+				}
+				item = ui.mu().last_rect;
+				ui.endPopup();
+			}
+			ui::endRegion( ui );
+			mu_end_window( &ui.mu() );
+		} );
+		const auto settle = [&]{
+			for ( int i = 0; i < 5; ++i )
+				shell.processEvents();
+		};
+		settle();
+		CHECK( area.x == ui::Ui::c_windowSpacing && area.w == 100 && area.h == 60 );
+		CHECK( shell.windowArea( "Tool" ).w == 100 && shell.windowArea( "Other" ).w == 0 );
+		int x = area.x + 7, y = 8;
+		shell.toMain( x, y );
+		CHECK( x == 57 && y == 38 );
+		CHECK( shell.placeFromMain( { 1, 2, 3, 4 } ) == ( Shell::WindowPlace{ 1, 2, 3, 4 } ) );
+		const std::vector<uint8_t> pixels = shell.capture( area );
+		CHECK( pixels.size() == 100 * 60 * 4 && std::ranges::any_of( pixels, [&]( uint8_t value ){ return value != pixels[0] && value != 255; } ) );
+
+		click( ui, inner.x + 5, inner.y + 5 );
+		settle();
+		CHECK( inWindow == 1 && ui.popupOpen() );
+		// the popup is wider than the window: it has its own one, completely on the screen
+		CHECK( ui::Ui::windowAt( item.x ) > 1 );
+		x = item.x;
+		y = item.y;
+		shell.toMain( x, y );
+		CHECK( x >= 0 && x + item.w <= 200 && y >= 0 && y + item.h <= 100 );
+		click( ui, item.x + 5, item.y + 5 );
+		settle();
+		CHECK( inPopup == 1 && !ui.popupOpen() );
+
+		// a dialog in the main window blocks the others
+		CallbackTimer below( [&]{ click( ui, inner.x + 5, inner.y + 5 ); }, 10 );
+		CallbackTimer done( [&]{ shown = -1; ui.requestRedraw(); }, 40 );
+		shown = 0;
+		below.start();
+		done.start();
+		ui.runModal( [&]{
+			ui::beginDialog( ui, "Title", 100, 50 );
+			ui::endDialog( ui );
+			return shown >= 0;
+		} );
+		CHECK( inWindow == 1 );
+		settle();
+
+		open = false;
+		ui.requestRedraw();
+		settle();
+		CHECK( shell.windowArea( "Tool" ).w == 0 );
+		open = true;
+		ui.requestRedraw();
+		settle();
+		CHECK( area.x == ui::Ui::c_windowSpacing ); // the same one again
+		shell.simulateWindows( false );
+	}
 
 	shell.setBuild( nullptr );
 	shell.processEvents();

@@ -710,7 +710,7 @@ Ui::ItemState Ui::nextItem( Rect rect, bool enabled ){
 		popup.reveal = false;
 		const Rect body = popup.container->body;
 		const int above = rect.y - body.y, below = rect.y + rect.h - body.y - body.h;
-		if ( popup.height > m_height && ( above < 0 || below > 0 ) ) {
+		if ( popup.height > popup.container->rect.h && ( above < 0 || below > 0 ) ) {
 			popup.container->scroll.y = std::max( 0, popup.container->scroll.y + ( above < 0 ? above : below ) );
 			m_redraw = true;
 		}
@@ -894,9 +894,13 @@ bool Ui::beginPopup( Id id, int minWidth ){
 	Popup& popup = m_popups[m_popupDepth];
 	const bool measured = popup.width != 0;
 	const int width = std::max( popup.width, minWidth );
+	const bool overlay = placeOverlay && windowAt( popup.anchor.x + popup.anchor.w / 2 ) != 0;
 	const int height = std::min( popup.height, m_height );
 	Rect rect{ popup.anchor.x, popup.anchor.y + popup.anchor.h, width, height };
-	if ( popup.beside ) {
+	if ( overlay && measured ) {
+		rect = placeOverlay( m_popupDepth + 1, popup.anchor, width, popup.height, popup.beside );
+	}
+	else if ( popup.beside ) {
 		rect.x = popup.anchor.x + popup.anchor.w;
 		rect.y = popup.anchor.y;
 		if ( rect.x + width > m_width ) {
@@ -906,8 +910,10 @@ bool Ui::beginPopup( Id id, int minWidth ){
 	else if ( rect.y + height > m_height && popup.anchor.y >= height ) {
 		rect.y = popup.anchor.y - height;
 	}
-	rect.x = std::clamp( rect.x, 0, std::max( 0, m_width - width ) );
-	rect.y = std::clamp( rect.y, 0, std::max( 0, m_height - height ) );
+	if ( !overlay ) {
+		rect.x = std::clamp( rect.x, 0, std::max( 0, m_width - width ) );
+		rect.y = std::clamp( rect.y, 0, std::max( 0, m_height - height ) );
+	}
 	if ( !measured ) { // the first pass finds the size
 		rect.x = c_offscreen;
 	}
@@ -923,7 +929,7 @@ bool Ui::beginPopup( Id id, int minWidth ){
 	if ( popup.openedPass == m_pass || !measured || covered || ( m_popupDepth > 0 && m_popups[m_popupDepth - 1].container != nullptr && container->zindex < m_popups[m_popupDepth - 1].container->zindex ) ) {
 		mu_bring_to_front( m_mu.get(), container );
 	}
-	mu_begin_window_ex( m_mu.get(), name.c_str(), rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | ( popup.height > m_height ? 0 : MU_OPT_NOSCROLL ) );
+	mu_begin_window_ex( m_mu.get(), name.c_str(), rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | ( popup.height > rect.h ? 0 : MU_OPT_NOSCROLL ) );
 	mu_pop_clip_rect( m_mu.get() );
 	drawBox( rect, m_theme.border );
 	mu_push_clip_rect( m_mu.get(), rect );
@@ -999,6 +1005,9 @@ void Ui::drawTooltip(){
 	Rect rect{ std::min( mouseX() + px( 12 ), m_width - width ), mouseY() + px( 18 ), width, height };
 	if ( rect.y + height > m_height ) {
 		rect.y = mouseY() - height - px( 4 );
+	}
+	if ( placeOverlay && windowAt( mouseX() ) != 0 ) {
+		rect = placeOverlay( 0, { mouseX() + px( 12 ), mouseY(), 0, px( 18 ) }, width, height, false );
 	}
 	Input input = disableInput(); // must not get in the way of what it describes
 	mu_Container* container = mu_get_container( m_mu.get(), "!tooltip" );

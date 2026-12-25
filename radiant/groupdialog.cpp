@@ -36,25 +36,41 @@ static std::vector<FloatingWindow*>& floatingWindows(){
 	return windows;
 }
 
+/// \brief Also those whose places are not saved.
+static std::vector<FloatingWindow*>& allWindows(){
+	static std::vector<FloatingWindow*> windows;
+	return windows;
+}
+
 /// \brief Loaded places of windows that don't exist, like those of plugins, which are created later or not at all.
 static std::map<std::string, ui::Rect>& unusedPlaces(){
 	static std::map<std::string, ui::Rect> places;
 	return places;
 }
 
+static std::map<std::string, shell::Shell::WindowPlace>& unusedSystemPlaces(){
+	static std::map<std::string, shell::Shell::WindowPlace> places;
+	return places;
+}
+
 FloatingWindow* FloatingWindow::s_active;
 
 FloatingWindow::FloatingWindow( const char* name, const ui::Rect& rect, const FloatingWindowOptions& options ) : m_options( options ), m_name( name ), m_rect( rect ){
+	allWindows().push_back( this );
 	if ( !m_options.saved ) {
 		return;
 	}
 	if ( const auto place = unusedPlaces().extract( m_name ) ) {
 		m_rect = place.mapped();
 	}
+	if ( const auto place = unusedSystemPlaces().extract( m_name ) ) {
+		m_place = place.mapped();
+	}
 	floatingWindows().push_back( this );
 }
 FloatingWindow::~FloatingWindow(){
 	std::erase( floatingWindows(), this );
+	std::erase( allWindows(), this );
 	deactivate();
 }
 
@@ -88,12 +104,108 @@ void FloatingWindow::registerPreferences(){
 			importer( out.str().c_str() );
 		}
 	};
+	struct SystemPlaces
+	{
+		static void importString( const char* string ){
+			std::istringstream in( string );
+			shell::Shell::WindowPlace place;
+			for ( std::string name; in >> name >> place.x >> place.y >> place.width >> place.height; )
+			{
+				if ( place.width <= 0 || place.height <= 0 || std::max( place.width, place.height ) > 0x8000 ) {
+					continue;
+				}
+				const auto window = std::ranges::find( floatingWindows(), name, &FloatingWindow::m_name );
+				( window != floatingWindows().end() ? ( *window )->m_place : unusedSystemPlaces()[name] ) = place;
+			}
+		}
+		static void exportString( const StringImportCallback& importer ){
+			std::ostringstream out;
+			const auto write = [&out]( const std::string& name, const shell::Shell::WindowPlace& place ){
+				out << name << ' ' << place.x << ' ' << place.y << ' ' << place.width << ' ' << place.height << ' ';
+			};
+			for ( const FloatingWindow* window : floatingWindows() )
+				if ( window->m_place.width > 0 ) {
+					write( window->m_name, window->m_place );
+				}
+			for ( const auto& [ name, place ] : unusedSystemPlaces() )
+				write( name, place );
+			importer( out.str().c_str() );
+		}
+	};
+	GlobalPreferenceSystem().registerPreference( "SystemWindows", makeCallbackF( SystemPlaces::importString ), makeCallbackF( SystemPlaces::exportString ) );
 	GlobalPreferenceSystem().registerPreference( "FloatingWindows", makeCallbackF( Places::importString ), makeCallbackF( Places::exportString ) );
+}
+
+void FloatingWindow::setRect( const ui::Rect& rect ){
+	const bool moved = rect.x != m_rect.x || rect.y != m_rect.y;
+	if ( !moved && rect.w == m_rect.w && rect.h == m_rect.h ) {
+		return;
+	}
+	m_rect = rect;
+	const auto place = systemPlace();
+	if ( moved || m_place.width <= 0 ) {
+		m_place = {}; // see build()
+	}
+	else{
+		m_place.width = place.width;
+		m_place.height = place.height;
+	}
+}
+
+/// \brief The title bar belongs to the system, so it is not a part of the place.
+shell::Shell::WindowPlace FloatingWindow::systemPlace() const {
+	ui::Rect rect = m_rect;
+	if ( m_options.title ) {
+		const int title = shell::globalShell().ui().rowHeight() / shell::globalShell().scale();
+		rect.y += title;
+		rect.h = std::max( 20, rect.h - title );
+	}
+	if ( m_options.resizable ) { // neither do the borders. See build()
+		rect.x += 5;
+		rect.w = std::max( 20, rect.w - 10 );
+		rect.h = std::max( 20, rect.h - 5 );
+	}
+	return shell::globalShell().placeFromMain( rect );
+}
+
+void FloatingWindow::focusChanged( const std::string& name ){
+	const auto window = std::ranges::find( allWindows(), name, &FloatingWindow::m_name );
+	s_active = window == allWindows().end() ? nullptr : *window;
+	shell::globalShell().ui().requestRedraw();
 }
 
 bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content ){
 	mu_Context& mu = ui.mu();
 	mu_Container& container = *mu_get_container( &mu, m_name.c_str() );
+	if ( shell::Shell& shell = shell::globalShell(); shell.hasWindows() ) {
+		if ( !shell.ready() ) {
+			return true;
+		}
+		if ( m_place.width <= 0 ) {
+			m_place = systemPlace();
+		}
+		const auto [ area, closed ] = shell.window( m_name, title, m_place, { .title = m_options.title, .resizable = m_options.resizable, .raise = std::exchange( m_raise, false ) } );
+		container.rect = area;
+		container.open = 1;
+		mu_begin_window_ex( &mu, m_name.c_str(), area, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
+		if ( mu.mouse_pressed != 0 && m_options.title ) {
+			if ( mu.hover_root == &container ) {
+				s_active = this;
+			}
+			else if ( !ui.popupHovered() ) {
+				deactivate();
+			}
+		}
+		if ( ui.onShown ) {
+			ui.onShown( title, { area.x, area.y, area.w, 1 } ); // drawn by the system
+		}
+		content( area );
+		if ( !m_options.title ) {
+			ui.drawBox( area, ui.theme().border );
+		}
+		mu_end_window( &mu );
+		return !closed;
+	}
 	// keep it reachable. The place is only changed by the user, so it comes back when the main window grows
 	container.rect = { ui.px( m_rect.x ), ui.px( m_rect.y ), ui.px( m_rect.w ), ui.px( m_rect.h ) };
 	const int minWidth = m_options.resizable ? ui.px( 100 ) : 0, minHeight = m_options.resizable ? ui.px( 60 ) : 0;

@@ -73,7 +73,9 @@ public:
 		m_hovered = true;
 		title = menu.title;
 		refresh();
-		window().setRect( { toUnits( place.x ), toUnits( place.y ), 0, 0 } );
+		int x = place.x, y = place.y;
+		shell::globalShell().toMain( x, y );
+		window().setRect( { toUnits( x ), toUnits( y ), 0, 0 } );
 		updateSize();
 		show();
 	}

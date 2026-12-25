@@ -53,9 +53,6 @@ void Device::shutdown(){
 		frame.pool.dispose( &m_device );
 	}
 	m_timeline.dispose( &m_device );
-	if ( !m_swapchain.isEmpty() ) {
-		m_swapchain.dispose( &m_device );
-	}
 	m_device.dispose();
 	ShutdownRIRenderer();
 }
@@ -75,14 +72,23 @@ static RISwapchainDesc swapchainDesc( RIDevice& device, uint32_t width, uint32_t
 	return desc;
 }
 
-bool Device::setWindow( const RIWindowHandle& window, uint32_t width, uint32_t height ){
+bool Device::createSurface( Surface& surface, const RIWindowHandle& window, uint32_t width, uint32_t height ){
 	RISwapchainDesc desc = swapchainDesc( m_device, width, height );
 	desc.source = window;
-	m_swapchain = RISwapchain::create( &m_device, desc );
-	return m_swapchain.IsValid();
+	surface.m_swapchain = RISwapchain::create( &m_device, desc );
+	return surface.m_swapchain.IsValid();
 }
 
-bool Device::resize( uint32_t width, uint32_t height ){
+void Device::destroySurface( Surface& surface ){
+	if ( !surface.m_swapchain.isEmpty() ) {
+		waitIdle();
+		surface.m_swapchain.dispose( &m_device );
+		surface.m_swapchain = {};
+	}
+}
+
+bool Device::resize( Surface& surface, uint32_t width, uint32_t height ){
+	RISwapchain& m_swapchain = surface.m_swapchain;
 	if ( width == 0 || height == 0 || m_swapchain.isEmpty() ) {
 		return false;
 	}
@@ -146,19 +152,42 @@ void Device::endFrame(){
 	}
 }
 
-bool Device::present( const std::function<void( RICmd&, const Target& )>& record ){
-	uint32_t index = 0;
-	const RISwapchainStatus_e status = RISwapchainAcquireNextTexture( &m_device, &m_swapchain, &index );
-	if ( status != RI_SWAPCHAIN_STATUS_OK && status != RI_SWAPCHAIN_STATUS_SUBOPTIMAL ) {
+bool Device::present( std::span<Surface* const> surfaces, const std::function<void( RICmd&, std::span<const Target> )>& record ){
+	std::vector<Target> targets;
+	bool any = false, all = true;
+	for ( Surface* surface : surfaces )
+	{
+		RISwapchain& swapchain = surface->m_swapchain;
+		uint32_t index = 0;
+		const RISwapchainStatus_e status = RISwapchainAcquireNextTexture( &m_device, &swapchain, &index );
+		if ( status == RI_SWAPCHAIN_STATUS_OK || status == RI_SWAPCHAIN_STATUS_SUBOPTIMAL ) {
+			targets.push_back( { &swapchain.textures[index], swapchain.textureView( index ), swapchain.width, swapchain.height, RI_Format_e( swapchain.format ) } );
+			any = true;
+		}
+		else{
+			targets.push_back( {} );
+			all = false;
+		}
+	}
+	if ( !any ) {
 		return false;
 	}
 	RICmd& cmd = beginFrame();
-	RITexture& texture = m_swapchain.textures[index];
-	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_UNDEFINED, RI_RESOURCE_STATE_RENDER_TARGET } );
-	record( cmd, { &texture, m_swapchain.textureView( index ), m_swapchain.width, m_swapchain.height, RI_Format_e( m_swapchain.format ) } );
-	cmd.vk_d3d12_textureBarrier( { &texture, RI_RESOURCE_STATE_RENDER_TARGET, RI_RESOURCE_STATE_PRESENT } );
+	for ( const Target& target : targets )
+		if ( target.texture != nullptr ) {
+			cmd.vk_d3d12_textureBarrier( { target.texture, RI_RESOURCE_STATE_UNDEFINED, RI_RESOURCE_STATE_RENDER_TARGET } );
+		}
+	record( cmd, targets );
+	for ( const Target& target : targets )
+		if ( target.texture != nullptr ) {
+			cmd.vk_d3d12_textureBarrier( { target.texture, RI_RESOURCE_STATE_RENDER_TARGET, RI_RESOURCE_STATE_PRESENT } );
+		}
 	endFrame();
-	return RISwapchainPresent( &m_device, &m_swapchain ) != RI_SWAPCHAIN_STATUS_OUT_OF_DATE;
+	for ( size_t i = 0; i < targets.size(); ++i )
+		if ( targets[i].texture != nullptr && RISwapchainPresent( &m_device, &surfaces[i]->m_swapchain ) == RI_SWAPCHAIN_STATUS_OUT_OF_DATE ) {
+			all = false;
+		}
+	return all;
 }
 
 RIBuffer Device::copyToBuffer( RICmd& cmd, RITexture& texture, uint32_t width, uint32_t height ){

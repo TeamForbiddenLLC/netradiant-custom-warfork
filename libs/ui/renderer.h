@@ -4,14 +4,17 @@
 /// \brief Draws the command list of a Ui with RI.
 
 #include "gfx/device.h"
+#include "microui/microui.h"
 #include "graphics/RIProgram.h"
 
 #include <map>
+#include <span>
 #include <string>
 
 namespace ui
 {
 class Ui;
+using Rect = mu_Rect;
 typedef uint32_t TextureId; // 0 is none
 
 class Renderer
@@ -21,8 +24,14 @@ public:
 	bool init( gfx::Device& device, const std::string& shaderPath );
 	void shutdown();
 
-	/// \brief Must be called with the target in render target state and outside of a render pass.
-	void render( RICmd& cmd, const gfx::Target& target, Ui& ui );
+	/// \brief Image that shows a part of the interface.
+	struct Output
+	{
+		gfx::Target target; ///< nothing is drawn if its texture is null
+		Rect area; ///< in the coordinates of the interface
+	};
+	/// \brief Must be called with the targets in render target state and outside of a render pass. Only once in a frame.
+	void render( RICmd& cmd, std::span<const Output> outputs, Ui& ui );
 
 	/// \brief Makes a texture usable in the UI. It has to stay alive until it is removed.
 	TextureId addTexture( RITextureView& view );
@@ -62,7 +71,7 @@ private:
 		bool initialized;
 	};
 
-	void buildGeometry( Ui& ui, const gfx::Target& target );
+	void buildGeometry( Ui& ui, const Rect& area );
 	void upload( RICmd& cmd );
 	RIBuffer& write( Stream& stream, uint32_t usage, const void* data, uint64_t size );
 	RITexture createImage( uint32_t width, uint32_t height );

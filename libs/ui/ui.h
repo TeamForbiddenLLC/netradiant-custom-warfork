@@ -175,6 +175,16 @@ public:
 	Rect screen() const {
 		return { 0, 0, m_width, m_height };
 	}
+	// All windows of the program share one interface. Extra ones show areas far to the right of the main one, so that
+	// focus, popups and dragging work the same everywhere.
+	static constexpr int c_windowSpacing = 0x10000;
+	/// \brief Which window shows this place, also if it is a bit outside: 0 is the main one.
+	static int windowAt( int x ){
+		return std::max( 0, ( x + c_windowSpacing / 2 ) / c_windowSpacing );
+	}
+	/// \brief Finds a place on the screen for something that may not fit into an extra window: 0 the tooltip, 1 and more popups.
+	/// \return where it has to be built; it may be smaller
+	std::function<Rect( int index, Rect anchor, int width, int height, bool beside )> placeOverlay;
 	int mouseX() const {
 		return m_mu->mouse_pos.x;
 	}

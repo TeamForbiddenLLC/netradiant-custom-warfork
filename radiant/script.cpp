@@ -26,6 +26,7 @@
 ///                                     mouse button on the last shown text or icon that is TEXT, or contains it. #N: on the Nth that is TEXT;
 ///                                     'beside' is right of it, for example the field of a label; 'above' is for fields without one
 ///   mouse move|down|up X Y|TEXT [BUTTON]       one event at a time, at a place in units of the interface or on the text or icon, which has no spaces
+///   windows                           tool windows and floating views are no longer inside of the main window
 ///   type TEXT
 ///   expect TEXT                       fails unless this is shown
 ///   expect-not TEXT
@@ -162,7 +163,7 @@ void mouse( const ViewWidget& view, ui::Event::Type type, double x, double y, in
 	event.button = type == ui::Event::MouseMove ? 0 : button;
 	event.clicks = clicks;
 	event.key.mods = modifiers;
-	shell().ui().push( event );
+	shell().push( event );
 	processEvents( 10 );
 }
 
@@ -203,6 +204,10 @@ bool run( const std::string& line ){
 		g_windowHeight = height * 2;
 		shell().setSize( g_windowWidth, g_windowHeight );
 		return !in.fail();
+	}
+	if ( word == "windows" ) { // tool windows are windows of the system, as far as possible without a screen
+		shell().simulateWindows( true );
+		return true;
 	}
 	if ( word == "views" ) {
 		int size[4];
@@ -333,7 +338,7 @@ bool run( const std::string& line ){
 			if ( event.relative && !shell().mouseCaptured() ) {
 				return false;
 			}
-			shell().ui().push( event );
+			shell().push( event );
 			processEvents( 10 );
 			return true;
 		}
@@ -341,14 +346,14 @@ bool run( const std::string& line ){
 			event.type = word == "keydown" ? ui::Event::KeyDown : ui::Event::KeyUp;
 			in >> word;
 			event.key = ui::Key::fromString( word );
-			shell().ui().push( event );
+			shell().push( event );
 			processEvents( 0 );
 			return event.key.valid();
 		}
 		if ( word == "focus-lost" ) { // as the shell does it
 			event.type = ui::Event::FocusLost;
 			shell().ui().post( shell().onFocusLost );
-			shell().ui().push( event );
+			shell().push( event );
 			processEvents( 0 );
 			return true;
 		}
@@ -412,20 +417,22 @@ bool run( const std::string& line ){
 		}
 		const Shown* shown = findShown( text, index );
 		if ( shown == nullptr ) {
-			return false;
+			const bool closed = text == ":close" && shell().pressClose(); // drawn by the system
+			processEvents( 0 );
+			return closed;
 		}
 		ui::Event event;
 		event.x = shown->rect.x + ( beside ? shown->rect.w + shell().ui().px( 20 ) : shown->rect.w / 2 );
 		event.y = above ? shown->rect.y - shell().ui().px( 14 ) : shown->rect.y + shown->rect.h / 2;
 		event.key.mods = modifiers;
 		event.type = ui::Event::MouseMove;
-		shell().ui().push( event );
+		shell().push( event );
 		processEvents( 0 );
 		event.button = button;
 		for ( event.clicks = 1; event.clicks <= clicks; ++event.clicks )
 			for ( const auto type : { ui::Event::MouseDown, ui::Event::MouseUp } ) {
 				event.type = type;
-				shell().ui().push( event );
+				shell().push( event );
 				processEvents( 0 );
 			}
 		processEvents( 0 );
@@ -454,7 +461,7 @@ bool run( const std::string& line ){
 		}
 		readButton( in, event.button, event.key.mods );
 		event.clicks = 1;
-		shell().ui().push( event );
+		shell().push( event );
 		processEvents( 0 );
 		return true;
 	}
@@ -468,14 +475,16 @@ bool run( const std::string& line ){
 			return false;
 		}
 		const float scale = shell().ui().px( 100 ) / 100.f;
-		fprintf( stderr, "script: %s is at %g %g, size %g %g\n", text.c_str(), shown->rect.x / scale, shown->rect.y / scale, shown->rect.w / scale, shown->rect.h / scale );
-		return ui::contains( shown->rect, shell().ui().px( x ), shell().ui().px( y ) );
+		ui::Rect rect = shown->rect;
+		shell().toMain( rect.x, rect.y );
+		fprintf( stderr, "script: %s is at %g %g, size %g %g\n", text.c_str(), rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale );
+		return ui::contains( rect, shell().ui().px( x ), shell().ui().px( y ) );
 	}
 	if ( word == "type" ) {
 		ui::Event event;
 		event.type = ui::Event::Text;
 		std::getline( in >> std::ws, event.text );
-		shell().ui().push( event );
+		shell().push( event );
 		processEvents( 0 );
 		return true;
 	}
@@ -491,7 +500,7 @@ bool run( const std::string& line ){
 			ui::Event event;
 			event.type = type;
 			event.key = key;
-			shell().ui().push( event );
+			shell().push( event );
 			processEvents( 0 );
 		}
 		return key.valid();
@@ -511,6 +520,11 @@ bool run( const std::string& line ){
 			area = name;
 		}
 		const int width = shell().width(), height = shell().height();
+		if ( const ui::Rect window = shell().windowArea( line.substr( line.find( area, 5 + name.size() ) == std::string::npos ? 5 : line.find( area, 5 + name.size() ) ) ); window.w > 0 ) {
+			processEvents( 0 );
+			const std::vector<uint8_t> pixels = shell().capture( window );
+			return stbi_write_png( outputPath( name + ".png" ).c_str(), window.w, window.h, 4, pixels.data(), window.w * 4 ) != 0;
+		}
 		const bool whole = findView( area ) == nullptr;
 		if ( whole && g_buildViews ) { // the normal layout
 			shell().setSize( g_windowWidth, g_windowHeight );
@@ -563,7 +577,7 @@ bool run( const std::string& line ){
 		ui::Event event;
 		event.type = ui::Event::KeyDown;
 		event.key = { ui::KeyEscape };
-		shell().ui().push( event );
+		shell().push( event );
 		processEvents( 0 );
 		return true;
 	}
@@ -656,6 +670,9 @@ bool Script_start( const char* path ){
 		return false;
 	}
 	g_directory = std::filesystem::path( path ).parent_path();
+	if ( getenv( "RADIANT_SCRIPT_WINDOWS" ) != nullptr ) { // like the command "windows" in all scripts
+		shell::globalShell().simulateWindows( true );
+	}
 	for ( std::string line; std::getline( file, line ); )
 		if ( !line.empty() && line[0] != '#' ) {
 			g_lines.push_back( line );

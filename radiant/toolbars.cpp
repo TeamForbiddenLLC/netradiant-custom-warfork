@@ -190,8 +190,9 @@ Layout layout( ui::Ui& ui, const Places& places, const ui::Rect& area ){
 /// \return the places if the dragged toolbar is dropped now
 Places drop( ui::Ui& ui, const ui::Rect& area ){
 	const Layout now = layout( ui, g_places, area );
-	const int x = std::clamp( ui.mouseX(), area.x, area.x + std::max( 0, area.w - 1 ) );
-	const int y = std::clamp( ui.mouseY(), area.y, area.y + std::max( 0, area.h - 1 ) );
+	const mu_Vec2 mouseAt = shell::globalShell().mouseInMain();
+	const int x = std::clamp( mouseAt.x, area.x, area.x + std::max( 0, area.w - 1 ) );
+	const int y = std::clamp( mouseAt.y, area.y, area.y + std::max( 0, area.h - 1 ) );
 	Places places = g_places;
 	const auto [ oldSide, old ] = places.find( g_drag.index );
 	const bool wasVertical = old.floating ? old.vertical : isVertical( oldSide );
@@ -218,8 +219,8 @@ Places drop( ui::Ui& ui, const ui::Rect& area ){
 	if ( !found ) {
 		old.vertical = wasVertical;
 		old.floating = true;
-		old.x = toUnits( ui.mouseX() - ( wasVertical ? g_drag.across : g_drag.along ) ) - c_border;
-		old.y = toUnits( ui.mouseY() - ( wasVertical ? g_drag.along : g_drag.across ) ) - c_border;
+		old.x = toUnits( mouseAt.x - ( wasVertical ? g_drag.across : g_drag.along ) ) - c_border;
+		old.y = toUnits( mouseAt.y - ( wasVertical ? g_drag.along : g_drag.across ) ) - c_border;
 		return places;
 	}
 
@@ -264,7 +265,8 @@ void updateDrag( ui::Ui& ui, const ui::Rect& area ){
 		g_drag.index = -1;
 		return;
 	}
-	g_drag.moved |= std::abs( ui.mouseX() - g_drag.x ) + std::abs( ui.mouseY() - g_drag.y ) > ui.px( 6 );
+	const mu_Vec2 mouseAt = shell::globalShell().mouseInMain();
+	g_drag.moved |= std::abs( mouseAt.x - g_drag.x ) + std::abs( mouseAt.y - g_drag.y ) > ui.px( 6 );
 	if ( g_drag.moved ) {
 		g_drag.places = drop( ui, area );
 		shell::globalShell().setCursor( shell::Shell::Cursor::Move );
@@ -294,7 +296,8 @@ bool buildBar( ui::Ui& ui, int index, const ui::Rect& rect, bool vertical, bool 
 			ui.post( [index]{ g_places.find( index ).second.floating = false; } );
 		}
 		else{
-			g_drag = { .index = index, .x = ui.mouseX(), .y = ui.mouseY(),
+			const mu_Vec2 mouseAt = shell::globalShell().mouseInMain();
+			g_drag = { .index = index, .x = mouseAt.x, .y = mouseAt.y,
 			           .along = vertical ? ui.mouseY() - rect.y : ui.mouseX() - rect.x, .across = vertical ? ui.mouseX() - rect.x : ui.mouseY() - rect.y };
 		}
 	}
@@ -384,8 +387,9 @@ bool ToolBars_buildFloating( ui::Ui& ui ){
 		if ( bar.floating && findShown( bar.index ) != nullptr ) {
 			ui::Rect rect = floatingRect( ui, bar.index, bar.vertical, bar.x, bar.y );
 			if ( dragged && g_drag.index == bar.index ) {
-				rect.x = toUnits( ui.mouseX() - ( bar.vertical ? g_drag.across : g_drag.along ) ) - c_border;
-				rect.y = toUnits( ui.mouseY() - ( bar.vertical ? g_drag.along : g_drag.across ) ) - c_border;
+				const mu_Vec2 mouseAt = shell::globalShell().mouseInMain();
+				rect.x = toUnits( mouseAt.x - ( bar.vertical ? g_drag.across : g_drag.along ) ) - c_border;
+				rect.y = toUnits( mouseAt.y - ( bar.vertical ? g_drag.along : g_drag.across ) ) - c_border;
 			}
 			FloatingWindow& window = g_windows[bar.index];
 			window.setRect( rect );
@@ -422,8 +426,9 @@ static void Places_exportString( const StringImportCallback& importer ){
 			for ( size_t i = 0; i < g_places.sides[side][line].size(); ++i )
 			{
 				const Bar& bar = g_places.sides[side][line][i];
+				const ui::Rect rect = bar.floating ? g_windows[bar.index].currentRect() : ui::Rect{ bar.x, bar.y, 0, 0 };
 				out << c_names[bar.index] << ' ' << c_sides[side] << ' ' << line << ' ' << i << ' ' << bar.offset << ' '
-				    << bar.floating << ' ' << bar.vertical << ' ' << bar.x << ' ' << bar.y << ' ';
+				    << bar.floating << ' ' << bar.vertical << ' ' << rect.x << ' ' << rect.y << ' ';
 			}
 	importer( out.str().c_str() );
 }

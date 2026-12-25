@@ -192,7 +192,10 @@ struct Page
 		update();
 	}
 	std::vector<uint8_t> capture( const char* name ){
-		std::vector<uint8_t> pixels = device.capture( width, height, [this]( RICmd& cmd, const gfx::Target& target ){ renderer.render( cmd, target, ui ); } );
+		std::vector<uint8_t> pixels = device.capture( width, height, [this]( RICmd& cmd, const gfx::Target& target ){
+			const ui::Renderer::Output output{ target, { 0, 0, width, height } };
+			renderer.render( cmd, { &output, 1 }, ui );
+		} );
 		if ( !output.empty() ) {
 			stbi_write_png( ( output + "/" + name + ".png" ).c_str(), width, height, 4, pixels.data(), width * 4 );
 		}

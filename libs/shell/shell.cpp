@@ -2,6 +2,7 @@
 
 #if defined( __APPLE__ )
 #include <objc/message.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <objc/runtime.h>
 #endif
 #include <SDL3/SDL.h>
@@ -13,6 +14,7 @@
 #include "itextstream.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace shell
@@ -193,6 +195,8 @@ void Shell::show(){
 	if ( placement.fullscreen ) {
 		SDL_SetWindowFullscreen( m_window, true );
 	}
+	SDL_SyncWindow( m_window ); // this also draws
+	m_ready = true;
 	if ( m_splash != nullptr ) {
 		SDL_DestroyWindow( std::exchange( m_splash, nullptr ) ); // with its renderer
 	}
@@ -258,6 +262,8 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 		return false;
 	};
 	SDL_SetHint( SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1" ); // accelerate the captured mouse like the cursor
+	SDL_SetHint( SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0" ); // popups must not take the keyboard. Others are raised
+	SDL_SetHint( SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1" ); // the first click in another window works at once, like in Qt
 	SDL_SetHint( SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "1" ); // like Qt. This is the control key, not ModCtrl
 	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
 		return failed( "failed to initialize SDL" );
@@ -280,39 +286,9 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 		globalErrorStream() << "shell: no usable GPU\n";
 		return false;
 	}
-
-	RIWindowHandle handle{};
-	const SDL_PropertiesID properties = SDL_GetWindowProperties( m_window );
-#if defined( __APPLE__ )
-	(void)properties;
-	m_metalView = SDL_Metal_CreateView( m_window );
-	if ( m_metalView == nullptr ) {
-		return failed( "failed to create a Metal view" );
-	}
-	handle.type = RI_WINDOW_METAL;
-	handle.metal.caMetalLayer = SDL_Metal_GetLayer( m_metalView );
-#elif defined( WIN32 )
-	handle.type = RI_WINDOW_WIN32;
-	handle.windows.hwnd = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr );
-#else
-	if ( void* display = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr ) ) {
-		handle.type = RI_WINDOW_WAYLAND;
-		handle.wayland.display = display;
-		handle.wayland.surface = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr );
-	}
-	else{
-		handle.type = RI_WINDOW_X11;
-		handle.x11.dpy = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr );
-		handle.x11.window = SDL_GetNumberProperty( properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0 );
-	}
-#endif
 	int pixelWidth, pixelHeight;
 	SDL_GetWindowSizeInPixels( m_window, &pixelWidth, &pixelHeight );
-	if ( !m_device.setWindow( handle, pixelWidth, pixelHeight ) ) {
-		globalErrorStream() << "shell: failed to create a swapchain\n";
-		return false;
-	}
-	if ( !initInterface( dataPath ) ) {
+	if ( !createSurface( m_window, m_metalView, m_surface, pixelWidth, pixelHeight ) || !initInterface( dataPath ) ) {
 		return false;
 	}
 
@@ -336,12 +312,59 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 	return true;
 }
 
+bool Shell::createSurface( SDL_Window* window, void*& metalView, gfx::Surface& surface, int width, int height ){
+	RIWindowHandle handle{};
+	const SDL_PropertiesID properties = SDL_GetWindowProperties( window );
+#if defined( __APPLE__ )
+	(void)properties;
+	metalView = SDL_Metal_CreateView( window );
+	if ( metalView == nullptr ) {
+		globalErrorStream() << "shell: failed to create a Metal view: " << SDL_GetError() << '\n';
+		return false;
+	}
+	handle.type = RI_WINDOW_METAL;
+	handle.metal.caMetalLayer = SDL_Metal_GetLayer( metalView );
+	// else the mouse is only noticed in the window that has got the keyboard
+	const id system = static_cast<id>( SDL_GetPointerProperty( SDL_GetWindowProperties( window ), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr ) );
+	const auto get = []( id object, const char* name ){
+		return reinterpret_cast<id ( * )( id, SEL )>( objc_msgSend )( object, sel_registerName( name ) );
+	};
+	const long options = 0x02 | 0x80 | 0x200; // NSTrackingMouseMoved, ActiveAlways, InVisibleRect
+	const id area = reinterpret_cast<id ( * )( id, SEL, CGRect, long, id, id )>( objc_msgSend )( get( id( objc_getClass( "NSTrackingArea" ) ), "alloc" ),
+		sel_registerName( "initWithRect:options:owner:userInfo:" ), CGRect{}, options, get( system, "delegate" ), nullptr );
+	reinterpret_cast<void ( * )( id, SEL, id )>( objc_msgSend )( get( system, "contentView" ), sel_registerName( "addTrackingArea:" ), area );
+	get( area, "release" );
+#elif defined( WIN32 )
+	handle.type = RI_WINDOW_WIN32;
+	handle.windows.hwnd = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr );
+#else
+	if ( void* display = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr ) ) {
+		handle.type = RI_WINDOW_WAYLAND;
+		handle.wayland.display = display;
+		handle.wayland.surface = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr );
+	}
+	else{
+		handle.type = RI_WINDOW_X11;
+		handle.x11.dpy = SDL_GetPointerProperty( properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr );
+		handle.x11.window = SDL_GetNumberProperty( properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0 );
+	}
+#endif
+	if ( !m_device.createSurface( surface, handle, width, height ) ) {
+		globalErrorStream() << "shell: failed to create a swapchain\n";
+		return false;
+	}
+	return true;
+}
+
 bool Shell::initInterface( const std::string& dataPath ){
 	if ( !m_renderer.init( m_device, dataPath + "shaders/" ) || !m_ui.init( dataPath ) ) {
 		return false;
 	}
 	m_ui.pump = [this]{
 		frame();
+	};
+	m_ui.placeOverlay = [this]( int index, ui::Rect anchor, int width, int height, bool beside ){
+		return placeOverlay( index, anchor, width, height, beside );
 	};
 	m_initialized = true;
 	return true;
@@ -369,7 +392,11 @@ bool Shell::initOffscreen( int width, int height, float scale, const std::string
 void Shell::shutdown(){
 	m_initialized = false;
 	m_build = nullptr;
+	for ( const auto& window : m_windows )
+		destroySystemWindow( *window );
+	m_windows.clear();
 	m_renderer.shutdown();
+	m_device.destroySurface( m_surface );
 	m_device.shutdown();
 	if ( m_offscreen ) {
 		SDL_Quit();
@@ -389,8 +416,9 @@ void Shell::setTitle( const std::string& title ){
 }
 
 void Shell::activate(){
-	if ( !m_offscreen && !( SDL_GetWindowFlags( m_window ) & SDL_WINDOW_INPUT_FOCUS ) ) {
-		SDL_RaiseWindow( m_window );
+	SDL_Window* window = m_lastWindow != nullptr ? m_lastWindow : m_window;
+	if ( !m_offscreen && !( SDL_GetWindowFlags( window ) & ( SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_NOT_FOCUSABLE ) ) ) {
+		SDL_RaiseWindow( window );
 	}
 }
 
@@ -409,7 +437,13 @@ void Shell::captureMouse( bool capture ){
 		m_motionX = m_motionY = 0;
 	}
 	if ( !m_offscreen ) {
-		SDL_SetWindowRelativeMouseMode( m_window, capture );
+		if ( capture ) {
+			m_capturedWindow = systemWindow( m_captureX );
+			if ( !( SDL_GetWindowFlags( m_capturedWindow ) & SDL_WINDOW_INPUT_FOCUS ) ) { // needed for it
+				SDL_RaiseWindow( m_capturedWindow );
+			}
+		}
+		SDL_SetWindowRelativeMouseMode( m_capturedWindow, capture );
 		SDL_FlushEvent( SDL_EVENT_MOUSE_MOTION ); // of the other mode
 	}
 	if ( !capture ) {
@@ -419,8 +453,9 @@ void Shell::captureMouse( bool capture ){
 
 void Shell::warpMouse( int x, int y ){
 	if ( !m_offscreen ) {
-		const float density = SDL_GetWindowPixelDensity( m_window );
-		SDL_WarpMouseInWindow( m_window, x / density, y / density );
+		const float density = pixelsPerUnit();
+		const int slot = ui::Ui::windowAt( x );
+		SDL_WarpMouseInWindow( systemWindow( x ), ( x - slot * ui::Ui::c_windowSpacing ) / density, y / density );
 	}
 	ui::Event event; // the system may report it later or not at all
 	event.type = ui::Event::MouseMove;
@@ -470,8 +505,16 @@ void Shell::handle( const SDL_Event& event ){
 	if ( m_offscreen ) {
 		return;
 	}
-	if ( event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST && event.window.windowID != SDL_GetWindowID( m_window ) ) {
-		return; // of the splash screen
+	SDL_Window* const source = SDL_GetWindowFromEvent( &event );
+	SubWindow* const sub = findWindow( source );
+	if ( event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST ) {
+		if ( sub != nullptr ) {
+			handleWindow( event, *sub );
+			return;
+		}
+		if ( source != m_window ) {
+			return; // of the splash screen
+		}
 	}
 	switch ( event.type )
 	{
@@ -482,12 +525,42 @@ void Shell::handle( const SDL_Event& event ){
 	case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
 	case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
 		updatePlacement();
+#if defined( __APPLE__ )
+		if ( event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN ) {
+			for ( const auto& window : m_windows ) // they are still on the old space
+				if ( window->shown ) {
+					const id system = static_cast<id>( SDL_GetPointerProperty( SDL_GetWindowProperties( window->window ), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr ) );
+					reinterpret_cast<void ( * )( id, SEL )>( objc_msgSend )( system, sel_registerName( "orderFrontRegardless" ) );
+				}
+		}
+#endif
 	}
-	const float density = SDL_GetWindowPixelDensity( m_window );
+	const float density = pixelsPerUnit();
 	ui::Event out;
 	out.key.mods = modifiers( SDL_GetModState() );
 	const auto place = [&]( float x, float y ){ // the system moves the position of a captured mouse on
-		out.x = m_mouseCaptured ? m_captureX : int( x * density );
+		SDL_Window* window = source != nullptr ? source : m_window;
+		m_lastWindow = window;
+		if ( !m_mouseCaptured ) {
+			int mainX, mainY, x0, y0;
+			SDL_GetWindowPosition( m_window, &mainX, &mainY );
+			SDL_GetWindowPosition( window, &x0, &y0 );
+			m_mouseInMain = { int( ( x + x0 - mainX ) * density ), int( ( y + y0 - mainY ) * density ) };
+		}
+		SDL_Window* target = m_pressedWindow != nullptr ? m_pressedWindow : window; // it may end outside
+		int windowX, windowY, targetX = 0, targetY = 0;
+		if ( m_ui.drag.active ) { // may be dropped in another window
+			SDL_GetWindowPosition( window, &windowX, &windowY );
+			target = windowBelow( windowX + x, windowY + y );
+		}
+		if ( target != window ) {
+			SDL_GetWindowPosition( window, &windowX, &windowY );
+			SDL_GetWindowPosition( target, &targetX, &targetY );
+			x += windowX - targetX;
+			y += windowY - targetY;
+		}
+		const SubWindow* const sub = findWindow( target );
+		out.x = m_mouseCaptured ? m_captureX : int( x * density ) + ( sub != nullptr ? sub->slot * ui::Ui::c_windowSpacing : 0 );
 		out.y = m_mouseCaptured ? m_captureY : int( y * density );
 	};
 	switch ( event.type )
@@ -515,8 +588,16 @@ void Shell::handle( const SDL_Event& event ){
 	case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
 		m_ui.requestRedraw();
 		return;
+	case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		m_ui.post( [this]{
+			if ( onWindowFocus ) {
+				onWindowFocus( {} );
+			}
+		} );
+		return;
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
 		out.type = ui::Event::FocusLost;
+		m_pressedWindow = nullptr;
 		if ( onFocusLost ) {
 			m_ui.post( onFocusLost );
 		}
@@ -542,7 +623,13 @@ void Shell::handle( const SDL_Event& event ){
 	case SDL_EVENT_MOUSE_BUTTON_DOWN:
 	case SDL_EVENT_MOUSE_BUTTON_UP:
 		out.type = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? ui::Event::MouseDown : ui::Event::MouseUp;
+		if ( out.type == ui::Event::MouseDown && m_pressedWindow == nullptr ) {
+			m_pressedWindow = source;
+		}
 		place( event.button.x, event.button.y );
+		if ( out.type == ui::Event::MouseUp && SDL_GetMouseState( nullptr, nullptr ) == 0 ) {
+			m_pressedWindow = nullptr;
+		}
 		out.button = mouseButton( event.button.button );
 		out.clicks = event.button.clicks;
 		if ( out.button == 0 ) {
@@ -628,12 +715,6 @@ int Shell::waitTime() const {
 	return time;
 }
 
-void Shell::render( RICmd& cmd, const gfx::Target& target ){
-	if ( onRender ) {
-		onRender( cmd );
-	}
-	m_renderer.render( cmd, target, m_ui );
-}
 
 void Shell::draw(){
 	if ( m_drawing || !m_initialized ) {
@@ -641,31 +722,68 @@ void Shell::draw(){
 	}
 	if ( !m_offscreen ) {
 		SDL_GetWindowSizeInPixels( m_window, &m_width, &m_height );
+		observeWindows();
 	}
 	if ( m_width <= 0 || m_height <= 0 ) {
 		return;
 	}
 	m_ui.update( m_width, m_height, scale(), [this]{
 		m_wantedCursor = Cursor::Arrow;
+		for ( const auto& window : m_windows )
+			window->requested = false;
 		if ( m_build ) {
 			m_build();
 		}
 	} );
 	applyCursor();
-	if ( !m_visible || !m_initialized ) {
+	if ( !m_initialized ) {
 		return;
 	}
 	// posted actions may have opened a dialog, which draws its own frames, and changed the window
-	const auto record = [this]( RICmd& cmd, const gfx::Target& target ){
-		render( cmd, target );
-	};
 	m_drawing = true;
 	if ( m_offscreen ) {
-		m_pixels = m_device.capture( m_width, m_height, record );
+		m_pixels = m_device.capture( m_width, m_height, [this]( RICmd& cmd, const gfx::Target& target ){
+			if ( onRender ) {
+				onRender( cmd );
+			}
+			const ui::Renderer::Output output{ target, { 0, 0, m_width, m_height } };
+			m_renderer.render( cmd, { &output, 1 }, m_ui );
+		} );
 	}
 	else{
-		SDL_GetWindowSizeInPixels( m_window, &m_width, &m_height );
-		if ( !m_device.resize( m_width, m_height ) || !m_device.present( record ) ) {
+		applyWindows();
+		std::vector<gfx::Surface*> surfaces;
+		std::vector<ui::Rect> areas;
+		bool ready = true;
+		const auto add = [&]( gfx::Surface& surface, const ui::Rect& area ){
+			if ( area.w <= 0 || area.h <= 0 || !m_device.resize( surface, area.w, area.h ) ) {
+				ready = false;
+				return;
+			}
+			surfaces.push_back( &surface );
+			areas.push_back( area );
+		};
+		if ( m_visible ) {
+			SDL_GetWindowSizeInPixels( m_window, &m_width, &m_height );
+			add( m_surface, { 0, 0, m_width, m_height } );
+		}
+		for ( const auto& window : m_windows )
+			if ( window->requested && window->window != nullptr && ( window->visible || !window->shown ) ) {
+				add( window->surface, { window->slot * ui::Ui::c_windowSpacing, 0, window->width, window->height } );
+			}
+		if ( !surfaces.empty() ) {
+			ready &= m_device.present( surfaces, [&]( RICmd& cmd, std::span<const gfx::Target> targets ){
+				if ( onRender ) {
+					onRender( cmd );
+				}
+				std::vector<ui::Renderer::Output> outputs;
+				for ( size_t i = 0; i < targets.size(); ++i )
+					outputs.push_back( { targets[i], areas[i] } );
+				m_renderer.render( cmd, outputs, m_ui );
+			} );
+		}
+		showWindows();
+		if ( !ready ) {
 			m_ui.requestRedraw();
 			SDL_Delay( 10 );
 		}
@@ -680,6 +798,442 @@ const std::vector<uint8_t>& Shell::capture(){
 	return m_pixels;
 }
 
+std::vector<uint8_t> Shell::capture( const ui::Rect& area ){
+	return m_device.capture( area.w, area.h, [&]( RICmd& cmd, const gfx::Target& target ){
+		const ui::Renderer::Output output{ target, area };
+		m_renderer.render( cmd, { &output, 1 }, m_ui );
+	} );
+}
+
+// extra windows
+
+/// \brief Pixels of the interface for each unit of the screen, the same in all windows.
+float Shell::pixelsPerUnit() const {
+	return m_offscreen ? m_scale : SDL_GetWindowPixelDensity( m_window );
+}
+
+Shell::WindowPlace Shell::mainPlace() const {
+	WindowPlace place;
+	if ( m_offscreen ) {
+		return { 0, 0, int( m_width / m_scale ), int( m_height / m_scale ) };
+	}
+	SDL_GetWindowPosition( m_window, &place.x, &place.y );
+	SDL_GetWindowSize( m_window, &place.width, &place.height );
+	return place;
+}
+
+/// \brief Moves a window onto the closest screen.
+/// \return true if the place was changed
+bool Shell::clampPlace( WindowPlace& place, const WindowOptions& options ) const {
+	const WindowPlace old = place, main = mainPlace();
+	const int border = options.resizable ? 5 : 0;
+	SDL_Rect usable{ main.x + border, main.y, main.width - border * 2, main.height - border }; // simulated windows have the space of those inside of the main one
+	const SDL_Rect rect{ place.x, place.y, place.width, place.height };
+	if ( !m_offscreen && !SDL_GetDisplayUsableBounds( SDL_GetDisplayForRect( &rect ), &usable ) ) {
+		return false;
+	}
+	const int title = !options.title ? 0 : m_offscreen ? int( m_ui.rowHeight() / m_scale ) : 28;
+	place.width = std::clamp( place.width, 1, std::max( 1, usable.w ) );
+	place.height = std::clamp( place.height, 1, std::max( 1, usable.h - title ) );
+	place.x = std::clamp( place.x, usable.x, usable.x + usable.w - place.width );
+	place.y = std::clamp( place.y, usable.y + title, std::max( usable.y + title, usable.y + usable.h - place.height ) );
+	return place != old;
+}
+
+Shell::WindowPlace Shell::placeFromMain( const ui::Rect& rect ) const {
+	const WindowPlace main = mainPlace();
+	const float unit = scale() / pixelsPerUnit();
+	const auto convert = [unit]( int value ){ return int( std::lround( value * unit ) ); };
+	return { main.x + convert( rect.x ), main.y + convert( rect.y ), convert( rect.w ), convert( rect.h ) };
+}
+
+ui::Rect Shell::rectInMain( const WindowPlace& place ) const {
+	const WindowPlace main = mainPlace();
+	const float unit = pixelsPerUnit() / scale();
+	const auto convert = [unit]( int value ){ return int( std::lround( value * unit ) ); };
+	return { convert( place.x - main.x ), convert( place.y - main.y ), convert( place.width ), convert( place.height ) };
+}
+
+void Shell::toMain( int& x, int& y ) const {
+	const int slot = ui::Ui::windowAt( x );
+	for ( const auto& window : m_windows )
+		if ( slot != 0 && window->slot == slot ) {
+			const WindowPlace main = mainPlace();
+			const float density = pixelsPerUnit();
+			x += int( std::lround( ( window->place.x - main.x ) * density ) ) - slot * ui::Ui::c_windowSpacing;
+			y += int( std::lround( ( window->place.y - main.y ) * density ) );
+			return;
+		}
+}
+
+void Shell::push( ui::Event event ){
+	const bool mouse = event.type == ui::Event::MouseMove || event.type == ui::Event::MouseDown || event.type == ui::Event::MouseUp || event.type == ui::Event::Wheel;
+	if ( m_offscreen && m_simulateWindows && mouse && !event.relative && !m_ui.modal() ) {
+		toMain( event.x, event.y );
+		m_mouseInMain = { event.x, event.y };
+		const SubWindow* found = nullptr;
+		const float density = pixelsPerUnit();
+		for ( const bool overlay : { false, true } )
+			for ( const auto& window : m_windows )
+				if ( const WindowPlace& place = window->place; window->requested && window->overlay == overlay && !window->passive
+				  && ui::contains( { int( place.x * density ), int( place.y * density ), window->width, window->height }, event.x, event.y ) ) {
+					found = window.get();
+				}
+		int slot = found != nullptr ? found->slot : 0;
+		if ( m_pressedSlot >= 0 && !m_ui.drag.active ) {
+			slot = m_pressedSlot;
+		}
+		for ( const auto& window : m_windows )
+			if ( window->slot == slot ) {
+				event.x += slot * ui::Ui::c_windowSpacing - int( window->place.x * density );
+				event.y -= int( window->place.y * density );
+			}
+		if ( event.type == ui::Event::MouseDown ) {
+			m_pressedSlot = slot;
+		}
+		else if ( event.type == ui::Event::MouseUp ) {
+			m_pressedSlot = -1;
+		}
+	}
+	m_ui.push( std::move( event ) );
+}
+
+bool Shell::pressClose(){
+	SubWindow* last = nullptr;
+	for ( const auto& window : m_windows )
+		if ( window->requested && !window->overlay && window->options.title ) {
+			last = window.get();
+		}
+	if ( last != nullptr ) {
+		last->closed = true;
+		m_ui.requestRedraw();
+	}
+	return last != nullptr;
+}
+
+ui::Rect Shell::windowArea( std::string_view title ) const {
+	for ( const auto& window : m_windows )
+		if ( window->requested && !window->title.empty() && window->title.find( title ) != std::string::npos ) {
+			return { window->slot * ui::Ui::c_windowSpacing, 0, window->width, window->height };
+		}
+	return {};
+}
+
+SDL_Window* Shell::systemWindow( int x ) const {
+	const int slot = ui::Ui::windowAt( x );
+	for ( const auto& window : m_windows )
+		if ( slot != 0 && window->slot == slot && window->window != nullptr ) {
+			return window->window;
+		}
+	return m_window;
+}
+
+Shell::SubWindow* Shell::findWindow( SDL_Window* window ) const {
+	for ( const auto& sub : m_windows )
+		if ( window != nullptr && sub->window == window ) {
+			return sub.get();
+		}
+	return nullptr;
+}
+
+/// \brief The window at this place of the screen. The extra ones are always in front of the main one.
+SDL_Window* Shell::windowBelow( float x, float y ) const {
+	SDL_Window* found = m_window;
+	SDL_Window* const focused = SDL_GetKeyboardFocus();
+	for ( const auto& sub : m_windows )
+		if ( sub->shown && !sub->overlay && x >= sub->applied.x && y >= sub->applied.y && x < sub->applied.x + sub->applied.width && y < sub->applied.y + sub->applied.height ) {
+			found = sub->window;
+			if ( found == focused ) { // probably in front of the others
+				break;
+			}
+		}
+	return found;
+}
+
+Shell::SubWindow& Shell::requestWindow( const std::string& name, bool overlay ){
+	auto found = std::ranges::find( m_windows, name, []( const auto& window ) -> const std::string& { return window->name; } );
+	if ( found == m_windows.end() ) {
+		auto window = std::make_unique<SubWindow>();
+		window->name = name;
+		window->slot = int( m_windows.size() ) + 1; // they are never removed
+		window->overlay = overlay;
+		found = m_windows.insert( m_windows.end(), std::move( window ) );
+	}
+	( *found )->requested = true;
+	return **found;
+}
+
+Shell::WindowState Shell::window( const std::string& name, const std::string& title, WindowPlace& place, const WindowOptions& options ){
+	SubWindow& window = requestWindow( name, false );
+	window.title = title;
+	window.options = options;
+	window.raise |= options.raise;
+	if ( std::exchange( window.moved, false ) ) {
+		place = window.place;
+	}
+	place.width = std::max( place.width, 1 );
+	place.height = std::max( place.height, 1 );
+	window.place = place;
+	if ( m_offscreen ) {
+		clampPlace( window.place, options );
+	}
+	window.width = int( std::lround( window.place.width * pixelsPerUnit() ) );
+	window.height = int( std::lround( window.place.height * pixelsPerUnit() ) );
+	const bool closed = std::exchange( window.closed, false );
+	if ( closed ) {
+		m_ui.requestRedraw(); // the window disappears after a pass without it
+	}
+	return { { window.slot * ui::Ui::c_windowSpacing, 0, window.width, window.height }, closed };
+}
+
+ui::Rect Shell::placeOverlay( int index, const ui::Rect& anchor, int width, int height, bool beside ){
+	const float density = pixelsPerUnit();
+	const WindowPlace main = mainPlace();
+	int x = anchor.x, y = anchor.y;
+	toMain( x, y );
+	// in units of the screen
+	const int left = main.x + int( std::floor( x / density ) ), right = main.x + int( std::ceil( ( x + anchor.w ) / density ) );
+	const int top = main.y + int( std::floor( y / density ) ), bottom = main.y + int( std::ceil( ( y + anchor.h ) / density ) );
+	SDL_Rect screen{ main.x, main.y, main.width, main.height };
+	if ( !m_offscreen ) {
+		const SDL_Point point{ left, top };
+		SDL_GetDisplayUsableBounds( SDL_GetDisplayForPoint( &point ), &screen );
+	}
+	SubWindow& window = requestWindow( "!overlay" + std::to_string( index ), true );
+	window.options = { .title = false, .resizable = false };
+	window.passive = index == 0;
+	WindowPlace& place = window.place;
+	place.width = std::clamp( int( std::ceil( width / density ) ), 1, std::max( 1, screen.w ) );
+	place.height = std::clamp( int( std::ceil( height / density ) ), 1, std::max( 1, screen.h ) );
+	place.x = beside ? right : left;
+	place.y = beside ? top : bottom;
+	if ( beside && place.x + place.width > screen.x + screen.w ) {
+		place.x = left - place.width;
+	}
+	if ( !beside && place.y + place.height > screen.y + screen.h && top - place.height >= screen.y ) {
+		place.y = top - place.height;
+	}
+	place.x = std::clamp( place.x, screen.x, screen.x + screen.w - place.width );
+	place.y = std::clamp( place.y, screen.y, screen.y + screen.h - place.height );
+	window.width = int( std::lround( place.width * density ) );
+	window.height = int( std::lround( place.height * density ) );
+	return { window.slot * ui::Ui::c_windowSpacing, 0, window.width, window.height };
+}
+
+/// \brief Finds out what the user has done to the windows.
+void Shell::observeWindows(){
+	for ( const auto& window : m_windows )
+	{
+		if ( !window->shown || window->overlay ) {
+			continue;
+		}
+		WindowPlace place;
+		SDL_GetWindowPosition( window->window, &place.x, &place.y );
+		SDL_GetWindowSize( window->window, &place.width, &place.height );
+		if ( place != window->applied ) {
+			window->applied = window->place = place;
+			window->moved = true;
+		}
+	}
+}
+
+void Shell::createSystemWindow( SubWindow& window ){
+	SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN | SDL_WINDOW_UTILITY;
+#if defined( __APPLE__ )
+	flags |= SDL_WINDOW_METAL;
+#endif
+	if ( window.options.resizable ) {
+		flags |= SDL_WINDOW_RESIZABLE;
+	}
+	if ( !window.options.title ) {
+		flags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_NOT_FOCUSABLE;
+	}
+	window.window = SDL_CreateWindow( window.title.c_str(), window.place.width, window.place.height, flags );
+	if ( window.window == nullptr ) {
+		globalErrorStream() << "shell: failed to create a window: " << SDL_GetError() << '\n';
+		return;
+	}
+	if ( !createSurface( window.window, window.metalView, window.surface, window.width, window.height ) ) {
+		destroySystemWindow( window );
+		return;
+	}
+	if ( window.options.title ) {
+		SDL_StartTextInput( window.window );
+		SDL_SetWindowMinimumSize( window.window, 100, 40 );
+	}
+#if defined( __APPLE__ )
+	const id system = static_cast<id>( SDL_GetPointerProperty( SDL_GetWindowProperties( window.window ), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr ) );
+	const auto set = [system]( const char* name, long value ){
+		reinterpret_cast<void ( * )( id, SEL, long )>( objc_msgSend )( system, sel_registerName( name ), value );
+	};
+	// NSWindowCollectionBehaviorFullScreenAuxiliary and MoveToActiveSpace: also next to a full screen main window
+	set( "setCollectionBehavior:", 1 << 8 | 1 << 1 );
+	if ( window.overlay ) {
+		set( "setLevel:", 101 ); // NSPopUpMenuWindowLevel
+		set( "setIgnoresMouseEvents:", window.passive );
+	}
+#endif
+	if ( !window.overlay ) {
+		SDL_SetWindowAlwaysOnTop( window.window, m_topmost );
+	}
+}
+
+void Shell::destroySystemWindow( SubWindow& window ){
+	m_device.destroySurface( window.surface );
+#if defined( __APPLE__ )
+	if ( window.metalView != nullptr ) {
+		SDL_Metal_DestroyView( std::exchange( window.metalView, nullptr ) );
+	}
+#endif
+	if ( window.window != nullptr ) {
+		SDL_DestroyWindow( std::exchange( window.window, nullptr ) );
+	}
+}
+
+/// \brief Creates, moves and hides windows as the last pass has asked for. New ones are shown later, when they have a content.
+void Shell::applyWindows(){
+	bool focusLost = false;
+	for ( const auto& pointer : m_windows )
+	{
+		SubWindow& window = *pointer;
+		if ( !window.requested ) {
+			if ( std::exchange( window.shown, false ) ) {
+				focusLost |= ( SDL_GetWindowFlags( window.window ) & SDL_WINDOW_INPUT_FOCUS ) != 0;
+				SDL_HideWindow( window.window );
+				if ( m_pressedWindow == window.window ) {
+					m_pressedWindow = nullptr;
+				}
+				if ( m_lastWindow == window.window ) {
+					m_lastWindow = nullptr;
+				}
+			}
+			window.raise = window.closed = window.moved = false;
+			continue;
+		}
+		if ( window.window == nullptr ) {
+			createSystemWindow( window );
+			if ( window.window == nullptr ) {
+				continue;
+			}
+			window.applied = {};
+		}
+		if ( SDL_GetWindowTitle( window.window ) != window.title ) {
+			SDL_SetWindowTitle( window.window, window.title.c_str() );
+		}
+		WindowPlace place = window.place;
+		if ( !window.shown && !window.overlay ) { // the screen may be gone
+			if ( clampPlace( place, window.options ) ) {
+				window.place = place;
+				window.moved = true;
+				m_ui.requestRedraw();
+			}
+		}
+		if ( place == window.applied ) {
+			continue;
+		}
+		if ( place.width != window.applied.width || place.height != window.applied.height ) {
+			SDL_SetWindowSize( window.window, place.width, place.height );
+		}
+		SDL_SetWindowPosition( window.window, place.x, place.y );
+		window.applied = place;
+	}
+	if ( focusLost ) {
+		SDL_RaiseWindow( m_window );
+	}
+}
+
+void Shell::showWindows(){
+	for ( const auto& pointer : m_windows )
+	{
+		SubWindow& window = *pointer;
+		if ( !window.requested || window.window == nullptr ) {
+			continue;
+		}
+		if ( !std::exchange( window.shown, true ) ) {
+			window.visible = true;
+			SDL_ShowWindow( window.window );
+		}
+		if ( std::exchange( window.raise, false ) && window.options.title ) {
+			SDL_RaiseWindow( window.window );
+		}
+	}
+}
+
+/// \brief Extra windows are in front of the main one, but not of other programs and of dialogs, which are inside of the main window.
+void Shell::updateActivation(){
+	if ( m_offscreen || !m_shown ) {
+		return;
+	}
+	SDL_Window* const focus = SDL_GetKeyboardFocus();
+	const bool modal = m_ui.modal();
+	const bool any = std::ranges::any_of( m_windows, []( const auto& window ){ return window->shown && !window->overlay; } );
+	if ( std::exchange( m_active, focus != nullptr ) && focus == nullptr ) {
+		m_ui.closePopups(); // these are in front of everything
+	}
+	const bool topmost = m_active && !modal;
+	if ( std::exchange( m_topmost, topmost ) != topmost ) {
+		for ( const auto& window : m_windows )
+			if ( window->window != nullptr && !window->overlay ) {
+				SDL_SetWindowAlwaysOnTop( window->window, topmost );
+			}
+	}
+	if ( std::exchange( m_wasModal, modal ) != modal && any && m_active ) {
+		if ( modal ) {
+			m_focusBeforeModal = focus;
+			SDL_RaiseWindow( m_window );
+		}
+		else{
+			const SubWindow* window = findWindow( std::exchange( m_focusBeforeModal, nullptr ) );
+			if ( window != nullptr && window->shown ) {
+				SDL_RaiseWindow( window->window );
+			}
+		}
+	}
+}
+
+void Shell::handleWindow( const SDL_Event& event, SubWindow& window ){
+	switch ( event.type )
+	{
+	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+		window.closed = !m_ui.modal();
+		break;
+	case SDL_EVENT_WINDOW_MINIMIZED:
+	case SDL_EVENT_WINDOW_OCCLUDED:
+		window.visible = false;
+		return;
+	case SDL_EVENT_WINDOW_EXPOSED:
+	case SDL_EVENT_WINDOW_RESTORED:
+		window.visible = true;
+		break;
+	case SDL_EVENT_WINDOW_MOVED:
+		if ( !window.overlay && m_ui.popupOpen() ) {
+			m_ui.closePopups(); // they would stay where they are
+		}
+		break;
+	case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		m_ui.post( [this, name = window.name]{
+			if ( onWindowFocus ) {
+				onWindowFocus( name );
+			}
+		} );
+		break;
+	case SDL_EVENT_WINDOW_FOCUS_LOST: {
+		m_pressedWindow = nullptr;
+		if ( onFocusLost ) {
+			m_ui.post( onFocusLost );
+		}
+		ui::Event out;
+		out.type = ui::Event::FocusLost;
+		out.key.mods = modifiers( SDL_GetModState() );
+		m_ui.push( std::move( out ) );
+		break;
+	}
+	default:
+		break;
+	}
+	m_ui.requestRedraw();
+}
+
 void Shell::step( bool wait ){
 	show();
 	SDL_Event event;
@@ -692,6 +1246,7 @@ void Shell::step( bool wait ){
 	}
 	while ( SDL_PollEvent( &event ) )
 		handle( event );
+	updateActivation();
 	runTimers();
 	redraw |= m_ui.takeRedraw() || m_ui.animating();
 	if ( redraw ) {
