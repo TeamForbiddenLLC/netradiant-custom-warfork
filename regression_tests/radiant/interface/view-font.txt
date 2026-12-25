@@ -1,0 +1,65 @@
+# size of the text in the views: the menu and the preference show and set the same value. The default follows the font of the interface
+window 1200 800
+view XY 0 0 0 1.2
+grab default main
+press Misc
+press Theming
+grab menu main
+press View font size...
+expect Text in the views
+expect 22
+grab dialog main
+press 22
+key Ctrl+A
+type 9
+key Return
+expect-not Text in the views
+# the text and the names of entities change at once
+grab small main
+command Preferences
+press Interface
+expect View font size
+expect Input widgets font size
+press 9
+key Ctrl+A
+type 40
+grab preference main
+press OK
+grab large main
+# an own size does not depend on the interface
+command Preferences
+press beside Input widgets font size
+key Ctrl+A
+type 2
+press OK
+command ViewFontSize
+expect 40
+expect-not 26
+# nothing changes after Cancel
+press 40
+key Ctrl+A
+type 30
+key Escape
+command ViewFontSize
+expect 40
+# the value of the default is the default again: 2 * ( 11 + 2 )
+press 40
+key Ctrl+A
+type 26
+press OK
+command Preferences
+expect 26
+press beside Input widgets font size
+key Ctrl+A
+type 0
+press OK
+command ViewFontSize
+expect 22
+# too small and too large values
+press 22
+key Ctrl+A
+type 1
+press OK
+command ViewFontSize
+expect 9
+key Escape

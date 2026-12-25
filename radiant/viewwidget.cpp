@@ -4,12 +4,18 @@
 
 #include "gtkutil/accelerator.h"
 #include "gtkutil/cursor.h"
+#include "commands.h"
 #include "mainframe.h"
+#include "preferences.h"
 #include "windowobservers.h"
 
 #include "idraw.h"
+#include "preferencesystem.h"
+#include "stream/stringstream.h"
+#include "stringio.h"
 
 #include <algorithm>
+#include <cmath>
 
 static std::vector<ViewWidget*> g_views;
 static uint64_t g_frame = 1; // number of the frame that is being built
@@ -39,6 +45,14 @@ ViewWidget* ViewWidget::find( const std::string& name ){
 void ViewWidget::queueDraw(){
 	m_paint = true;
 	shell::globalShell().ui().requestRedraw();
+}
+
+void ViewWidget::layoutAll(){
+	for ( ViewWidget* view : g_views )
+		if ( view->m_width > 0 ) {
+			view->resized( view->m_width, view->m_height );
+			view->queueDraw();
+		}
 }
 
 void ViewWidget::queueOverlay(){
@@ -305,16 +319,62 @@ typedef SingletonModule<DrawAPI> DrawRIModule;
 typedef Static<DrawRIModule> StaticDrawModule;
 StaticRegisterModule staticRegisterDraw( StaticDrawModule::instance() );
 
+static constexpr int c_fontSizeMin = 9, c_fontSizeMax = 64; // the smallest one is that of the Qt version, which ignored the scale of the display
+static int g_viewFontSize = 0; // pixels of the display; 0 is the default size
 static int s_fontSize;
-static int fontSize(){
+static int defaultFontSize(){
 	return int( ( 11 + g_GuiFontOffset ) * shell::globalShell().scale() + .5f );
 }
-/// \brief Follows the preference and the scale of the display.
+static int fontSize(){
+	return g_viewFontSize == 0 ? defaultFontSize() : std::clamp( g_viewFontSize, c_fontSizeMin, c_fontSizeMax );
+}
+/// \brief Follows the preferences and the scale of the display.
 static void updateFont(){
 	if ( const int size = fontSize(); std::exchange( s_fontSize, size ) != size ) {
 		g_drawDevice.setFontSize( size );
-		UpdateAllWindows();
+		ViewWidget::layoutAll();
 	}
+}
+
+static void viewFontSize_construct( PreferencesPage& page ){
+	DialogItem* item = page.appendSpinner( "View font size", g_viewFontSize, c_fontSizeMin, c_fontSizeMax );
+	item->suffix = "px";
+	// shows the size in use; the user chooses the default by its value
+	static int s_shown;
+	item->importData = []( DialogItem& item ){
+		item.number = s_shown = fontSize();
+		item.tooltip = StringStream( "Height of the text in the views, in pixels of the display. ", defaultFontSize(),
+		                             " is the default, which follows the scale of the display and the font size of the interface." ).c_str();
+	};
+	item->exportData = []( const DialogItem& item ){
+		if ( const int size = int( std::lround( item.number ) ); size != s_shown ) {
+			g_viewFontSize = size == defaultFontSize() ? 0 : size;
+			shell::globalShell().ui().requestRedraw();
+		}
+	};
+}
+
+class ViewFontDialog final : public Dialog
+{
+public:
+	void BuildDialog() override {
+		title = "View font size";
+		width = 420;
+		height = 130;
+		PreferencesPage page( *this, addForm( "Text in the views" ) );
+		viewFontSize_construct( page );
+	}
+};
+
+static void viewFontSize_choose(){
+	static ViewFontDialog s_dialog;
+	s_dialog.DoModal();
+}
+
+void ViewFont_construct(){
+	GlobalCommands_insert( "ViewFontSize", makeCallbackF( viewFontSize_choose ) );
+	GlobalPreferenceSystem().registerPreference( "ViewFontSize", IntImportStringCaller( g_viewFontSize ), IntExportStringCaller( g_viewFontSize ) );
+	PreferencesDialog_addInterfacePreferences( makeCallbackF( viewFontSize_construct ) );
 }
 
 bool Draw_init(){
