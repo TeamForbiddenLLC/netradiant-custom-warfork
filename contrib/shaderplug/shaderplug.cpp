@@ -52,8 +52,6 @@ public:
 
 namespace Shaderplug
 {
-QWidget* g_window;
-
 std::vector<const char*> archives;
 std::set<CopiedString> shaders;
 std::set<CopiedString> textures;
@@ -62,7 +60,6 @@ XmlTagBuilder TagBuilder;
 void CreateTagFile();
 
 const char* init( void* hApp, void* pMainWidget ){
-	g_window = static_cast<QWidget*>( pMainWidget );
 	return "";
 }
 const char* getName(){
@@ -76,9 +73,8 @@ const char* getCommandTitleList(){
 }
 void dispatch( const char* command, float* vMin, float* vMax, bool bSingleBrush ){
 	if ( string_equal( command, "About" ) ) {
-		GlobalRadiant().m_pfnMessageBox( g_window,
-		                                 "Shaderplug (1.0)<br><br>"
-		                                 "by Shaderman (<a href='mailto:shaderman@gmx.net'>shaderman@gmx.net</a>)",
+		GlobalRadiant().m_pfnMessageBox( "Shaderplug (1.0)\n\n"
+		                                 "by Shaderman (shaderman@gmx.net)",
 		                                 "About",
 		                                 EMessageBoxType::Info,
 		                                 0 );
@@ -157,24 +153,22 @@ void CreateTagFile(){
 		const auto message = StringStream( "Tag file saved to\n", tagFile, "\nPlease restart Radiant now.\n" );
 
 		if ( file_exists( tagFile ) ) {
-			EMessageBoxReturn result = GlobalRadiant().m_pfnMessageBox( g_window,
-			                                                            "WARNING! A tag file already exists! Overwrite it?", "Overwrite tag file?",
+			EMessageBoxReturn result = GlobalRadiant().m_pfnMessageBox( "WARNING! A tag file already exists! Overwrite it?", "Overwrite tag file?",
 			                                                            EMessageBoxType::Warning,
 			                                                            eIDYES | eIDNO );
 
 			if ( result == eIDYES ) {
 				TagBuilder.SaveXmlDoc( tagFile );
-				GlobalRadiant().m_pfnMessageBox( g_window, message, "INFO", EMessageBoxType::Info, 0 );
+				GlobalRadiant().m_pfnMessageBox( message, "INFO", EMessageBoxType::Info, 0 );
 			}
 		}
 		else {
 			TagBuilder.SaveXmlDoc( tagFile );
-			GlobalRadiant().m_pfnMessageBox( g_window, message, "INFO", EMessageBoxType::Info, 0 );
+			GlobalRadiant().m_pfnMessageBox( message, "INFO", EMessageBoxType::Info, 0 );
 		}
 	}
 	else {
-		GlobalRadiant().m_pfnMessageBox( g_window,
-		                                 "No shaders or textures found. No XML tag file created!\n",
+		GlobalRadiant().m_pfnMessageBox( "No shaders or textures found. No XML tag file created!\n",
 		                                 "ERROR",
 		                                 EMessageBoxType::Error, 0 );
 	}

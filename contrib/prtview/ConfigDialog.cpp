@@ -20,26 +20,17 @@
 #include "ConfigDialog.h"
 
 #include "iscenegraph.h"
-#include "qerplugin.h"
+#include "ipluginui.h"
 
 #include "prtview.h"
 #include "portals.h"
 
-#include <QDialog>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QFormLayout>
-#include <QGroupBox>
-#include <QSlider>
-#include <QLabel>
-#include <QPushButton>
-#include <QCheckBox>
-#include "gtkutil/combobox.h"
+#include <cmath>
 
 
 static void OnColor( PackedColour& clr ){
 	Vector3 color( RGB_UNPACK_R( clr ) / 255.f, RGB_UNPACK_G( clr ) / 255.f, RGB_UNPACK_B( clr ) / 255.f );
-	if ( GlobalRadiant().m_pfnColorDialog( g_pRadiantWnd, color, "Choose Color" ) )
+	if ( GlobalRadiant().m_pfnColorDialog( color, "Choose Color" ) )
 	{
 		clr = RGB_PACK( color[0] * 255, color[1] * 255, color[2] * 255 );
 		Portals_shadersChanged();
@@ -47,114 +38,148 @@ static void OnColor( PackedColour& clr ){
 	}
 }
 
-static void form_add_color( QFormLayout *form, PackedColour& color ){
-	auto *button = new QPushButton( "Color" );
-	QObject::connect( button, &QAbstractButton::clicked, [&color](){ OnColor( color ); } );
+namespace
+{
+const std::string c_zbuffer[] = {
+	"Z-Buffer Test and Write (recommended for solid or no polygons)",
+	"Z-Buffer Test Only (recommended for transparent polygons)",
+	"Z-Buffer Off",
+};
 
-	auto *hbox = new QHBoxLayout;
-	form->addRow( hbox );
-	hbox->addStretch();
-	hbox->addWidget( button );
-}
-
-static void form_add_slider( QFormLayout *form, int& param, int min, int max, const char *prefix, const char *suffix, bool changeShaders ){
-	auto *slider = new QSlider( Qt::Orientation::Horizontal );
-	slider->setRange( min, max );
-
-	auto *label = new QLabel;
-	label->setMinimumWidth( label->fontMetrics().horizontalAdvance( QString( prefix ) + QString::number( max ) + suffix ) );
-	const auto label_set_text = [label, prefix, suffix]( int value ){
-		label->setText( QString( prefix ) + QString::number( value ) + suffix );
-	};
-	QObject::connect( slider, &QSlider::valueChanged, label_set_text );
-	slider->setValue( param ); // sets label text too
-
-	QObject::connect( slider, &QAbstractSlider::valueChanged, [&param, changeShaders]( int value ){
-		param = value;
-		if( changeShaders )
-			Portals_shadersChanged();
-		SceneChangeNotify();
-	} );
-
-	form->addRow( label, slider );
-}
-
-static QGroupBox* vbox_add_group( QVBoxLayout *vbox, const char *name, bool& param, bool changeShaders ){
-	auto *group = new QGroupBox( name );
-	vbox->addWidget( group );
-	group->setCheckable( true );
-	group->setChecked( param );
-	QObject::connect( group, &QGroupBox::toggled, [&param, changeShaders]( bool on ){
-		param = on;
-		if( changeShaders )
-			Portals_shadersChanged();
-		SceneChangeNotify();
-	} );
-
-	return group;
-}
-
-static QCheckBox* new_checkbox( const char *name, bool& param ){
-	auto *check = new QCheckBox( name );
-	check->setChecked( param );
-	QObject::connect( check, &QAbstractButton::toggled, [&param]( bool checked ){
-		param = checked;
-		SceneChangeNotify();
-	} );
-	return check;
-}
-
-void DoConfigDialog(){
-	auto *dialog = new QDialog( g_pRadiantWnd, Qt::Dialog | Qt::WindowCloseButtonHint );
-	dialog->setWindowTitle( "Portal Viewer Configuration" );
-	dialog->setAttribute( Qt::WidgetAttribute::WA_DeleteOnClose );
-
+class ConfigWindow final : public PluginWindow
+{
+	/// \brief Content of a group, which is disabled while the group is not checked.
+	struct Group
 	{
-		auto *dialog_vbox = new QVBoxLayout( dialog );
-		dialog_vbox->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-		{
-			auto *vbox = new QVBoxLayout( vbox_add_group( dialog_vbox, "3D View", portals.show_3d, false ) );
-			{
-				auto *form = new QFormLayout( vbox_add_group( vbox, "Lines", portals.lines, false ) );
-				form_add_slider( form, portals.width_3d, 1, 10, "Width = ", "", true );
-				form_add_color( form, portals.color_3d );
-			}
-			{
-				auto *form = new QFormLayout( vbox_add_group( vbox, "Polygons", portals.polygons, false ) );
-				form_add_slider( form, portals.opacity_3d, 0, 100, "Opacity = ", "%", false );
-			}
-			{
-				auto *form = new QFormLayout( vbox_add_group( vbox, "Fog", portals.fog, true ) );
-				form_add_color( form, portals.color_fog );
-			}
-			{
-				auto *form = new QFormLayout( vbox_add_group( vbox, "Cubic clipper", portals.clip, false ) );
-				form_add_slider( form, portals.clip_range, 64, 8192, "Clip range = ", "", false );
-			}
-			{
-				auto *combo = new ComboBox;
-				vbox->addWidget( combo );
-				combo->addItem( "Z-Buffer Test and Write (recommended for solid or no polygons)" );
-				combo->addItem( "Z-Buffer Test Only (recommended for transparent polygons)" );
-				combo->addItem( "Z-Buffer Off" );
-				combo->setCurrentIndex( portals.zbuffer );
-				QObject::connect( combo, QOverload<int>::of( &QComboBox::currentIndexChanged ), [&zbuffer = portals.zbuffer]( int index ){
-					zbuffer = index;
-					Portals_shadersChanged();
-					SceneChangeNotify();
-				} );
-			}
+		ui::Rect rect;
+		bool enabled;
+	};
+
+	static void changed( ui::Ui& ui, bool changeShaders ){
+		ui.post( [changeShaders]{
+			if ( changeShaders )
+				Portals_shadersChanged();
+			SceneChangeNotify();
+		} );
+	}
+	static ui::Rect line( ui::Ui& ui, Group& group ){
+		const ui::Rect rect = ui::cutTop( group.rect, ui.rowHeight() );
+		ui::cutTop( group.rect, ui.px( 4 ) );
+		return rect;
+	}
+	/// \brief Shows that a widget is disabled. It has got a copy of the value.
+	static void fade( ui::Ui& ui, const ui::Rect& rect ){
+		ui::Color color = ui.theme().window;
+		color.a = 150;
+		ui.drawRect( rect, color );
+	}
+	static bool check( ui::Ui& ui, const ui::Rect& rect, const char* name, bool& param, bool enabled ){
+		bool value = param;
+		mu_layout_set_next( &ui.mu(), rect, 0 );
+		ui::checkbox( ui, name, value );
+		if ( !enabled ) {
+			fade( ui, rect );
+			return false;
 		}
-		{
-			dialog_vbox->addWidget( new_checkbox( "Draw Hint Portals", portals.draw_hints ), 0, Qt::AlignmentFlag::AlignHCenter );
-			dialog_vbox->addWidget( new_checkbox( "Draw Regular Portals", portals.draw_nonhints ), 0, Qt::AlignmentFlag::AlignHCenter );
+		return std::exchange( param, value ) != value;
+	}
+	/// \param lines of the content
+	static Group add_group( ui::Ui& ui, Group& parent, const char *name, bool& param, float lines, bool changeShaders ){
+		ui::Rect frame = ui::cutTop( parent.rect, int( lines * ( ui.rowHeight() + ui.px( 4 ) ) ) + ui.rowHeight() + ui.px( 4 ) );
+		ui::cutTop( parent.rect, ui.px( 4 ) );
+		ui.drawBox( frame, ui.theme().border );
+		frame = ui::inset( frame, ui.px( 6 ) );
+		frame.y -= ui.px( 4 );
+		if ( check( ui, ui::cutTop( frame, ui.rowHeight() ), name, param, parent.enabled ) ) {
+			changed( ui, changeShaders );
 		}
-		{
-			auto *form = new QFormLayout( vbox_add_group( dialog_vbox, "2D View Lines", portals.show_2d, false ) );
-			form_add_slider( form, portals.width_2d, 1, 10, "Width = ", "", true );
-			form_add_color( form, portals.color_2d );
+		return { frame, parent.enabled && param };
+	}
+	static void add_color( ui::Ui& ui, Group& group, PackedColour& color ){
+		ui::Rect rect = line( ui, group );
+		mu_layout_set_next( &ui.mu(), ui::cutRight( rect, ui.px( 80 ) ), 0 );
+		mu_push_id( &ui.mu(), &color, sizeof( &color ) );
+		if ( ui::button( ui, "Color", group.enabled ) ) {
+			ui.post( [&color]{ OnColor( color ); } );
+		}
+		mu_pop_id( &ui.mu() );
+	}
+	static void add_slider( ui::Ui& ui, Group& group, int& param, int min, int max, const char *prefix, const char *suffix, bool changeShaders ){
+		ui::Rect rect = line( ui, group );
+		ui::Rect label = ui::cutLeft( rect, ui.px( 120 ) );
+		ui.drawText( label, prefix + std::to_string( param ) + suffix, group.enabled ? ui.theme().text : ui.theme().textDisabled );
+		float number = param;
+		mu_push_id( &ui.mu(), &param, sizeof( &param ) );
+		mu_layout_set_next( &ui.mu(), rect, 0 );
+		ui::slider( ui, "!slider", number, min, max, "" );
+		mu_pop_id( &ui.mu() );
+		if ( !group.enabled ) {
+			fade( ui, rect );
+			return;
+		}
+		int value = std::lround( number );
+		for ( ui::Event& event : ui.events() )
+			if ( event.type == ui::Event::Wheel && !event.consumed && event.wheel != 0 && mu_mouse_over( &ui.mu(), rect ) ) {
+				event.consumed = true;
+				value = std::clamp( value + ( event.wheel > 0 ? 3 : -3 ), min, max );
+			}
+		if ( std::exchange( param, value ) != value ) {
+			changed( ui, changeShaders );
 		}
 	}
 
-	dialog->show();
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		Group dialog{ ui::inset( rect, ui.px( 6 ) ), true };
+		{
+			Group view = add_group( ui, dialog, "3D View", portals.show_3d, 10.6, false );
+			{
+				Group group = add_group( ui, view, "Lines", portals.lines, 2, false );
+				add_slider( ui, group, portals.width_3d, 1, 10, "Width = ", "", true );
+				add_color( ui, group, portals.color_3d );
+			}
+			{
+				Group group = add_group( ui, view, "Polygons", portals.polygons, 1, false );
+				add_slider( ui, group, portals.opacity_3d, 0, 100, "Opacity = ", "%", false );
+			}
+			{
+				Group group = add_group( ui, view, "Fog", portals.fog, 1, true );
+				add_color( ui, group, portals.color_fog );
+			}
+			{
+				Group group = add_group( ui, view, "Cubic clipper", portals.clip, 1, false );
+				add_slider( ui, group, portals.clip_range, 64, 8192, "Clip range = ", "", false );
+			}
+			mu_layout_set_next( &ui.mu(), line( ui, view ), 0 );
+			if ( view.enabled ) {
+				if ( ui::combo( ui, "!zbuffer", portals.zbuffer, c_zbuffer ) ) {
+					changed( ui, true );
+				}
+			}
+			else {
+				std::string text = c_zbuffer[portals.zbuffer];
+				ui::textField( ui, "!zbuffer", text, { .enabled = false } );
+			}
+		}
+		for ( const auto& [ name, param ] : { std::pair<const char*, bool*>( "Draw Hint Portals", &portals.draw_hints ), { "Draw Regular Portals", &portals.draw_nonhints } } )
+		{
+			ui::Rect rect = line( ui, dialog );
+			const int width = ui.font().width( name ) + ui.px( 24 );
+			ui::cutLeft( rect, ( rect.w - width ) / 2 );
+			if ( check( ui, ui::cutLeft( rect, width ), name, *param, true ) ) {
+				changed( ui, false );
+			}
+		}
+		{
+			Group group = add_group( ui, dialog, "2D View Lines", portals.show_2d, 2, false );
+			add_slider( ui, group, portals.width_2d, 1, 10, "Width = ", "", true );
+			add_color( ui, group, portals.color_2d );
+		}
+	}
+};
+ConfigWindow g_configWindow;
+}
+
+void DoConfigDialog(){
+	static IToolWindow& window = GlobalPluginUi().createWindow( g_configWindow, "!prtview", "Portal Viewer Configuration", { 300, 60, 450, 516 } );
+	window.show();
 }
