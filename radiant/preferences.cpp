@@ -26,6 +26,7 @@
 //
 
 #include "preferences.h"
+#include "gtkmisc.h"
 #include "environment.h"
 
 #include "debugging/debugging.h"
@@ -738,6 +739,7 @@ void RegisterPreferences( PreferenceSystem& preferences ){
 
 	preferences.registerPreference( "GameName", GameNameImportStringCaller(), GameNameExportStringCaller() );
 	preferences.registerPreference( "GameMode", GameModeImportStringCaller(), GameModeExportStringCaller() );
+	ColorDialog_registerPreferences( preferences );
 }
 
 void Preferences_Init(){

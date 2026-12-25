@@ -1,0 +1,47 @@
+# fields for hue, saturation and value, and saved colours
+window 1200 800
+press Misc
+press Theming
+press Grid Background...
+expect Choose Color
+press #3a3a3a
+key Ctrl+A
+type #ff8000
+# hue 30, full saturation and value
+expect 30
+press 30
+key Ctrl+A
+type 120
+key Tab
+expect #00ff00
+press Add to Custom Colors
+# without colour the hue stays
+press #1 255
+key Ctrl+A
+type 0
+key Tab
+expect #ffffff
+expect 120
+grab grey Choose Color
+# the saved colour, by keyboard: value, red, green, blue, hexadecimal, colour
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Space
+expect #00ff00
+grab saved Choose Color
+key Escape
+expect-not Choose Color
+# it is saved
+press Misc
+press Theming
+press Grid Background...
+press Add to Custom Colors
+grab again Choose Color
+key Escape
+# the build menu can be resized
+command BuildMenuCustomize
+grab small Build Menu
+close Build Menu

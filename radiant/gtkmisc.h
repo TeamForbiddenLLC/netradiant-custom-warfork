@@ -63,3 +63,5 @@ void toolbar_importState( const char *commandNames );
 
 /// \return false if cancelled
 bool color_dialog( Vector3& color, const char* title = "Choose Color" );
+class PreferenceSystem;
+void ColorDialog_registerPreferences( PreferenceSystem& preferences );
