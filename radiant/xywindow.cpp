@@ -1366,7 +1366,7 @@ void XYWnd::XY_DrawGrid( gfx::DrawContext& context ) {
 
 	const int mask = ( 1 << ( power - minor_power ) ) - 1;
 
-	const float textStep = 32 * m_widget->scale();
+	const float textStep = std::max( 32.f, GlobalDraw().fontHeight() * 32 / 11.f );
 	while ( ( stepx * m_fScale ) <= textStep ) // the numbers must not touch
 		stepx *= 2;
 	while ( ( stepy * m_fScale ) <= textStep )
@@ -1492,7 +1492,7 @@ void XYWnd::XY_DrawGrid( gfx::DrawContext& context ) {
 		}
 		for ( y = yb - fmod( yb, stepy ); y <= ye; y += stepy ) {
 			const float top = ( m_vOrigin[nDim2] + h - y ) * m_fScale;
-			if ( g_xywindow_globals_private.show_axis && m_widget->scale() > 1 && top > 20 && top < 48 + 2 * GlobalDraw().fontHeight() ) {
+			if ( g_xywindow_globals_private.show_axis && GlobalDraw().fontHeight() > 11 && top > 20 && top < 48 + 2 * GlobalDraw().fontHeight() ) {
 				continue; // large text would overlap the names of XY_DrawAxis()
 			}
 			sprintf( text, "%g", y );

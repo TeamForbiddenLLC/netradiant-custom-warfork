@@ -830,7 +830,7 @@ private:
 		}
 	}
 	void updateTex( const std::size_t i, const float extent ){
-		if( extent != _extents[i] ){
+		if( extent != _extents[i] || m_labels[i].outdated() ){
 			_extents[i] = extent;
 			m_labels[i].texFree();
 			m_labels[i].texAlloc( StringStream<16>( extent * 2 ), getColor( i ) );

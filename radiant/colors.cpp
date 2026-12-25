@@ -25,6 +25,7 @@
 #include "ieclass.h"
 #include "eclasslib.h"
 
+#include "viewwidget.h"
 #include "xywindow.h"
 #include "camwindow.h"
 #include "texwindow.h"
@@ -230,6 +231,8 @@ void create_colours_menu( Menu *menu ){
 
 	theme_construct_menu( menu );
 
+	create_menu_item_with_mnemonic( menu, "View font size...", "ViewFontSize" );
+
 	menu->addSeparator();
 
 	for( auto& color : g_ColoursMenu )
@@ -237,4 +240,5 @@ void create_colours_menu( Menu *menu ){
 }
 
 void Colors_registerCommands(){
+	ViewFont_construct();
 }

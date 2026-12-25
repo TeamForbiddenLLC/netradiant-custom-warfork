@@ -1199,6 +1199,7 @@ class RenderTextLabel : public OpenGLRenderable
 {
 	unsigned int width;
 	unsigned int height;
+	int m_fontHeight = 0;
 public:
 	gfx::TextureId tex = 0;
 	unsigned int subTex = 0;
@@ -1208,6 +1209,11 @@ public:
 	}
 	void texAlloc( const char* text, const Vector3& color01 ){
 		tex = GlobalDraw().createLabel( text, gfx::Colour( color01 ), width, height );
+		m_fontHeight = GlobalDraw().fontHeight();
+	}
+	/// \brief The size of the font has changed since texAlloc().
+	bool outdated() const {
+		return tex > 0 && m_fontHeight != GlobalDraw().fontHeight();
 	}
 	void texFree(){
 		if( tex > 0 ){

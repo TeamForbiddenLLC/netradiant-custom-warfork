@@ -333,6 +333,7 @@ static void ri_mtl_populate_adapter(struct mtlc_device dev, RIPhysicalAdapter &a
   a.isDynamicDepthBiasSupported = 1;
   a.isViewportOriginBottomLeftSupported = 0;
   a.isRegionResolveSupported = 0;
+  a.isTextureCompressionBCSupported = mtlc_device_supports_bc_texture_compression(dev) ? 1 : 0;
   a.isShaderNativeI16Supported = 1;
   a.isShaderNativeF16Supported = 1;
   a.isShaderNativeI32Supported = 1;

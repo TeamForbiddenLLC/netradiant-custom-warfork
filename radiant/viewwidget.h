@@ -56,6 +56,8 @@ public:
 
 	/// \brief Draws all visible views that have to be drawn. Called by the shell before it draws the interface.
 	static void renderAll( RICmd& cmd );
+	/// \brief Lets all views calculate their layout again and draws them. Has to be called when the size of the text has changed.
+	static void layoutAll();
 	/// \brief Has to be called when the window has lost the focus.
 	/// A dialog, a popup, a text field and hiding the view also end what the frozen pointer does, as they take the focus from the view.
 	static void focusLost();
@@ -115,3 +117,5 @@ private:
 /// \brief Creates the device of GlobalDraw(). Needs the shell.
 bool Draw_init();
 void Draw_shutdown();
+/// \brief Registers the command and the preference for the size of the text in the views.
+void ViewFont_construct();

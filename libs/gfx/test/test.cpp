@@ -871,6 +871,145 @@ static void testMipmaps(){
 	g_draw.destroyTexture( id );
 }
 
+/// Pixels of the finest level that is used, as RGBA. Starts at the bottom left, which is the first row.
+static std::vector<uint8_t> texels( const std::string& name, const TextureDesc& desc ){
+	const int width = std::max( int( desc.width ) >> desc.firstMip, 1 ), height = std::max( int( desc.height ) >> desc.firstMip, 1 );
+	const TextureId id = g_draw.createTexture( desc );
+	CHECK( id != 0 );
+	const auto draw = [&]( bool alpha ){
+		return render( name + ( alpha ? "-alpha" : "" ), [&]( DrawContext& context ){
+			rectangle( context, 0, 0, width, height );
+			context.state.texture = id;
+			context.state.blend = alpha; // white is multiplied with the alpha of the texture
+			context.state.blendSrc = Blend::Zero;
+			context.state.blendDst = Blend::SrcAlpha;
+			context.begin( Primitive::Quads );
+			for ( const auto& [ s, t ] : { std::pair( 0, 0 ), std::pair( 1, 0 ), std::pair( 1, 1 ), std::pair( 0, 1 ) } )
+			{
+				context.setTexcoord( s, t );
+				context.vertex( s * width, t * height );
+			}
+			context.end();
+		}, 1, width, height );
+	};
+	const Image colours = draw( false ), alphas = draw( true );
+	g_draw.setFilter( id, Filter::Nearest, false ); // has no effect on the pixels
+	CHECK( draw( false ).pixels == colours.pixels );
+	g_draw.destroyTexture( id );
+	std::vector<uint8_t> result;
+	for ( int y = 0; y < height; ++y )
+		for ( int x = 0; x < width; ++x )
+		{
+			const uint32_t colour = colours.at( x, y );
+			result.insert( result.end(), { uint8_t( colour >> 16 ), uint8_t( colour >> 8 ), uint8_t( colour ), uint8_t( alphas.at( x, y ) ) } );
+		}
+	return result;
+}
+
+static void testCompression(){
+	const Compression all[] = { Compression::Generic, Compression::DXT1, Compression::DXT3, Compression::DXT5 };
+	CHECK( g_draw.supportsCompression( Compression::None ) );
+	const bool supported = g_draw.supportsCompression( Compression::Generic );
+	for ( const Compression compression : all )
+		CHECK( g_draw.supportsCompression( compression ) == supported );
+#ifdef __APPLE__
+	CHECK( supported ); // by all Macs with Metal 3
+#endif
+	if ( !supported ) {
+		printf( "the GPU has no block compression\n" );
+		return;
+	}
+	TextureDesc desc;
+	desc.mipmaps = true;
+	desc.filter = Filter::NearestMipmapNearest;
+	desc.clamp = true;
+	// all levels of a gradient, compared with the uncompressed texture
+	const uint32_t sizes[][2] = { { 64, 64 }, { 13, 7 }, { 1, 1 }, { 2, 3 }, { 3, 1 }, { 5, 4 }, { 6, 130 }, { 130, 6 }, { 257, 2 }, { 300, 259 } }; // the last one uses threads
+	for ( const auto& [ width, height ] : sizes )
+		for ( const bool opaque : { true, false } )
+		{
+			std::vector<uint8_t> pixels;
+			for ( uint32_t y = 0; y < height; ++y )
+				for ( uint32_t x = 0; x < width; ++x )
+				{
+					const uint8_t value = uint8_t( ( x * 150 / width + y * 100 / height ) ), alpha = uint8_t( opaque ? 255 : 255 - y * 250 / height );
+					pixels.insert( pixels.end(), { value, uint8_t( 255 - value ), 64, alpha } );
+				}
+			desc.width = width;
+			desc.height = height;
+			desc.pixels = pixels.data();
+			for ( desc.firstMip = 0; std::max( width, height ) >> desc.firstMip != 0; ++desc.firstMip )
+			{
+				const std::string name = "compressed-" + std::to_string( width ) + "x" + std::to_string( height ) + ( opaque ? "-" : "-alpha-" ) + std::to_string( desc.firstMip ) + "-";
+				desc.compression = Compression::None;
+				const std::vector<uint8_t> expected = texels( name + "none", desc );
+				if ( desc.firstMip == 0 ) {
+					CHECK( expected == pixels );
+				}
+				const uint32_t w = std::max( width >> desc.firstMip, 1u ), h = std::max( height >> desc.firstMip, 1u );
+				int range = 0; // of a colour in a block, which is a gradient to the right and down
+				for ( uint32_t y = 0; y < h; y += 4 )
+					for ( uint32_t x = 0; x < w; x += 4 )
+						range = std::max( range, expected[( std::min( y + 3, h - 1 ) * w + std::min( x + 3, w - 1 ) ) * 4] - expected[( y * w + x ) * 4] );
+				for ( const Compression compression : all )
+				{
+					desc.compression = compression;
+					const std::vector<uint8_t> actual = texels( name + std::to_string( int( compression ) ), desc );
+					int colourError = 0, alphaError = 0;
+					double sum = 0;
+					for ( size_t i = 0; i < expected.size(); i += 4 )
+					{
+						const bool transparent = compression == Compression::DXT1 && expected[i + 3] < 128;
+						for ( int c = 0; c < 3; ++c )
+						{
+							const int error = std::abs( int( actual[i + c] ) - ( transparent ? 0 : expected[i + c] ) );
+							colourError = std::max( colourError, error );
+							sum += error;
+						}
+						alphaError = std::max( alphaError, std::abs( int( actual[i + 3] ) - ( compression != Compression::DXT1 ? expected[i + 3] : transparent ? 0 : 255 ) ) );
+					}
+					CHECK( colourError <= range / 4 + 6 ); // a block has 4 colours, or 3
+					CHECK( sum / ( expected.size() / 4 * 3 ) <= range / 16. + 3 );
+					CHECK( alphaError <= ( compression == Compression::DXT1 || opaque ? 0 : compression == Compression::DXT3 ? 9 : 20 ) );
+				}
+			}
+		}
+	desc.firstMip = 0;
+
+	// colours that are not on a line show that the texture is really compressed, and alpha shows the format
+	desc.width = desc.height = 4;
+	std::vector<uint8_t> pixels;
+	for ( int i = 0; i < 16; ++i )
+		pixels.insert( pixels.end(), { uint8_t( i % 3 == 0 ? 255 : 0 ), uint8_t( i % 3 == 1 ? 255 : 0 ), uint8_t( i % 3 == 2 ? 255 : 0 ), uint8_t( i < 8 ? 100 : 200 ) } );
+	desc.pixels = pixels.data();
+	const auto alphas = [&]( Compression compression ){
+		desc.compression = compression;
+		const std::vector<uint8_t> result = texels( "compressed-colours-" + std::to_string( int( compression ) ), desc );
+		CHECK( ( result == pixels ) == ( compression == Compression::None ) );
+		return result[3] << 8 | result[63];
+	};
+	CHECK( alphas( Compression::None ) == ( 100 << 8 | 200 ) );
+	CHECK( alphas( Compression::Generic ) == ( 100 << 8 | 200 ) );
+	CHECK( alphas( Compression::DXT1 ) == ( 0 << 8 | 255 ) );
+	CHECK( alphas( Compression::DXT3 ) == ( 102 << 8 | 204 ) );
+	CHECK( alphas( Compression::DXT5 ) == ( 100 << 8 | 200 ) );
+
+	// transparent pixels do not affect the colours of others in the block
+	for ( int i = 0; i < 16; ++i )
+	{
+		const uint8_t hidden[4] = { 255, 0, 255, 0 }, shown[4] = { 20, uint8_t( i / 4 % 2 ? 200 : 40 ), 60, 255 };
+		std::copy_n( i % 4 == 0 ? hidden : shown, 4, &pixels[i * 4] );
+	}
+	desc.compression = Compression::DXT1;
+	const std::vector<uint8_t> result = texels( "compressed-hidden", desc );
+	for ( int i = 0; i < 16; ++i )
+	{
+		const bool hidden = i % 4 == 0;
+		CHECK_COLOUR( uint32_t( result[i * 4] << 16 | result[i * 4 + 1] << 8 | result[i * 4 + 2] ), hidden ? 0u : i / 4 % 2 ? 0x14c83cu : 0x14283cu, hidden ? 0 : 6 );
+		CHECK( result[i * 4 + 3] == ( hidden ? 0 : 255 ) );
+	}
+}
+
 static void testAlphaTest(){
 	std::vector<uint8_t> alphas;
 	for ( const uint8_t alpha : { 64, 128, 192 } )
@@ -1122,32 +1261,36 @@ static void testPrograms(){
 		desc.faces[i] = faces[i].data();
 	}
 	desc.mipmaps = true;
-	const TextureId cube = g_draw.createTexture( desc );
-	CHECK( cube != 0 );
-	// the shader samples ( -y, z, x )
-	const struct
+	for ( const Compression compression : { Compression::DXT5, Compression::DXT3, Compression::DXT1, Compression::Generic, Compression::None } )
 	{
-		Vector3 direction;
-		uint32_t colour;
-	} directions[] = {
-		{ { 0, -1, 0 }, colours[0] }, { { 0, 1, 0 }, colours[1] }, { { 0, 0, 1 }, colours[2] }, { { 0, 0, -1 }, colours[3] }, { { 1, 0, 0 }, colours[4] }, { { -1, 0, 0 }, colours[5] },
-	};
-	const Image sky = render( "skybox", [&]( DrawContext& context ){
-		context.state.program = Program::Skybox;
-		context.state.textures[0] = cube;
-		int x = 0;
-		for ( const auto& test : directions )
+		desc.compression = compression;
+		const TextureId cube = g_draw.createTexture( desc );
+		CHECK( cube != 0 );
+		// the shader samples ( -y, z, x )
+		const struct
 		{
-			ProgramParameters parameters; // the square is seen from far away
-			parameters.viewer = Vector3( x + 5, 5, 0 ) - test.direction * 100.f;
-			context.setProgramParameters( parameters );
-			rectangle( context, x, 0, x + 10, 10 );
-			x += 10;
-		}
-	} );
-	for ( int i = 0; i < 6; ++i )
-		CHECK( sky.at( i * 10 + 5, 5 ) == directions[i].colour );
-	g_draw.destroyTexture( cube );
+			Vector3 direction;
+			uint32_t colour;
+		} directions[] = {
+			{ { 0, -1, 0 }, colours[0] }, { { 0, 1, 0 }, colours[1] }, { { 0, 0, 1 }, colours[2] }, { { 0, 0, -1 }, colours[3] }, { { 1, 0, 0 }, colours[4] }, { { -1, 0, 0 }, colours[5] },
+		};
+		const Image sky = render( "skybox", [&]( DrawContext& context ){
+			context.state.program = Program::Skybox;
+			context.state.textures[0] = cube;
+			int x = 0;
+			for ( const auto& test : directions )
+			{
+				ProgramParameters parameters; // the square is seen from far away
+				parameters.viewer = Vector3( x + 5, 5, 0 ) - test.direction * 100.f;
+				context.setProgramParameters( parameters );
+				rectangle( context, x, 0, x + 10, 10 );
+				x += 10;
+			}
+		} );
+		for ( int i = 0; i < 6; ++i )
+			CHECK( sky.at( i * 10 + 5, 5 ) == directions[i].colour );
+		g_draw.destroyTexture( cube );
+	}
 
 	// bump: a square with the light in front of it
 	const TextureId diffuse = texture( 1, 1, solid( 1, 1, 0x808080 ) );
@@ -1694,6 +1837,7 @@ int main( int argc, char* argv[] ){
 	testLight();
 	testTextures();
 	testMipmaps();
+	testCompression();
 	testAlphaTest();
 	testFog();
 	testStipple();

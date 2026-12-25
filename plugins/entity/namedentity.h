@@ -152,6 +152,10 @@ public:
 		renderer.SetState( getShader(), Renderer::eWireframeOnly );
 		renderer.SetState( getShader(), Renderer::eFullMaterials );
 
+		if( m_label.outdated() ){
+			m_label.texFree();
+			m_label.texAlloc( m_named.name(), m_named.color() );
+		}
 		renderer.addRenderable( m_label, g_matrix4_identity );
 
 		renderer.PopState();

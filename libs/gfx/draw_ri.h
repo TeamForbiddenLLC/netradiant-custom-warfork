@@ -29,6 +29,7 @@ public:
 	void destroyTexture( TextureId texture ) override;
 	void setFilter( TextureId texture, Filter filter, bool anisotropic ) override;
 	uint32_t maxTextureSize() const override;
+	bool supportsCompression( Compression compression ) const override;
 
 	/// \param size line height in pixels. Must not be called while something is drawn
 	void setFontSize( int size );

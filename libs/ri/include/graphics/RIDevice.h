@@ -399,6 +399,7 @@ struct RIPhysicalAdapter {
   uint32_t isDynamicDepthBiasSupported : 1;
   uint32_t isViewportOriginBottomLeftSupported : 1;
   uint32_t isRegionResolveSupported : 1;
+  uint32_t isTextureCompressionBCSupported : 1; // BC1 to BC7
 
   // Shader features
   uint32_t isShaderNativeI16Supported : 1;

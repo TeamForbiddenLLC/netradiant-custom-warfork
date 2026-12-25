@@ -1,5 +1,7 @@
 #include "draw_ri.h"
 
+#include "compress.h"
+#include "graphics/RIFormat.h"
 #include "graphics/RIProgram.h"
 #include "resources/FileSearcher.h"
 
@@ -569,6 +571,7 @@ struct RIDrawDevice::Impl
 		return id < textures.size() ? textures[id].get() : nullptr;
 	}
 	const Sampler& sampler( Filter filter, bool anisotropic, bool clamp );
+	RI_Format_e textureFormat( const TextureDesc& desc );
 	TextureId createTexture( const TextureDesc& desc );
 	void queueUpload( Texture& texture, uint32_t y, uint32_t width, uint32_t height, const uint8_t* const* layers, uint32_t layerCount, uint32_t mips );
 	void upload( RICmd& cmd );
@@ -784,6 +787,37 @@ const Sampler& RIDrawDevice::Impl::sampler( Filter filter, bool anisotropic, boo
 	return *sampler;
 }
 
+static BlockFormat blockFormat( uint32_t format ){
+	return format == RI_FORMAT_BC1_RGBA_UNORM ? BlockFormat::BC1 : format == RI_FORMAT_BC2_RGBA_UNORM ? BlockFormat::BC2 : BlockFormat::BC3;
+}
+
+RI_Format_e RIDrawDevice::Impl::textureFormat( const TextureDesc& desc ){
+	if ( !ri().physicalAdapter.isTextureCompressionBCSupported ) {
+		return c_colourFormat;
+	}
+	switch ( desc.compression )
+	{
+	case Compression::None:
+		break;
+	case Compression::Generic: { // the smallest format that keeps the alpha channel
+		const size_t size = size_t( desc.width ) * desc.height * 4;
+		for ( const uint8_t* pixels : { desc.faces[0] != nullptr ? nullptr : desc.pixels, desc.faces[0], desc.faces[1], desc.faces[2], desc.faces[3], desc.faces[4], desc.faces[5] } )
+			for ( size_t i = 3; pixels != nullptr && i < size; i += 4 )
+				if ( pixels[i] != 255 ) {
+					return RI_FORMAT_BC3_RGBA_UNORM;
+				}
+		return RI_FORMAT_BC1_RGBA_UNORM;
+	}
+	case Compression::DXT1:
+		return RI_FORMAT_BC1_RGBA_UNORM;
+	case Compression::DXT3:
+		return RI_FORMAT_BC2_RGBA_UNORM;
+	case Compression::DXT5:
+		return RI_FORMAT_BC3_RGBA_UNORM;
+	}
+	return c_colourFormat;
+}
+
 TextureId RIDrawDevice::Impl::createTexture( const TextureDesc& desc ){
 	const bool cube = desc.faces[0] != nullptr;
 	const uint32_t limit = ri().physicalAdapter.texture2DMaxDim;
@@ -797,7 +831,7 @@ TextureId RIDrawDevice::Impl::createTexture( const TextureDesc& desc ){
 	}
 	RITextureDesc info{};
 	info.type = RI_TEXTURE_2D;
-	info.format = c_colourFormat;
+	info.format = textureFormat( desc );
 	info.width = desc.width;
 	info.height = desc.height;
 	info.mipNum = mips;
@@ -806,6 +840,10 @@ TextureId RIDrawDevice::Impl::createTexture( const TextureDesc& desc ){
 	info.flags = cube ? RI_TEXTURE_FLAG_CUBE_COMPATIBLE : RI_TEXTURE_FLAG_NONE;
 	auto texture = std::make_unique<Texture>();
 	texture->texture = RITexture::create( &ri(), info );
+	if ( texture->texture.isEmpty() && info.format != c_colourFormat ) { // compression is only a hint
+		info.format = c_colourFormat;
+		texture->texture = RITexture::create( &ri(), info );
+	}
 	if ( texture->texture.isEmpty() ) {
 		return 0;
 	}
@@ -843,6 +881,7 @@ static void halveImage( const uint8_t* in, uint32_t width, uint32_t height, uint
 /// \param y first row, for textures without mipmaps
 void RIDrawDevice::Impl::queueUpload( Texture& texture, uint32_t y, uint32_t width, uint32_t height, const uint8_t* const* layers, uint32_t layerCount, uint32_t mips ){
 	Upload upload{ &texture, {}, {} };
+	const RIFormatProps& format = *GetRIFormatProps( texture.texture.format );
 	uint64_t size = 0;
 	for ( uint32_t layer = 0; layer < layerCount; ++layer )
 		for ( uint32_t mip = 0; mip < mips; ++mip )
@@ -854,10 +893,11 @@ void RIDrawDevice::Impl::queueUpload( Texture& texture, uint32_t y, uint32_t wid
 			copy.y = y;
 			copy.mipLevel = mip;
 			copy.arrayLayer = layer;
-			copy.bytesPerRow = ( copy.width * 4 + 255 ) & ~255u;
-			copy.bufferRowLength = copy.bytesPerRow / 4;
-			copy.bufferImageHeight = copy.height;
-			copy.bytesPerImage = copy.bytesPerRow * copy.height;
+			const uint32_t rows = RIFormatBlockCount( copy.height, format.blockHeight );
+			copy.bytesPerRow = ( RIFormatBlockCount( copy.width, format.blockWidth ) * format.stride + 255 ) & ~255u;
+			copy.bufferRowLength = copy.bytesPerRow / format.stride * format.blockWidth;
+			copy.bufferImageHeight = rows * format.blockHeight;
+			copy.bytesPerImage = copy.bytesPerRow * rows;
 			copy.bufferOffset = size;
 			size += ( uint64_t( copy.bytesPerImage ) + 511 ) & ~uint64_t( 511 );
 			upload.copies.push_back( copy );
@@ -877,8 +917,13 @@ void RIDrawDevice::Impl::queueUpload( Texture& texture, uint32_t y, uint32_t wid
 			pixels = image.data();
 		}
 		uint8_t* out = static_cast<uint8_t*>( upload.buffer.mappedAddress ) + copy.bufferOffset;
-		for ( uint32_t row = 0; row < copy.height; ++row )
-			memcpy( out + size_t( row ) * copy.bytesPerRow, pixels + size_t( row ) * copy.width * 4, size_t( copy.width ) * 4 );
+		if ( format.isCompressed ) {
+			compressImage( blockFormat( texture.texture.format ), pixels, copy.width, copy.height, out, copy.bytesPerRow );
+		}
+		else{
+			for ( uint32_t row = 0; row < copy.height; ++row )
+				memcpy( out + size_t( row ) * copy.bytesPerRow, pixels + size_t( row ) * copy.width * 4, size_t( copy.width ) * 4 );
+		}
 	}
 	upload.buffer.flushMappedRange( &ri(), 0, size );
 	uploads.push_back( std::move( upload ) );
@@ -935,6 +980,10 @@ void RIDrawDevice::setFilter( TextureId id, Filter filter, bool anisotropic ){
 
 uint32_t RIDrawDevice::maxTextureSize() const {
 	return m->ri().physicalAdapter.texture2DMaxDim;
+}
+
+bool RIDrawDevice::supportsCompression( Compression compression ) const {
+	return compression == Compression::None || m->ri().physicalAdapter.isTextureCompressionBCSupported;
 }
 
 void RIDrawDevice::setFontSize( int size ){
