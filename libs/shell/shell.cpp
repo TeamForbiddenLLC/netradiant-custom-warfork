@@ -542,10 +542,10 @@ void Shell::handle( const SDL_Event& event ){
 		SDL_Window* window = source != nullptr ? source : m_window;
 		m_lastWindow = window;
 		if ( !m_mouseCaptured ) {
-			int mainX, mainY, x0, y0;
-			SDL_GetWindowPosition( m_window, &mainX, &mainY );
-			SDL_GetWindowPosition( window, &x0, &y0 );
-			m_mouseInMain = { int( ( x + x0 - mainX ) * density ), int( ( y + y0 - mainY ) * density ) };
+			float screenX, screenY; // not from the event: its window may have been moved since
+			SDL_GetGlobalMouseState( &screenX, &screenY );
+			const WindowPlace main = mainPlace();
+			m_mouseInMain = { int( ( screenX - main.x ) * density ), int( ( screenY - main.y ) * density ) };
 		}
 		SDL_Window* target = m_pressedWindow != nullptr ? m_pressedWindow : window; // it may end outside
 		int windowX, windowY, targetX = 0, targetY = 0;
@@ -782,6 +782,9 @@ void Shell::draw(){
 				m_renderer.render( cmd, outputs, m_ui );
 			} );
 		}
+		else{
+			SDL_Delay( 10 ); // nothing waits for the screen
+		}
 		showWindows();
 		if ( !ready ) {
 			m_ui.requestRedraw();
@@ -845,6 +848,19 @@ Shell::WindowPlace Shell::placeFromMain( const ui::Rect& rect ) const {
 	const float unit = scale() / pixelsPerUnit();
 	const auto convert = [unit]( int value ){ return int( std::lround( value * unit ) ); };
 	return { main.x + convert( rect.x ), main.y + convert( rect.y ), convert( rect.w ), convert( rect.h ) };
+}
+
+mu_Vec2 Shell::mouseInMain() const {
+	if ( !hasWindows() ) {
+		return { m_ui.mouseX(), m_ui.mouseY() };
+	}
+	if ( !m_offscreen && m_pressedWindow != nullptr ) {
+		float x, y;
+		SDL_GetGlobalMouseState( &x, &y );
+		const WindowPlace main = mainPlace();
+		return { int( ( x - main.x ) * pixelsPerUnit() ), int( ( y - main.y ) * pixelsPerUnit() ) };
+	}
+	return m_mouseInMain;
 }
 
 ui::Rect Shell::rectInMain( const WindowPlace& place ) const {

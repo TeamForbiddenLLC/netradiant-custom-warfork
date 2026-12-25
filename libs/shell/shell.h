@@ -101,10 +101,9 @@ public:
 	ui::Rect rectInMain( const WindowPlace& place ) const;
 	/// \brief Converts a position in any window to one of the main window, also if it is outside of it.
 	void toMain( int& x, int& y ) const;
-	/// \brief Where the mouse was in units of the main window at the last event, also if its window is moved meanwhile.
-	mu_Vec2 mouseInMain() const {
-		return hasWindows() ? m_mouseInMain : mu_Vec2{ m_ui.mouseX(), m_ui.mouseY() };
-	}
+	/// \brief Where the mouse is in units of the main window, also if its window is moved meanwhile.
+	/// While a button is held it is the current place on the screen: a window that follows the mouse gets no events for that.
+	mu_Vec2 mouseInMain() const;
 	/// \brief For simulated windows: input at a place of the main window goes to the window in front of it, like on a screen.
 	void push( ui::Event event );
 	/// \brief For simulated windows: presses the close button of the last one with a title.

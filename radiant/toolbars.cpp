@@ -270,6 +270,9 @@ void updateDrag( ui::Ui& ui, const ui::Rect& area ){
 	if ( g_drag.moved ) {
 		g_drag.places = drop( ui, area );
 		shell::globalShell().setCursor( shell::Shell::Cursor::Move );
+		if ( !shell::globalShell().offscreen() ) {
+			ui.requestRedraw(); // no events tell that the mouse has moved together with the window
+		}
 	}
 	if ( ( ui.mu().mouse_down & MU_MOUSE_LEFT ) == 0 ) {
 		if ( g_drag.moved ) {
