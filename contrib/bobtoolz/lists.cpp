@@ -44,8 +44,8 @@ bool LoadExclusionList( const char* filename, std::vector<CopiedString>& exclusi
 	return false;
 }
 
-QStringList LoadListStore( char* filename ){
-	QStringList list;
+std::vector<std::string> LoadListStore( char* filename ){
+	std::vector<std::string> list;
 	FILE* eFile = fopen( filename, "r" );
 	if ( eFile ) {
 		char buffer[256];
@@ -55,7 +55,7 @@ QStringList LoadListStore( char* filename ){
 			fscanf( eFile, "%s\n", buffer );
 
 			if ( strlen( buffer ) > 0 ) {
-				list.append( buffer );
+				list.push_back( buffer );
 			}
 		}
 

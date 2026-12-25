@@ -33,8 +33,6 @@
 #include "dialogs/dialogs-gtk.h"
 #include "commandlib.h"
 
-#include "bobToolz-GTK.h"
-
 void BobToolz_construct(){
 }
 
@@ -80,17 +78,13 @@ constexpr char PLUGIN_COMMANDS[] = "About...,"
                                     ;
 
 // globals
-QWidget *g_pRadiantWnd = nullptr;
-
-constexpr char PLUGIN_ABOUT[] = "bobToolz for SDRadiant<br>"
-                                "by digibob (<a href='mailto:digibob@splashdamage.com'>digibob@splashdamage.com</a>)<br>"
-                                "<a href='http://www.splashdamage.com'>http://www.splashdamage.com</a><br><br>"
-                                "Additional Contributors:<br>"
-                                "MarsMattel, RR2DO2<br>";
+constexpr char PLUGIN_ABOUT[] = "bobToolz for SDRadiant\n"
+                                "by digibob (digibob@splashdamage.com)\n"
+                                "http://www.splashdamage.com\n\n"
+                                "Additional Contributors:\n"
+                                "MarsMattel, RR2DO2\n";
 
 extern "C" const char* QERPlug_Init( void* hApp, void* pMainWidget ) {
-	g_pRadiantWnd = static_cast<QWidget*>( pMainWidget );
-
 	return "bobToolz for GTKradiant";
 }
 

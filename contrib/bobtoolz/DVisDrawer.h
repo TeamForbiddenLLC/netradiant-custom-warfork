@@ -28,6 +28,7 @@
 #include "renderable.h"
 #include "irender.h"
 #include "mathlib.h"
+#include "ui/ui.h"
 
 class DMetaSurf
 {
@@ -59,8 +60,15 @@ class DVisDrawer : public Renderable, public OpenGLRenderable
 {
 	Shader* m_shader_solid;
 	Shader* m_shader_wireframe;
-	class QDialog *m_dialog;
-	class QTableWidget *m_table;
+	struct Leaf
+	{
+		int columns[4];
+	};
+	std::vector<Leaf> m_leafs; // as they are shown
+	int m_current; // shown row, or -1
+	bool m_scrollToCurrent;
+	int m_sortColumn;
+	bool m_sortDescending;
 	DMetaSurfaces* m_list;
 	std::vector<class DWinding> m_windings;
 	bool m_colorPerSurf;
@@ -71,11 +79,14 @@ public:
 	void ClearPoints();
 private:
 	void SetList( DMetaSurfaces* pointList );
-	void ui_create();
+	void ui_setCurrent( int row );
+	void ui_sort();
 public:
 	void ui_leaf_add( int leafnum, int nleafs, int nsurfs, int nshaders );
 	void ui_show();
 	void ui_leaf_show( int leafnum );
+	void ui_colorChanged();
+	void ui_build( ui::Ui& ui, const ui::Rect& rect );
 
 	void render( gfx::DrawContext& context, RenderStateFlags state ) const override;
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override;
