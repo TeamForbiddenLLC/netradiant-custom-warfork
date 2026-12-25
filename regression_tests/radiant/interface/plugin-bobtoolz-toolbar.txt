@@ -12,6 +12,8 @@ press bobToolz::PolygonBuilder
 press bobToolz::TreePlanter
 press bobToolz::PlotSplines
 press bobToolz::DropEntity
+# makes space for all buttons at the same side
+press Filter Toolbar
 key Escape
 window 1200 800
 press bobtoolz_poly
