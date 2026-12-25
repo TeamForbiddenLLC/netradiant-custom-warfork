@@ -10,9 +10,12 @@ save same.map
 expect-file same.map 5 // brush
 type 45
 expect 45
-# Tab goes from field to field of the same window
+# Tab goes through the fields and buttons of the same window, and around
 key Tab
 type 7
+key Tab
+key Tab
+key Tab
 key Tab
 key Tab
 type 8

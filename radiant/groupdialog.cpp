@@ -229,10 +229,16 @@ void ToolWindow::buildAll( ui::Ui& ui ){
 				}
 			}
 		}
-		// the request must not reach fields of other windows. Tab in the last field sets it, and goes to the first one of the same window
+		// the request must not reach fields of other windows
 		const bool requested = std::exchange( window->m_focusField, false );
 		const bool other = std::exchange( ui.field.focusNext, requested );
-		const bool open = window->m_window.build( ui, window->title.c_str(), [&]( const ui::Rect& rect ){ window->build( ui, rect ); } );
+		const bool open = window->m_window.build( ui, window->title.c_str(), [&]( const ui::Rect& rect ){
+			if ( window->m_window.active() ) { // else Tab and Space are shortcuts
+				ui.beginNavigation();
+			}
+			window->build( ui, rect );
+			ui.endNavigation();
+		} );
 		if ( std::exchange( ui.field.focusNext, other ) && !requested ) {
 			window->m_focusField = true;
 			ui.requestRedraw();
