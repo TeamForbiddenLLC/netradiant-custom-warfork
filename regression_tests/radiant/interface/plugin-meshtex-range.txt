@@ -1,0 +1,54 @@
+# General Function of MeshTex refuses rows and columns that the patch doesn't have, and changes nothing
+window 1400 800
+view XY 0 0 0 1
+drag -200 -200 200 200
+command PatchCylinder
+command meshTex.GeneralFunction
+press beside * old_S
+key Ctrl+A
+type 1
+press beside * row_dist
+key Ctrl+A
+type 1
+# the numbers are, in this order: "Zero" col, reference row, "Zero" row, reference col
+press #2 0
+key Ctrl+A
+type 25
+press Apply
+expect-file log.txt 1 Error: Illegal row # specified.
+expect General Function
+press 25
+key Ctrl+A
+type 0
+press #4 0
+key Ctrl+A
+type 25
+press Apply
+expect-file log.txt 1 Error: Illegal column # specified.
+press 25
+key Ctrl+A
+type 0
+press #3 0
+key Ctrl+A
+type 25
+press Apply
+expect-file log.txt 2 Error: Illegal row # specified.
+press 25
+key Ctrl+A
+type 0
+press #1 0
+key Ctrl+A
+type 25
+grab column main
+press Apply
+expect-file log.txt 2 Error: Illegal column # specified.
+save refused.map
+expect-file refused.map 1 ( ( -192 192 -64 43.75 0 ) ( -192 192 0 43.75 -2 )
+# the last row and column exist
+press 25
+key Ctrl+A
+type 2
+press OK
+expect-not General Function
+save changed.map
+expect-file changed.map 0 ( ( -192 192 -64 43.75 0 ) ( -192 192 0 43.75 -2 )

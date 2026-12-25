@@ -516,6 +516,25 @@ MeshEntity::GeneralFunction(const GeneralFunctionFactors *sFactors,
                             const RefSliceDescriptor *refCol,
                             bool surfaceValues)
 {
+   // Check for bad inputs.
+   const auto checkSlice = [this](const SliceDesignation *slice, SliceType sliceType)
+   {
+      if (slice != nullptr && !slice->maxSlice &&
+          (slice->index < 0 || slice->index >= (int)_numSlices[sliceType]))
+      {
+         _errorReportCallback(_errorBadSliceString[sliceType]);
+         return false;
+      }
+      return true;
+   };
+   if (!checkSlice(alignRow, ROW_SLICE_TYPE) ||
+       !checkSlice(alignCol, COL_SLICE_TYPE) ||
+       !checkSlice(refRow != nullptr ? &refRow->designation : nullptr, ROW_SLICE_TYPE) ||
+       !checkSlice(refCol != nullptr ? &refCol->designation : nullptr, COL_SLICE_TYPE))
+   {
+      return;
+   }
+
    // We're about to make changes!
    CreateUndoPoint();
 
