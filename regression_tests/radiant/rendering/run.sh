@@ -4,6 +4,7 @@
 # with the line "# needs WARFORK_DATA" are skipped.
 # RADIANT_ARGS are more arguments, for example settings: RADIANT_ARGS="-warfork.game-QE4StyleWindows 2" for the layout with 4 views.
 # Usage: WARFORK_DATA=/path/to/basewf run.sh <directory of the radiant executable> <output directory> [script name...]
+# RADIANT_SCRIPT_WINDOWS=1 simulates tool windows that are windows of the system, for the scripts in ../interface.
 # If there is NAME.again beside NAME.txt, it runs after it with the same settings, like a restart of the editor. Its log is again.txt.
 # A script that takes longer than TIME_LIMIT seconds (60) fails. Uses a temporary home, so your settings are neither read nor changed.
 set -eu

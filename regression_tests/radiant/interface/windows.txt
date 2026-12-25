@@ -1,0 +1,31 @@
+# tool windows are windows of the system, here only simulated. RADIANT_SCRIPT_WINDOWS=1 does this for all scripts
+windows
+window 1200 800
+command SurfaceInspector
+expect Match Grid
+expect-not :close
+grab inspector Surface Inspector
+# shortcuts of the main window still work
+key 4
+expect G:8
+# closing it with the button of the system
+press :close
+expect-not Match Grid
+# a submenu doesn't fit into the window of a detached menu, so it has its own one
+press Misc
+press !tearoff
+press Theming
+press GUI Theme
+expect BlenderLight
+press BlenderLight
+expect-not GreyBlue2
+expect Refresh models
+grab menu Misc
+# a dialog is in the main window and blocks the others
+command Preferences
+press Refresh models
+expect Preferences
+press Cancel
+expect Refresh models
+press :close
+expect-not Refresh models

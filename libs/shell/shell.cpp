@@ -596,12 +596,8 @@ void Shell::handle( const SDL_Event& event ){
 		} );
 		return;
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
-		out.type = ui::Event::FocusLost;
-		m_pressedWindow = nullptr;
-		if ( onFocusLost ) {
-			m_ui.post( onFocusLost );
-		}
-		break;
+		m_focusLost = true;
+		return;
 	case SDL_EVENT_MOUSE_MOTION:
 		out.type = ui::Event::MouseMove;
 		out.relative = m_mouseCaptured;
@@ -1233,17 +1229,9 @@ void Shell::handleWindow( const SDL_Event& event, SubWindow& window ){
 			}
 		} );
 		break;
-	case SDL_EVENT_WINDOW_FOCUS_LOST: {
-		m_pressedWindow = nullptr;
-		if ( onFocusLost ) {
-			m_ui.post( onFocusLost );
-		}
-		ui::Event out;
-		out.type = ui::Event::FocusLost;
-		out.key.mods = modifiers( SDL_GetModState() );
-		m_ui.push( std::move( out ) );
+	case SDL_EVENT_WINDOW_FOCUS_LOST:
+		m_focusLost = true;
 		break;
-	}
 	default:
 		break;
 	}
@@ -1262,6 +1250,16 @@ void Shell::step( bool wait ){
 	}
 	while ( SDL_PollEvent( &event ) )
 		handle( event );
+	if ( std::exchange( m_focusLost, false ) && SDL_GetKeyboardFocus() == nullptr ) { // else another window of the editor has got it
+		m_pressedWindow = nullptr;
+		if ( onFocusLost ) {
+			m_ui.post( onFocusLost );
+		}
+		ui::Event out;
+		out.type = ui::Event::FocusLost;
+		out.key.mods = modifiers( SDL_GetModState() );
+		m_ui.push( std::move( out ) );
+	}
 	updateActivation();
 	runTimers();
 	redraw |= m_ui.takeRedraw() || m_ui.animating();

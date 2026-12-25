@@ -260,6 +260,7 @@ private:
 	std::vector<std::unique_ptr<SubWindow>> m_windows;
 	bool m_simulateWindows{};
 	bool m_ready{};
+	bool m_focusLost{};
 	mu_Vec2 m_mouseInMain{};
 	int m_pressedSlot = -1; // while they are simulated
 	SDL_Window* m_pressedWindow{}; // gets the motion while a button is held
