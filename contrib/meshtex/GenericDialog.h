@@ -94,6 +94,7 @@ private: // private methods
    void build(ui::Ui& ui,
               const ui::Rect& rect) override;
    bool usesReturn() const override;
+   bool startsWithField() const override;
    void accept() override;
    //@}
 

@@ -1,5 +1,9 @@
 #include "shell.h"
 
+#if defined( __APPLE__ )
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #include <SDL3/SDL.h>
 #if defined( __APPLE__ )
 #include <SDL3/SDL_metal.h>
@@ -180,13 +184,73 @@ void Shell::show(){
 	if ( m_offscreen || std::exchange( m_shown, true ) ) {
 		return;
 	}
+	const Placement placement = m_placement;
 	SDL_ShowWindow( m_window );
 	SDL_RaiseWindow( m_window );
+	if ( placement.maximized ) {
+		SDL_MaximizeWindow( m_window );
+	}
+	if ( placement.fullscreen ) {
+		SDL_SetWindowFullscreen( m_window, true );
+	}
 	if ( m_splash != nullptr ) {
 		SDL_DestroyWindow( std::exchange( m_splash, nullptr ) ); // with its renderer
 	}
 	m_ui.requestRedraw();
 }
+
+void Shell::setPlacement( const Placement& placement ){
+	m_placement = placement;
+	if ( m_offscreen || placement.width <= 0 || placement.height <= 0 ) {
+		return;
+	}
+	const SDL_Rect rect{ placement.x, placement.y, placement.width, placement.height };
+	SDL_Rect usable;
+	const SDL_DisplayID display = SDL_GetDisplayForRect( &rect ); // the closest one
+	if ( display == 0 || !SDL_GetDisplayUsableBounds( display, &usable ) ) {
+		return;
+	}
+	const int width = std::min( rect.w, usable.w ), height = std::min( rect.h, usable.h );
+	SDL_SetWindowSize( m_window, width, height );
+	SDL_SetWindowPosition( m_window, std::clamp( rect.x, usable.x, usable.x + usable.w - width ), std::clamp( rect.y, usable.y, usable.y + usable.h - height ) );
+}
+
+void Shell::updatePlacement(){
+	const SDL_WindowFlags flags = SDL_GetWindowFlags( m_window );
+	if ( !m_shown || ( flags & ( SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN ) ) != 0 ) {
+		return;
+	}
+	m_placement.fullscreen = flags & SDL_WINDOW_FULLSCREEN;
+	if ( m_placement.fullscreen ) {
+		return;
+	}
+	m_placement.maximized = flags & SDL_WINDOW_MAXIMIZED;
+	if ( !m_placement.maximized ) {
+		SDL_GetWindowPosition( m_window, &m_placement.x, &m_placement.y );
+		SDL_GetWindowSize( m_window, &m_placement.width, &m_placement.height );
+	}
+}
+
+#if defined( __APPLE__ )
+/// \brief SDL makes a menu whose shortcuts would be taken from the program: Cmd+W, Cmd+M and others. Hide and Quit keep theirs.
+static void removeMenuShortcuts( id menu ){
+	const auto send = []( id object, const char* name, auto... arguments ){
+		return reinterpret_cast<id ( * )( id, SEL, decltype( arguments )... )>( objc_msgSend )( object, sel_registerName( name ), arguments... );
+	};
+	const long count = long( send( menu, "numberOfItems" ) );
+	for ( long i = 0; i < count; ++i )
+	{
+		const id item = send( menu, "itemAtIndex:", i );
+		if ( const id submenu = send( item, "submenu" ) ) {
+			removeMenuShortcuts( submenu );
+		}
+		const SEL action = reinterpret_cast<SEL>( send( item, "action" ) );
+		if ( action != sel_registerName( "hide:" ) && action != sel_registerName( "hideOtherApplications:" ) && action != sel_registerName( "terminate:" ) ) {
+			send( item, "setKeyEquivalent:", send( reinterpret_cast<id>( objc_getClass( "NSString" ) ), "string" ) );
+		}
+	}
+}
+#endif
 
 bool Shell::init( const char* title, int width, int height, const std::string& dataPath ){
 	const auto failed = []( const char* what ){
@@ -198,6 +262,12 @@ bool Shell::init( const char* title, int width, int height, const std::string& d
 	if ( !SDL_Init( SDL_INIT_VIDEO ) ) {
 		return failed( "failed to initialize SDL" );
 	}
+#if defined( __APPLE__ )
+	const id application = reinterpret_cast<id ( * )( id, SEL )>( objc_msgSend )( reinterpret_cast<id>( objc_getClass( "NSApplication" ) ), sel_registerName( "sharedApplication" ) );
+	if ( const id menu = reinterpret_cast<id ( * )( id, SEL )>( objc_msgSend )( application, sel_registerName( "mainMenu" ) ) ) {
+		removeMenuShortcuts( menu );
+	}
+#endif
 	SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
 #if defined( __APPLE__ )
 	flags |= SDL_WINDOW_METAL;
@@ -402,6 +472,16 @@ void Shell::handle( const SDL_Event& event ){
 	}
 	if ( event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST && event.window.windowID != SDL_GetWindowID( m_window ) ) {
 		return; // of the splash screen
+	}
+	switch ( event.type )
+	{
+	case SDL_EVENT_WINDOW_MOVED:
+	case SDL_EVENT_WINDOW_RESIZED:
+	case SDL_EVENT_WINDOW_MAXIMIZED:
+	case SDL_EVENT_WINDOW_RESTORED:
+	case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+	case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+		updatePlacement();
 	}
 	const float density = SDL_GetWindowPixelDensity( m_window );
 	ui::Event out;

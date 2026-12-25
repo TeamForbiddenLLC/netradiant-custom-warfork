@@ -1609,6 +1609,9 @@ protected:
 	bool usesReturn() const override {
 		return true;
 	}
+	bool startsWithField() const override {
+		return true;
+	}
 	void accept() override {
 		apply();
 		hide();

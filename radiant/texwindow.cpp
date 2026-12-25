@@ -1350,7 +1350,7 @@ class TagsList
 		mu_set_focus( &ui.mu(), 0 );
 	}
 	void keyboard( ui::Ui& ui ){
-		ui.claimKeyboard(); // typing is not for shortcuts
+		ui.claimKeyboard( ui::Ui::Claim::Text ); // typing is not for shortcuts
 		const int count = int( tags().size() );
 		if( count == 0 )
 			return;

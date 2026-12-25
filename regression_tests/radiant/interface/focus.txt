@@ -1,0 +1,45 @@
+# keys that are typed after a tool window was opened go to its first field, not to the map
+window 1200 800
+view XY 0 0 0 1.2
+command UnSelectSelection
+drag -200 100 -120 180
+save all.map
+command ArbitraryRotation
+key Backspace
+save same.map
+expect-file same.map 5 // brush
+type 45
+expect 45
+# Tab goes from field to field of the same window
+key Tab
+type 7
+key Tab
+key Tab
+type 8
+expect 7
+expect 8
+expect-not 45
+key Escape
+expect-not Arbitrary rotation
+command ArbitraryScale
+key Backspace
+save same2.map
+expect-file same2.map 5 // brush
+key Escape
+command FindReplaceTextures
+type somename
+expect somename
+key Escape
+command CSGTool
+key Ctrl+A
+type 33
+expect 33
+# shortcuts with Ctrl work meanwhile, those that could be text do not
+expect G:16
+key Ctrl+Shift+P
+wait 100
+expect Mapped Commands
+key Escape
+expect 33
+key 3
+expect G:16

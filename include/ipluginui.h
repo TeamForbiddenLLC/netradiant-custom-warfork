@@ -53,6 +53,10 @@ public:
 		return false;
 	}
 	virtual void accept(){}
+	/// \brief The first text field gets the keyboard when the window is shown.
+	virtual bool startsWithField() const {
+		return false;
+	}
 	/// \brief After it was shown or hidden.
 	virtual void shownChanged( bool shown ){}
 protected:

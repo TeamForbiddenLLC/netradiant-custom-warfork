@@ -55,6 +55,7 @@ class ToolWindow
 {
 	FloatingWindow m_window;
 	bool m_shown{};
+	bool m_focusField{};
 public:
 	std::string title;
 
@@ -94,6 +95,10 @@ protected:
 		return false;
 	}
 	virtual void accept(){}
+	/// \brief The first text field gets the keyboard when the window is shown. Else typed keys are shortcuts, which change the map.
+	virtual bool startsWithField() const {
+		return false;
+	}
 	/// \brief After show() and hide().
 	virtual void shownChanged(){}
 };

@@ -1529,6 +1529,9 @@ class CSGToolDialog final : public ToolWindow
 		ui::endRegion( ui );
 	}
 public:
+	bool startsWithField() const override {
+		return true;
+	}
 	CSGToolDialog() : ToolWindow( "!csgTool", "CSG Tool", { 300, 200, 500, 124 } ){
 	}
 }

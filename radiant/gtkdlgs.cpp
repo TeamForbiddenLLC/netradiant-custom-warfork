@@ -2121,9 +2121,9 @@ class TextEditor final : public ToolWindow
 			m_focusSearch = true;
 			ui.requestRedraw();
 		}
-		if( ui.keyPressed( { ui::KeyF1 + 2 } ) )
+		if( ui.keyPressed( { ui::KeyF1 + 2 } ) || ui.keyPressed( { 'G', ui::ModCtrl } ) )
 			search();
-		if( ui.keyPressed( { ui::KeyF1 + 2, ui::ModShift } ) )
+		if( ui.keyPressed( { ui::KeyF1 + 2, ui::ModShift } ) || ui.keyPressed( { 'G', ui::ModCtrl | ui::ModShift } ) )
 			search( true );
 	}
 	/// \param line place of the line with the cursor, up to the cursor

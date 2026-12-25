@@ -44,6 +44,9 @@ static bool g_bFindActive = true;
 class FindTextureDialog final : public ToolWindow
 {
 	void build( ui::Ui& ui, const ui::Rect& rect ) override;
+	bool startsWithField() const override {
+		return true;
+	}
 	void apply();
 	ui::Id m_editing{}; // field that has the keyboard
 public:

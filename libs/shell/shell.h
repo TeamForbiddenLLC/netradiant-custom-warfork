@@ -42,6 +42,17 @@ public:
 	void showSplash( const std::string& path );
 	/// \brief Icon of the window and the application: a PNG image in an .ico file. Call after init().
 	void setIcon( const std::string& path );
+	struct Placement
+	{
+		int x{}, y{}, width{}, height{}; ///< of the normal window, not of the maximized one. No place if the width is 0
+		bool maximized{}, fullscreen{};
+	};
+	/// \brief Call between init() and show(). A place that is on no screen any more is not used.
+	void setPlacement( const Placement& placement );
+	/// \brief The last one, also after shutdown().
+	const Placement& placement() const {
+		return m_placement;
+	}
 	/// \brief The window is hidden until this is called, or until something is drawn: run(), processEvents() or a dialog.
 	void show();
 	bool initialized() const {
@@ -146,6 +157,7 @@ private:
 	enum class FileDialog { Open, Save, Folder };
 
 	void handle( const SDL_Event& event );
+	void updatePlacement();
 	void step( bool wait );
 	void applyCursor();
 	void draw();
@@ -173,6 +185,7 @@ private:
 	bool m_drawing{};
 	bool m_visible{ true };
 	bool m_shown{};
+	Placement m_placement;
 	SDL_Window* m_splash{};
 	bool m_mouseCaptured{};
 	int m_captureX{}, m_captureY{};

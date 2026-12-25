@@ -186,6 +186,17 @@ GenericDialog::usesReturn() const
 }
 
 /**
+ * Typed keys go to the first number, not to the shortcuts of the editor.
+ *
+ * @return true.
+ */
+bool
+GenericDialog::startsWithField() const
+{
+   return true;
+}
+
+/**
  * Action of the OK button: run the Apply logic, and hide the window if that was
  * successful.
  */

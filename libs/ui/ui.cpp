@@ -297,7 +297,7 @@ void Ui::restoreInput( Input& input ){
 void Ui::pass( const std::function<void()>& build ){
 	m_building = true;
 	++m_pass;
-	m_keyboardClaimedBefore = std::exchange( m_keyboardClaimed, false );
+	m_keyboardClaimedBefore = std::exchange( m_keyboardClaimed, Claim::None );
 	m_tooltip.clear();
 	for ( Popup& popup : m_popups )
 		popup.container = nullptr;
@@ -367,7 +367,8 @@ void Ui::pass( const std::function<void()>& build ){
 
 	for ( Event& event : m_events )
 		if ( ( event.type == Event::KeyDown || event.type == Event::KeyUp ) && !event.consumed && onKey && modals == 0 ) {
-			if ( event.type == Event::KeyUp || !keyboardClaimed() ) {
+			const bool types = ( event.key.code < KeyF1 || event.key.code >= KeyF1 + 35 ) && ( event.key.mods & ( ModCtrl | ModAlt ) ) != ModCtrl; // Ctrl+Alt is AltGr on some systems
+			if ( event.type == Event::KeyUp || keyboardClaim() == Claim::None || ( keyboardClaim() == Claim::Text && !types ) ) {
 				event.consumed = onKey( event.key, event.type == Event::KeyDown );
 			}
 		}
@@ -379,6 +380,7 @@ void Ui::runModal( const std::function<bool()>& build ){
 	ASSERT_MESSAGE( !m_building, "Ui::runModal() called from a build function: use Ui::post()" );
 	ASSERT_MESSAGE( pump, "Ui::pump is not set" );
 	closePopups();
+	const Id edited = field.id != 0 && m_mu->focus == field.id ? field.id : 0;
 	mu_set_focus( m_mu.get(), 0 );
 	m_mu->mouse_down = 0;
 	Modal modal{ &build, true };
@@ -388,6 +390,7 @@ void Ui::runModal( const std::function<bool()>& build ){
 		pump();
 	std::erase( m_modals, &modal );
 	mu_set_focus( m_mu.get(), 0 );
+	field.focusRequest = edited; // typing goes on where it was, not to the shortcuts
 	m_redraw = true;
 }
 

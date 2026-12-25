@@ -937,6 +937,9 @@ uint32_t RIDrawDevice::maxTextureSize() const {
 	return m->ri().physicalAdapter.texture2DMaxDim;
 }
 
+void RIDrawDevice::setFontSize( int size ){
+	m->font->setSize( size );
+}
 int RIDrawDevice::fontHeight() const {
 	return m->font->height();
 }

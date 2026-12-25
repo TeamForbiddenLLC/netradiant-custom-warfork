@@ -149,7 +149,7 @@ std::string DirectoryTree::build( ui::Ui& ui, const char* name, const ui::Rect& 
 		}
 	}
 	if ( event.focused ) {
-		ui.claimKeyboard(); // typing is not for shortcuts
+		ui.claimKeyboard( ui::Ui::Claim::Text ); // typing is not for shortcuts
 		int target = m_typeAhead.find( ui, int( m_rows.size() ), m_selected, [this]( int i ){ return std::string_view( m_rows[i].node->text ); } );
 		if ( target >= 0 && !m_changed ) {
 			const Row& row = m_rows[target];

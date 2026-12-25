@@ -1505,13 +1505,16 @@ void MainFrame::Create(){
 	if ( FloatingGroupDialog() ) {
 		g_page_console = GroupDialog_addPage( "Console", m_console, RawStringExportCaller( "Console" ) );
 	}
-	if ( FloatingGroupDialog() || g_Layout_builtInGroupDialog.m_value ) {
+	if ( FloatingGroupDialog() ) {
 		g_page_textures = GroupDialog_addPage( "Textures", m_textures, TextureBrowserExportTitleCaller() );
 	}
 	g_page_models = GroupDialog_addPage( "Models", ModelBrowser_constructWindow(), RawStringExportCaller( "Models" ) );
 	g_page_prefabs = GroupDialog_addPage( "Prefabs", PrefabBrowser_constructWindow(), RawStringExportCaller( "Prefabs" ) );
 	g_page_layers = GroupDialog_addPage( "Layers", LayersBrowser_constructWindow(), RawStringExportCaller( "Layers" ) );
 	g_page_issues = GroupDialog_addPage( "Issues", IssueBrowser_constructWindow(), RawStringExportCaller( "Issues" ) );
+	if ( !FloatingGroupDialog() && g_Layout_builtInGroupDialog.m_value ) {
+		g_page_textures = GroupDialog_addPage( "Textures", m_textures, TextureBrowserExportTitleCaller() );
+	}
 
 	m_pCamWnd = NewCamWnd();
 	GlobalCamera_setCamWnd( *m_pCamWnd );
@@ -1523,7 +1526,7 @@ void MainFrame::Create(){
 		m_pYZWnd = new XYWnd();
 		m_pYZWnd->SetViewType( YZ );
 	}
-	if ( CurrentStyle() == eFloating ) {
+	if ( CurrentStyle() == eFloating || g_Layout_builtInGroupDialog.m_value ) {
 		GroupDialog_show();
 	}
 
@@ -1563,9 +1566,17 @@ void MainFrame::Create(){
 		}
 		shell::globalShell().ui().post( [key, down]{
 			if ( !GlobalPressedKeys_key( key, down ) && down && !shell::globalShell().mouseDown() ) { // no shortcuts while mouse buttons are pressed
-				if ( !GlobalShortcuts_activate( key ) && key.mods == ui::ModAlt && g_pParentWnd != nullptr ) {
+				if ( GlobalShortcuts_activate( key ) || g_pParentWnd == nullptr ) {
+					return;
+				}
+				if ( key.mods == ui::ModAlt ) {
 					g_pParentWnd->openMenu( key.code );
 				}
+#if defined( __APPLE__ )
+				else if ( key == ui::Key{ ',', ui::ModCtrl } ) { // usual there
+					PreferencesDialog_showDialog();
+				}
+#endif
 			}
 		} );
 		return true;
@@ -1646,7 +1657,7 @@ void MainFrame::BuildViews( ui::Ui& ui, const ViewArea& area ){
 	// the ratios belong to the columns, so mirror the layout only when placing them
 	const bool mirrored = CurrentStyle() == eRegularLeft;
 
-	if ( group && !g_maximized ) {
+	if ( group && !g_maximized && GroupDialog_isShown() ) {
 		const ui::Split split = ui::splitter( ui, "!group", rect, true, g_groupSplit );
 		GroupDialog_build( ui, split.second );
 		rect = split.first;
@@ -1837,6 +1848,22 @@ void FocusAllViews(){
 #include "preferencesystem.h"
 #include "stringio.h"
 
+static void MainWindow_importString( const char* string ){
+	shell::Shell::Placement place;
+	int maximized, fullscreen;
+	if ( sscanf( string, "%d %d %d %d %d %d", &place.x, &place.y, &place.width, &place.height, &maximized, &fullscreen ) == 6 ) {
+		place.maximized = maximized;
+		place.fullscreen = fullscreen;
+		shell::globalShell().setPlacement( place );
+	}
+}
+static void MainWindow_exportString( const StringImportCallback& importer ){
+	const shell::Shell::Placement& place = shell::globalShell().placement();
+	char text[100];
+	snprintf( text, sizeof( text ), "%d %d %d %d %d %d", place.x, place.y, place.width, place.height, place.maximized, place.fullscreen );
+	importer( text );
+}
+
 void MainFrame_Construct(){
 	GlobalCommands_insert( "OpenManual", makeCallbackF( OpenHelpURL ), Accelerator( "F1" ) );
 
@@ -1876,6 +1903,8 @@ void MainFrame_Construct(){
 	XYShow_registerCommands();
 
 	FloatingWindow::registerPreferences();
+	shell::globalShell().setPlacement( { .maximized = true } ); // at the first start
+	GlobalPreferenceSystem().registerPreference( "MainWindow", makeCallbackF( MainWindow_importString ), makeCallbackF( MainWindow_exportString ) );
 	for ( const auto& [ name, ratio ] : { std::pair( "SplitColumns", &g_hSplit ), std::pair( "SplitLeft", &g_vSplit ), std::pair( "SplitRight", &g_vSplit2 ), std::pair( "SplitGroupDialog", &g_groupSplit ) } )
 		GlobalPreferenceSystem().registerPreference( name, FloatImportStringCaller( *ratio ), FloatExportStringCaller( *ratio ) );
 	GlobalPreferenceSystem().registerPreference( "QE4StyleWindows", makeIntStringImportCallback( LatchedAssignCaller( g_Layout_viewStyle ) ), IntExportStringCaller( g_Layout_viewStyle.m_latched ) );

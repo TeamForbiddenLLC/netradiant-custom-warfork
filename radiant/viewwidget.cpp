@@ -1,5 +1,7 @@
 #include "viewwidget.h"
 
+#include "theme.h"
+
 #include "gtkutil/accelerator.h"
 #include "gtkutil/cursor.h"
 #include "mainframe.h"
@@ -228,7 +230,10 @@ void ViewWidget::render( RICmd& cmd ){
 	}
 }
 
+static void updateFont();
+
 void ViewWidget::renderAll( RICmd& cmd ){
+	updateFont();
 	if ( ScreenUpdates_Enabled() ) { // the scene is incomplete otherwise
 		for ( ViewWidget* view : g_views )
 			if ( view->m_builtFrame == g_frame && view->m_view && ( view->m_paint || view->m_overlay ) ) {
@@ -300,10 +305,22 @@ typedef SingletonModule<DrawAPI> DrawRIModule;
 typedef Static<DrawRIModule> StaticDrawModule;
 StaticRegisterModule staticRegisterDraw( StaticDrawModule::instance() );
 
+static int s_fontSize;
+static int fontSize(){
+	return int( ( 11 + g_GuiFontOffset ) * shell::globalShell().scale() + .5f );
+}
+/// \brief Follows the preference and the scale of the display.
+static void updateFont(){
+	if ( const int size = fontSize(); std::exchange( s_fontSize, size ) != size ) {
+		g_drawDevice.setFontSize( size );
+		UpdateAllWindows();
+	}
+}
+
 bool Draw_init(){
 	shell::Shell& shell = shell::globalShell();
 	const std::string path = AppPath_get();
-	return g_drawDevice.init( shell.device(), path + "shaders/", path + "fonts/Roboto-Medium.ttf", int( 11 * shell.scale() + .5f ) );
+	return g_drawDevice.init( shell.device(), path + "shaders/", path + "fonts/Roboto-Medium.ttf", s_fontSize = fontSize() );
 }
 
 void Draw_shutdown(){

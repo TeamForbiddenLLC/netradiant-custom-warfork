@@ -199,6 +199,14 @@ bool TextEdit::key( Key key, const Clipboard& clipboard, int pageLines ){
 	// macOS moves by words with Option; Control does this elsewhere
 	const bool word = key.mods & ( ModCtrl | ModAlt );
 	const int lineIndex = lineAt( m_cursor );
+#if defined( __APPLE__ )
+	if ( ctrl && !( key.mods & ModAlt ) && ( key.code == KeyLeft || key.code == KeyRight || ( m_multiline && ( key.code == KeyUp || key.code == KeyDown ) ) ) ) {
+		const bool all = key.code == KeyUp || key.code == KeyDown;
+		const bool back = key.code == KeyLeft || key.code == KeyUp;
+		setCursor( all ? ( back ? 0 : m_text.size() ) : m_lines[lineIndex] + ( back ? 0 : line( lineIndex ).size() ), shift );
+		return true;
+	}
+#endif
 	const auto remove = [this]( size_t to ){
 		if ( hasSelection() ) {
 			replace( selectionBegin(), selectionEnd(), {} );

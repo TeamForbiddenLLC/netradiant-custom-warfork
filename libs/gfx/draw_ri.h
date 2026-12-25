@@ -30,6 +30,8 @@ public:
 	void setFilter( TextureId texture, Filter filter, bool anisotropic ) override;
 	uint32_t maxTextureSize() const override;
 
+	/// \param size line height in pixels. Must not be called while something is drawn
+	void setFontSize( int size );
 	int fontHeight() const override;
 	int fontAscent() const override;
 	int fontDescent() const override;

@@ -199,12 +199,18 @@ public:
 	Id id( std::string_view name ){
 		return mu_get_id( m_mu.get(), name.data(), int( name.size() ) );
 	}
-	/// \brief A widget has to call this while it uses the keyboard for text, so that shortcuts are not triggered.
-	void claimKeyboard(){
-		m_keyboardClaimed = true;
+	enum class Claim : uint8_t
+	{
+		None,
+		Text, ///< keys that can type something. Ctrl with a key and the function keys still trigger shortcuts, if the widget has not consumed them
+		All,
+	};
+	/// \brief A widget has to call this while it uses the keyboard, so that shortcuts are not triggered.
+	void claimKeyboard( Claim claim = Claim::All ){
+		m_keyboardClaimed = std::max( m_keyboardClaimed, claim );
 	}
 	bool keyboardClaimed() const {
-		return m_keyboardClaimed || m_keyboardClaimedBefore;
+		return keyboardClaim() != Claim::None;
 	}
 	/// \brief A key was pressed after the mouse was moved or clicked.
 	bool keyboardUsedLast() const {
@@ -337,7 +343,10 @@ private:
 	uint8_t m_modifiers{};
 	int m_clicks{};
 	int m_pass{};
-	bool m_keyboardClaimed{}, m_keyboardClaimedBefore{};
+	Claim m_keyboardClaimed{}, m_keyboardClaimedBefore{};
+	Claim keyboardClaim() const {
+		return std::max( m_keyboardClaimed, m_keyboardClaimedBefore );
+	}
 
 	std::vector<std::function<void()>> m_posted;
 	struct Modal

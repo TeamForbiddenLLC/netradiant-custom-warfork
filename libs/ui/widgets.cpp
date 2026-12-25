@@ -315,7 +315,7 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 	if ( field.id == id ) {
 		TextEdit& edit = field.edit;
 		field.previous = previous;
-		ui.claimKeyboard();
+		ui.claimKeyboard( Ui::Claim::Text );
 		if ( edit.text() != value ) {
 			edit.reset( value );
 			edit.setCursor( value.size() );
@@ -466,6 +466,9 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 	}
 	if ( !text.empty() ) {
 		ui.drawTextAt( font, text, x, y, theme.text );
+		if ( ui.onShown ) {
+			ui.onShown( text, inner );
+		}
 	}
 	ui.drawRect( { x + cursor, y, std::max( 1, ui.px( 1 ) ), font.height() }, theme.text );
 	mu_pop_clip_rect( &mu );
@@ -1037,7 +1040,7 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 
 	mu_update_control( &mu, id, body, MU_OPT_HOLDFOCUS );
 	if ( mu.focus == id ) {
-		ui.claimKeyboard();
+		ui.claimKeyboard( Ui::Claim::Text );
 		const int line = std::clamp( ( ui.mouseY() - content.y ) / lineHeight, 0, edit.lineCount() - 1 );
 		const size_t at = edit.lineStart( line ) + font.indexAt( edit.line( line ), ui.mouseX() - textX );
 		if ( ui.pressed( id ) ) {

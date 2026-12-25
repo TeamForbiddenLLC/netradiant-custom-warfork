@@ -190,6 +190,10 @@ ToolWindow::~ToolWindow(){
 
 void ToolWindow::show(){
 	m_shown = true;
+	m_focusField = startsWithField();
+	if ( m_focusField ) {
+		shell::globalShell().ui().field.id = 0; // it may still have the text of the last time
+	}
 	m_window.raise();
 	shell::globalShell().ui().requestRedraw();
 	shownChanged();
@@ -225,7 +229,15 @@ void ToolWindow::buildAll( ui::Ui& ui ){
 				}
 			}
 		}
-		if ( !window->m_window.build( ui, window->title.c_str(), [&]( const ui::Rect& rect ){ window->build( ui, rect ); } ) ) {
+		// the request must not reach fields of other windows. Tab in the last field sets it, and goes to the first one of the same window
+		const bool requested = std::exchange( window->m_focusField, false );
+		const bool other = std::exchange( ui.field.focusNext, requested );
+		const bool open = window->m_window.build( ui, window->title.c_str(), [&]( const ui::Rect& rect ){ window->build( ui, rect ); } );
+		if ( std::exchange( ui.field.focusNext, other ) && !requested ) {
+			window->m_focusField = true;
+			ui.requestRedraw();
+		}
+		if ( !open ) {
 			ui.post( [window]{ window->close(); } );
 		}
 	}

@@ -414,6 +414,7 @@ public:
 				g_texture_globals.m_bS3CompressionSupported = true;
 			}
 
+			// the preference is kept for systems that support it
 			switch ( g_texture_globals.compression )
 			{
 			case gfx::Compression::None:
@@ -421,7 +422,6 @@ public:
 			case gfx::Compression::Generic:
 				if ( !g_texture_globals.m_bOpenGLCompressionSupported ) {
 					globalOutputStream() << "OpenGL extension GL_ARB_texture_compression not supported by current graphics drivers\n";
-					g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
 					g_texture_globals.compression = gfx::Compression::None;
 				}
 				break;
@@ -431,12 +431,10 @@ public:
 				if ( !g_texture_globals.m_bS3CompressionSupported ) {
 					globalOutputStream() << "OpenGL extension GL_EXT_texture_compression_s3tc not supported by current graphics drivers\n";
 					if ( g_texture_globals.m_bOpenGLCompressionSupported ) {
-						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_RGBA;
 						g_texture_globals.compression = gfx::Compression::Generic;
 					}
 					else
 					{
-						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
 						g_texture_globals.compression = gfx::Compression::None;
 					}
 				}

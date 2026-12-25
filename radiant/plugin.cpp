@@ -149,6 +149,9 @@ protected:
 	void accept() override {
 		m_content.accept();
 	}
+	bool startsWithField() const override {
+		return m_content.startsWithField();
+	}
 	void shownChanged() override {
 		m_content.shownChanged( shown() );
 	}
