@@ -65,7 +65,9 @@ mouse up 1186 600
 grab shared main
 expect-at 1186 28 !moveFilter
 expect-at 1186 767 :down
-press :down
+# the arrow below is the one of the plugins
+mouse down 1186 711
+mouse up 1186 711
 expect Transform (Q)
 key Escape
 # before them

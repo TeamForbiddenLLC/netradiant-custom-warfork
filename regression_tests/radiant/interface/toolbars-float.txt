@@ -7,7 +7,7 @@ mouse up 700 200
 expect-not !mark
 expect-at 700 200 !moveFilter
 # what it has left is free
-expect-at 1186 616 !movePlugin
+expect-at 1186 57 !movePlugin
 grab float main
 # its buttons work, and it doesn't take the keyboard
 press f-world.png
