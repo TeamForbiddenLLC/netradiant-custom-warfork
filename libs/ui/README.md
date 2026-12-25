@@ -17,4 +17,4 @@ Rules for build functions:
 - Pass actions that open modal dialogs or rebuild large parts of the program to `Ui::post()`.
 - Strings that identify widgets have to be unique in their region.
 
-`extern/`: stb_truetype and stb_image_write (public domain), nanosvg (zlib license).
+`extern/`: stb_truetype, stb_image_write and stb_dxt (public domain; the latter for libs/gfx), nanosvg (zlib license).

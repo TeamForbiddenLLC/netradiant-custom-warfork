@@ -947,6 +947,8 @@ int EnumerateRIAdapters(struct RIPhysicalAdapter *adapters,
         physicalAdapter->isDynamicDepthBiasSupported = true;
         physicalAdapter->isViewportOriginBottomLeftSupported = true;
         physicalAdapter->isRegionResolveSupported = true;
+        physicalAdapter->isTextureCompressionBCSupported =
+            features.features.textureCompressionBC;
 
         physicalAdapter->isShaderNativeI16Supported =
             features.features.shaderInt16;

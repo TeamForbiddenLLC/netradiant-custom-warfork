@@ -325,8 +325,8 @@ enum class Filter : uint8_t
 enum class Compression : uint8_t
 {
 	None,
-	Generic, // chosen by the driver
-	DXT1,
+	Generic, // DXT1 for opaque images, else DXT5
+	DXT1, // alpha is 0 or 1
 	DXT3,
 	DXT5,
 };
@@ -341,7 +341,7 @@ struct TextureDesc
 	Filter filter = Filter::Linear;
 	bool anisotropic = false;
 	bool clamp = false; // to edge; false: repeat
-	Compression compression = Compression::None; // a hint; has to be supported, see DrawDevice::supportsCompression()
+	Compression compression = Compression::None; // a hint: ignored if it is not supported, see DrawDevice::supportsCompression()
 };
 
 /// \brief Textures and fonts, which are shared by all contexts.

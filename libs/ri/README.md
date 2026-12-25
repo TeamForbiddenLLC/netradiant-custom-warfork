@@ -12,6 +12,7 @@ Render interface: a thin layer over Metal (macOS) and Vulkan (Linux, Windows).
 - The `hpl` namespace is removed.
 - `RIProgram.cpp`: `fmt` replaced with `std::string` in one debug message.
 - `RIGpuProfiler.cpp`: the Tracy include is only used with `TRACY_ENABLE`.
+- `RIPhysicalAdapter::isTextureCompressionBCSupported` is new (Metal and Vulkan).
 
 ## Not built
 
