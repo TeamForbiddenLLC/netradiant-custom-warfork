@@ -414,14 +414,14 @@ public:
 				g_texture_globals.m_bS3CompressionSupported = true;
 			}
 
-			// the preference is kept for systems that support it
 			switch ( g_texture_globals.compression )
 			{
 			case gfx::Compression::None:
 				break;
 			case gfx::Compression::Generic:
 				if ( !g_texture_globals.m_bOpenGLCompressionSupported ) {
-					globalOutputStream() << "OpenGL extension GL_ARB_texture_compression not supported by current graphics drivers\n";
+					globalOutputStream() << "Texture compression is not supported by the graphics device\n";
+					g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
 					g_texture_globals.compression = gfx::Compression::None;
 				}
 				break;
@@ -429,12 +429,14 @@ public:
 			case gfx::Compression::DXT3:
 			case gfx::Compression::DXT5:
 				if ( !g_texture_globals.m_bS3CompressionSupported ) {
-					globalOutputStream() << "OpenGL extension GL_EXT_texture_compression_s3tc not supported by current graphics drivers\n";
+					globalOutputStream() << "S3TC texture compression is not supported by the graphics device\n";
 					if ( g_texture_globals.m_bOpenGLCompressionSupported ) {
+						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_RGBA;
 						g_texture_globals.compression = gfx::Compression::Generic;
 					}
 					else
 					{
+						g_texture_globals.m_nTextureCompressionFormat = TEXTURECOMPRESSION_NONE;
 						g_texture_globals.compression = gfx::Compression::None;
 					}
 				}
@@ -678,7 +680,28 @@ void Textures_constructPreferences( PreferencesPage& page ){
 		    IntExportCallback( TextureModeExportCaller( g_texture_mode ) )
 		);
 	}
-
+	{
+		// the dialog is built when it is shown, which is after the first Textures_Realise()
+		const char* compression_none[] = { "None" };
+		const char* compression_opengl[] = { "None", "OpenGL ARB" };
+		const char* compression_s3tc[] = { "None", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
+		const char* compression_opengl_s3tc[] = { "None", "OpenGL ARB", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
+		const StringArrayRange compression(
+		    ( g_texture_globals.m_bOpenGLCompressionSupported )
+		    ? ( g_texture_globals.m_bS3CompressionSupported )
+		      ? StringArrayRange( compression_opengl_s3tc )
+		      : StringArrayRange( compression_opengl )
+		    : ( g_texture_globals.m_bS3CompressionSupported )
+		      ? StringArrayRange( compression_s3tc )
+		      : StringArrayRange( compression_none )
+		);
+		page.appendCombo(
+		    "Hardware Texture Compression",
+		    compression,
+		    TextureCompressionImportCaller( g_texture_globals.m_nTextureCompressionFormat ),
+		    IntExportCaller( reinterpret_cast<int&>( g_texture_globals.m_nTextureCompressionFormat ) )
+		);
+	}
 	page.appendCheckBox( "", "Anisotropy",
 	                     FreeCaller<void(bool), Textures_SetAnisotropy>(),
 	                     BoolExportCaller( g_TextureAnisotropy ) );

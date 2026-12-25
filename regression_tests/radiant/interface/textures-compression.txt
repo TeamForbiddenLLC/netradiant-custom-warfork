@@ -1,0 +1,36 @@
+# compression of textures: the textures are loaded again and look nearly the same.
+# needs WARFORK_DATA
+window 1200 800
+press double textures/blx_grey/blx_grey_wall_2b
+grab none main
+command Preferences
+press Textures
+expect Hardware Texture Compression
+expect-not S3TC DXT1
+press #1 None
+expect OpenGL ARB
+expect S3TC DXT1
+expect S3TC DXT3
+expect S3TC DXT5
+grab list main
+press S3TC DXT1
+press OK
+grab dxt1 main
+command Preferences
+expect S3TC DXT1
+press S3TC DXT1
+press S3TC DXT3
+press OK
+grab dxt3 main
+command Preferences
+expect S3TC DXT3
+press S3TC DXT3
+press S3TC DXT5
+press OK
+grab dxt5 main
+command Preferences
+expect S3TC DXT5
+press S3TC DXT5
+press OpenGL ARB
+press OK
+grab generic main
