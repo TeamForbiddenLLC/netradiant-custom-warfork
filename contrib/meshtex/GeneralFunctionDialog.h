@@ -72,24 +72,42 @@ public: // public methods
    ~GeneralFunctionDialog();
    bool Apply() override;
 
+private: // private methods
+
+   void BuildWidgets(DialogWidgets& widgets,
+                     ui::Rect area) override;
+
 private: // private member vars
 
-   QRadioButton *surface;
+   /**
+    * true for surface values, false for control values.
+    */
+   bool _surfaceValues;
 
-   QCheckBox *s_apply;
-   QDoubleSpinBox *s_oldval, *s_rowdist, *s_coldist, *s_rownum, *s_colnum, *s_constant;
-   QCheckBox *t_apply;
-   QDoubleSpinBox *t_oldval, *t_rowdist, *t_coldist, *t_rownum, *t_colnum, *t_constant;
+   /**
+    * true if the texture axis is affected.
+    */
+   bool _sApply, _tApply;
 
-   QSpinBox *col_num_align;
-   QGroupBox *row_ref;
-   QSpinBox *row_num_ref;
-   QCheckBox *row_ref_total;
+   /**
+    * Factors of the equations.
+    */
+   MeshEntity::GeneralFunctionFactors _sFactors, _tFactors;
 
-   QSpinBox *row_num_align;
-   QGroupBox *col_ref;
-   QSpinBox *col_num_ref;
-   QCheckBox *col_ref_total;
+   /**
+    * Zero-point row and column.
+    */
+   MeshEntity::SliceDesignation _alignRow, _alignCol;
+
+   /**
+    * true if there is a reference row or column.
+    */
+   bool _useRefRow, _useRefCol;
+
+   /**
+    * Reference row and column.
+    */
+   MeshEntity::RefSliceDescriptor _refRow, _refCol;
 
    /**
     * Action-less mesh visitor used purely to count the number of selected mesh

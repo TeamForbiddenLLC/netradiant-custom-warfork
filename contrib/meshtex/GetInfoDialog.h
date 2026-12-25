@@ -71,11 +71,27 @@ public: // public methods
    ~GetInfoDialog();
    bool Apply() override;
 
+private: // private methods
+
+   void BuildWidgets(DialogWidgets& widgets,
+                     ui::Rect area) override;
+
 private: // private member vars
 
-   QSpinBox *s_ref_row;
-   QSpinBox *t_ref_col;
-   QCheckBox *check_transfer;
+   /**
+    * true if there is a reference row or column.
+    */
+   bool _useRefRow, _useRefCol;
+
+   /**
+    * Number of the reference row or column.
+    */
+   int _refRow, _refCol;
+
+   /**
+    * true if the scale is passed to the Set S/T Scale dialog.
+    */
+   bool _transfer;
 
    /**
     * Handle on the Set S/T Scale dialog.
