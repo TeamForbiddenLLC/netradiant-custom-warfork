@@ -37,7 +37,7 @@
 ///   answer-box BUTTON                 the next message box is answered with this button instead of the one that changes the least.
 ///                                     The text of message boxes is in log.txt
 ///   save PATH                         writes the map
-///   expect-file PATH COUNT TEXT       fails unless the file has this many lines that contain TEXT
+///   expect-file PATH COUNT TEXT       fails unless the file has this many lines that contain TEXT within 5 seconds
 /// Paths are relative to the directory of the script's output, which is the environment variable RADIANT_SCRIPT_OUTPUT.
 
 #include "script.h"
@@ -557,13 +557,19 @@ bool run( const std::string& line ){
 		in >> word >> count >> std::ws;
 		std::string text;
 		std::getline( in, text );
-		std::ifstream file( outputPath( word ) );
-		int found = 0;
-		for ( std::string line; std::getline( file, line ); )
-			found += line.find( text ) != std::string::npos;
-		if ( !file.eof() || found != count ) {
-			fprintf( stderr, "script: %s has %d lines with '%s'\n", word.c_str(), found, text.c_str() );
-			return false;
+		for ( const double end = seconds() + 5; ; processEvents( 50 ) ) // another program may still write it
+		{
+			std::ifstream file( outputPath( word ) );
+			int found = 0;
+			for ( std::string line; std::getline( file, line ); )
+				found += line.find( text ) != std::string::npos;
+			if ( file.eof() && found == count ) {
+				break;
+			}
+			if ( seconds() > end ) {
+				fprintf( stderr, "script: %s has %d lines with '%s'\n", word.c_str(), found, text.c_str() );
+				return false;
+			}
 		}
 		return true;
 	}
