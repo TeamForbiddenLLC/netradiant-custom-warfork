@@ -214,11 +214,11 @@ static void load_colors_theme( const char *filepath ){
 
 void create_colours_menu( Menu *menu ){
 	menu = menu->addMenu( "Theming" );
-
+	menu->tearOff = true;
 
 	{
 		Menu* submenu = menu->addMenu( "Viewports Theme" );
-
+		submenu->tearOff = true;
 
 		const auto path = StringStream( AppPath_get(), "themes/_colors/" );
 

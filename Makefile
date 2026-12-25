@@ -1004,6 +1004,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/commands.o \
 	radiant/console.o \
 	radiant/csg.o \
+	radiant/detachedmenu.o \
 	radiant/dialog.o \
 	radiant/eclass_def.o \
 	radiant/eclass_doom3.o \
@@ -1076,6 +1077,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/texturetools.o \
 	radiant/texwindow.o \
 	radiant/theme.o \
+	radiant/toolbars.o \
 	radiant/tools.o \
 	radiant/treemodel.o \
 	radiant/undo.o \
@@ -1406,13 +1408,6 @@ $(INSTALLDIR)/plugins/meshtex.$(DLL): \
 	contrib/meshtex/RefCounted.o \
 	contrib/meshtex/SetScaleDialog.o \
 	libui.$(A) \
-
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) -Ilibs -Iinclude
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): \
-	contrib/bkgrnd2d/bkgrnd2d.o \
-	contrib/bkgrnd2d/dialog.o \
-	contrib/bkgrnd2d/plugin.o \
 
 $(INSTALLDIR)/h2data.$(EXE): LIBS_EXTRA := $(LIBS_XML)
 $(INSTALLDIR)/h2data.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_XML) -Wno-format-overflow \

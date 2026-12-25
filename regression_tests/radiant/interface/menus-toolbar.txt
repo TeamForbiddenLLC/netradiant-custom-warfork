@@ -1,4 +1,4 @@
-window 1200 800
+window 1200 900
 # the menu of the toolbars stays open while buttons are hidden and shown
 expect select_mousescale.png
 press right select_mousescale.png
@@ -32,5 +32,5 @@ grab rest main
 press Scale
 expect-not Transform (Q)
 key F12
-window 1200 800
+window 1200 900
 grab scale main

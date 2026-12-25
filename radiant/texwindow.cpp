@@ -34,6 +34,7 @@
 #include "iarchive.h"
 #include "moduleobserver.h"
 
+#include <filesystem>
 #include <set>
 #include <vector>
 
@@ -1153,6 +1154,7 @@ void TreeView_onRowActivated( std::string dirName ){
 
 static std::unique_ptr<Menu> TextureBrowser_constructViewMenu(){
 	auto view = std::make_unique<Menu>( "View" );
+	view->tearOff = true;
 	Menu* menu = view.get();
 
 	create_check_menu_item_with_mnemonic( menu, "Hide Unused", "ShowInUse" );
@@ -1191,10 +1193,45 @@ static std::unique_ptr<Menu> TextureBrowser_constructViewMenu(){
 
 #include "xml/xmltextags.h"
 XmlTagBuilder TagBuilder;
+static bool g_tagsChanged; ///< since the tag file was loaded
 
+/// \brief Tells whether somebody has written the tag file. ShaderPlug does that.
+struct TagFileState
+{
+	std::filesystem::file_time_type time{};
+	std::uintmax_t size{};
+	bool operator==( const TagFileState& ) const = default;
+
+	static TagFileState get(){
+		const auto path = StringStream( LocalRcPath_get(), SHADERTAG_FILE );
+		std::error_code error;
+		TagFileState state;
+		state.time = std::filesystem::last_write_time( path.c_str(), error );
+		if ( error ) { // there is no file
+			return {};
+		}
+		state.size = std::filesystem::file_size( path.c_str(), error );
+		return state;
+	}
+};
+static TagFileState g_tagFileLoaded;
+
+static void TextureBrowser_saveTags(){
+	if ( !g_tagsChanged ) {
+		return;
+	}
+	if ( TagFileState::get() != g_tagFileLoaded ) {
+		globalWarningStream() << "The tag file was changed by a plugin or another program. Changes of tags in this session are not saved.\n";
+		return;
+	}
+	if ( !TagBuilder.SaveXmlDoc() ) {
+		globalErrorStream() << "Failed to save the tag file.\n";
+	}
+}
 
 static std::unique_ptr<Menu> TextureBrowser_constructTagsMenu(){
 	auto tags = std::make_unique<Menu>( "Tags" );
+	tags->tearOff = true;
 	Menu* menu = tags.get();
 
 	create_menu_item_with_mnemonic( menu, "Add tag", "TagAdd" );
@@ -1229,6 +1266,7 @@ void TextureBrowser_tagsSetCheckboxesForShader( const char *shader ){
 }
 
 void TextureBrowser_tagAssignmentChanged( const char* tag, bool assigned ){
+	g_tagsChanged = true;
 	if( assigned ){
 		if ( !TagBuilder.CheckShaderTag( g_TexBro.m_shader.c_str() ) ) {
 			// create a custom shader/texture entry
@@ -1274,6 +1312,7 @@ void TextureBrowser_tagNameChanged( const std::string& oldName, const std::strin
 			message_box( "New tag name is already taken :0", newName.c_str(), EMessageBoxType::Error );
 		}
 		else{
+			g_tagsChanged = true;
 			TagBuilder.RenameShaderTag( oldName.c_str(), newName.c_str() );
 
 			g_TexBro.m_all_tags.erase( oldName.c_str() );
@@ -1528,6 +1567,8 @@ void TextureBrowser_showUntagged(){
 void TextureBrowser_checkTagFile(){
 	const auto rc_filename = StringStream( LocalRcPath_get(), SHADERTAG_FILE );
 	const auto default_filename = StringStream( g_pGameDescription->mGameToolsPath, SHADERTAG_FILE );
+	g_tagsChanged = false;
+	g_tagFileLoaded = TagFileState::get();
 
 	if ( file_exists( rc_filename ) && TagBuilder.OpenXmlDoc( rc_filename ) )
 	{
@@ -1572,6 +1613,7 @@ void TextureBrowser_deleteTag(){
 		if ( eIDYES == message_box( "Are you sure you want to delete the selected tags?", "Delete Tag", EMessageBoxType::Question ) ) {
 			for( const std::string& tag : selected ){
 				std::erase_if( g_TexBro.m_tagsList, [&]( const TagItem& item ){ return item.name == tag; } );
+				g_tagsChanged = true;
 				TagBuilder.DeleteTag( tag.c_str() );
 				g_TexBro.m_all_tags.erase( tag.c_str() );
 			}
@@ -1586,6 +1628,7 @@ void TextureBrowser_copyTag(){
 
 void TextureBrowser_pasteTag(){
 	const CopiedString shader = g_TexBro.m_shader;
+	g_tagsChanged = true;
 
 	if ( !TagBuilder.CheckShaderTag( shader.c_str() ) ) {
 		IShader* ishader = QERApp_Shader_ForName( shader.c_str() );
@@ -2192,7 +2235,7 @@ void TextureBrowser_Construct(){
 
 }
 void TextureBrowser_Destroy(){
-	TagBuilder.SaveXmlDoc();
+	TextureBrowser_saveTags();
 
 	GlobalShaderSystem().detach( g_ShadersObserver );
 

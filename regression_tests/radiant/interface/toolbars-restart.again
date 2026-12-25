@@ -1,0 +1,7 @@
+window 1200 800
+expect-at 200 762 !moveMain
+expect-at 700 200 !moveFilter
+grab restarted main
+expect-at 14 29 !movePlugin
+press double !moveFilter
+expect-at 1190 29 !moveFilter

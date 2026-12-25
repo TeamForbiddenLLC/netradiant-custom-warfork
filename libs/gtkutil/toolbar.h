@@ -38,5 +38,7 @@ Action* toolbar_append_button( ToolBar* toolbar, const char* description, const 
 
 /// \brief Thickness of a toolbar in pixels.
 int ToolBar_size( ui::Ui& ui );
+/// \brief Length in pixels that shows all buttons.
+int ToolBar_length( ui::Ui& ui, const ToolBar& toolbar );
 /// \return true if the free area or a button was clicked with the right mouse button
 bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rect& rect, bool vertical = false );

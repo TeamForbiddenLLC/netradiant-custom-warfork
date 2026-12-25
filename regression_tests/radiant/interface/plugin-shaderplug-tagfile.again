@@ -1,0 +1,9 @@
+# after the restart. The default file has tags, the one of ShaderPlug has none
+window 1600 1000
+expect-file log.txt 1 Changes of tags in this session are not saved.
+expect-file again.txt 1 Loaded tag file
+expect-not Tags
+press texbro_view.png
+press Tags GUI
+press Tags
+expect-not light

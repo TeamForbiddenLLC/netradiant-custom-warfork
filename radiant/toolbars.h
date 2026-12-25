@@ -1,5 +1,6 @@
 /*
-   Copyright (C) 2003 Reed Mideke.
+   Copyright (C) 2001-2006, William Joseph.
+   All Rights Reserved.
 
    This file is part of GtkRadiant.
 
@@ -17,19 +18,18 @@
    along with GtkRadiant; if not, write to the Free Software
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
+#pragma once
 
-//
-// bkgrnd2d Plugin dialog box
-//
-// Code by reyalP aka Reed Mideke
-//
-//
+/// \file
+/// \brief Places of the toolbars of the main window. They can be dragged by their handle to each side and out of the bars.
 
-#ifndef _BKGRND2D_DIALOG_H_
-#define _BKGRND2D_DIALOG_H_
+#include "ui/ui.h"
 
-void InitBackgroundDialog();
-void ShowBackgroundDialog();
-void ShowBackgroundDialogPG( int page );
-
-#endif // _BKGRND2D_DIALOG_H_
+/// \brief Builds the toolbars at the sides of \p area and leaves the rest of it.
+/// \return true if they were clicked with the right mouse button
+bool ToolBars_build( ui::Ui& ui, ui::Rect& area );
+/// \brief Builds what is in front of the rest: floating toolbars, and where a dragged one will land.
+/// \return the same as ToolBars_build()
+bool ToolBars_buildFloating( ui::Ui& ui );
+void ToolBars_resetPlaces();
+void ToolBars_registerPreferences();

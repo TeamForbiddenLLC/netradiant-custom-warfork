@@ -25,9 +25,11 @@
 ///   press [double] [beside|above] [left|middle|right] [ctrl] [shift] [alt] [#N] TEXT
 ///                                     mouse button on the last shown text or icon that is TEXT, or contains it. #N: on the Nth that is TEXT;
 ///                                     'beside' is right of it, for example the field of a label; 'above' is for fields without one
+///   mouse move|down|up X Y|TEXT [BUTTON]       one event at a time, at a place in units of the interface or on the text or icon, which has no spaces
 ///   type TEXT
 ///   expect TEXT                       fails unless this is shown
 ///   expect-not TEXT
+///   expect-at X Y TEXT                fails unless the last text or icon that is TEXT covers this place
 ///   wait MILLISECONDS
 ///   close TITLE                       closes a tool window or the dialog
 ///   grab NAME [AREA]                  writes NAME.png: 'main' (default), 'camera' or 'xy'. Else fails unless AREA is shown
@@ -428,6 +430,46 @@ bool run( const std::string& line ){
 			}
 		processEvents( 0 );
 		return true;
+	}
+	if ( word == "mouse" ) {
+		std::string x;
+		int y;
+		in >> word >> x;
+		ui::Event event;
+		event.type = word == "down" ? ui::Event::MouseDown : word == "up" ? ui::Event::MouseUp : ui::Event::MouseMove;
+		if ( isdigit( static_cast<unsigned char>( x[0] ) ) ) {
+			in >> y;
+			event.x = shell().ui().px( atoi( x.c_str() ) );
+			event.y = shell().ui().px( y );
+		}
+		else if ( const Shown* shown = findShown( x ) ) {
+			event.x = shown->rect.x + shown->rect.w / 2;
+			event.y = shown->rect.y + shown->rect.h / 2;
+		}
+		else{
+			return false;
+		}
+		if ( in.fail() ) {
+			return false;
+		}
+		readButton( in, event.button, event.key.mods );
+		event.clicks = 1;
+		shell().ui().push( event );
+		processEvents( 0 );
+		return true;
+	}
+	if ( word == "expect-at" ) {
+		int x, y;
+		std::string text;
+		in >> x >> y >> std::ws;
+		std::getline( in, text );
+		const Shown* shown = findShown( text );
+		if ( shown == nullptr || shown->text != text ) {
+			return false;
+		}
+		const float scale = shell().ui().px( 100 ) / 100.f;
+		fprintf( stderr, "script: %s is at %g %g, size %g %g\n", text.c_str(), shown->rect.x / scale, shown->rect.y / scale, shown->rect.w / scale, shown->rect.h / scale );
+		return ui::contains( shown->rect, shell().ui().px( x ), shell().ui().px( y ) );
 	}
 	if ( word == "type" ) {
 		ui::Event event;

@@ -125,9 +125,41 @@ static int Menu_handleKeys( ui::Ui& ui, const Menu& menu, int& highlighted, bool
 	return activate;
 }
 
-void Menu_build( ui::Ui& ui, Menu& menu ){
+MenuTearOff g_menuTearOff;
+
+/// \brief Dashed line that detaches the menu.
+static void Menu_buildTearOff( ui::Ui& ui, Menu& menu ){
+	ui::row( ui, { -1 }, ui.px( 8 ) );
+	const ui::Rect rect = ui::next( ui );
+	const ui::Id id = ui.id( "!tearoff" );
+	mu_update_control( &ui.mu(), id, rect, 0 );
+	if ( mu_mouse_over( &ui.mu(), rect ) && !ui.keyboardUsedLast() ) {
+		ui.drawRect( rect, ui.theme().selection );
+		ui.closeSubPopups();
+	}
+	const int dash = ui.px( 6 );
+	for ( int x = rect.x; x + dash <= rect.x + rect.w; x += dash * 2 )
+		ui.drawRect( { x, rect.y + rect.h / 2, dash, ui.px( 1 ) }, ui.theme().textDisabled );
+	if ( ui.onShown ) {
+		ui.onShown( "!tearoff", rect );
+	}
+	if ( ui.pressed( id ) ) {
+		ui.post( [&menu, alive = std::weak_ptr( menu.alive ), place = mu_get_current_container( &ui.mu() )->rect]{
+			if ( !alive.expired() ) {
+				g_menuTearOff.detach( menu, place );
+			}
+		} );
+		ui.closePopups();
+	}
+}
+
+/// \param detached the menu is in a window, so it doesn't get the keyboard and stays open
+static void Menu_buildItems( ui::Ui& ui, Menu& menu, bool detached ){
 	const int depth = std::min( ui.popupDepth(), int( std::size( g_highlights ) ) - 2 );
 	Highlight& highlight = g_highlights[depth];
+	if ( detached ) {
+		highlight = { &menu, -1, ui.mu().frame, true };
+	}
 	if ( highlight.menu != &menu || highlight.frame < ui.mu().frame - 1 ) { // opened now
 		highlight = { &menu, -1 };
 	}
@@ -142,6 +174,9 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 	if ( std::ranges::any_of( ui.events(), []( const ui::Event& event ){ return event.type == ui::Event::MouseMove; } ) ) {
 		highlight.index = -1; // the mouse chooses again
 	}
+	if ( !detached && menu.tearOff && g_menuTearOff.enabled && g_menuTearOff.detach ) {
+		Menu_buildTearOff( ui, menu );
+	}
 	bool submenuOpen = false; // it gets the keys
 	for ( size_t i = 0; i < menu.actions.size(); ++i )
 		if ( menu.actions[i]->submenu ) {
@@ -149,8 +184,17 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 			submenuOpen |= ui.isPopupOpen( ui.id( menu.actions[i]->text ) );
 			mu_pop_id( &ui.mu() );
 		}
+	const mu_Vec2 mouse = ui.mu().mouse_pos;
+	if ( detached && ui.popupOpen() ) {
+		if ( !submenuOpen ) {
+			ui.mu().mouse_pos = { -0x100000, -0x100000 }; // the mouse belongs to the popup of someone else
+		}
+		else if ( ui.mu().hover_root != nullptr && ui.mu().hover_root->zindex < 0 && !ui.keyboardUsedLast() ) {
+			ui.closePopups(); // it was opened without a click, so leaving it for the main interface closes it
+		}
+	}
 	bool close = false;
-	const int activate = submenuOpen ? -1 : Menu_handleKeys( ui, menu, highlight.index, close );
+	const int activate = submenuOpen || detached ? -1 : Menu_handleKeys( ui, menu, highlight.index, close );
 	bool wanted = false; // a separator, as soon as there is something after it
 	bool any = false;
 	for ( size_t i = 0; i < menu.actions.size(); ++i )
@@ -240,10 +284,45 @@ void Menu_build( ui::Ui& ui, Menu& menu ){
 		}
 		mu_pop_id( &ui.mu() );
 	}
+	ui.mu().mouse_pos = mouse;
 	g_closeSubmenu = close;
 	if ( close && g_inMenuBar && depth == 1 ) {
 		g_menuStep = -1;
 	}
+}
+
+void Menu_build( ui::Ui& ui, Menu& menu ){
+	Menu_buildItems( ui, menu, false );
+}
+
+void Menu_buildDetached( ui::Ui& ui, Menu& menu ){
+	Menu_buildItems( ui, menu, true );
+}
+
+mu_Vec2 Menu_size( ui::Ui& ui, const Menu& menu ){
+	// the same as in ui::menuItem() and ui::menuSeparator()
+	const int spacing = ui.style().spacing;
+	int width = 0, height = 0;
+	bool wanted = false;
+	for ( const auto& action : menu.actions )
+	{
+		if ( !action->visible ) {
+			continue;
+		}
+		if ( action->separator ) {
+			wanted = height != 0;
+			continue;
+		}
+		if ( std::exchange( wanted, false ) ) {
+			height += ui.px( 3 ) + spacing;
+		}
+		height += ui.px( 24 ) + spacing;
+		const std::string shortcut = action->accelerator != nullptr ? action->accelerator->toString() : std::string();
+		const int extra = action->submenu || !shortcut.empty() ? ui.px( 24 ) + ui.font().width( shortcut ) : 0;
+		width = std::max( width, ui.px( 24 ) + ui.font().width( action->text ) + extra + ui.px( 8 ) * 2 );
+	}
+	const int padding = ui.style().padding * 2;
+	return { width + padding, std::max( 0, height - spacing ) + padding };
 }
 
 bool MenuBar_build( ui::Ui& ui, MenuBar& bar, const mu_Rect& rect ){

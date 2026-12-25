@@ -1,0 +1,50 @@
+# a toolbar that is dropped elsewhere floats
+window 1200 800
+mouse down !moveFilter
+mouse move 700 200
+expect !mark
+mouse up 700 200
+expect-not !mark
+expect-at 700 200 !moveFilter
+# what it has left is free
+expect-at 1190 57 !movePlugin
+grab float main
+# its buttons work, and it doesn't take the keyboard
+press f-world.png
+press f-world.png
+mouse down !moveMain
+mouse move 200 300
+mouse up 200 300
+expect-at 200 300 !moveMain
+grab both main
+press modify_edges.png
+press right !moveMain
+press DragVertices
+key Escape
+expect-not modify_vertices.png
+press right !moveMain
+press DragVertices
+press Filter Toolbar
+key Escape
+expect-not f-world.png
+press right Edit
+press Filter Toolbar
+key Escape
+expect-at 700 200 !moveFilter
+# moved, and Escape puts it back
+mouse down !moveMain
+mouse move 300 400
+expect-not !mark
+expect-at 300 400 !moveMain
+key Escape
+mouse up 300 400
+expect-at 200 300 !moveMain
+# dragging back docks it
+mouse down !moveMain
+mouse move 100 30
+expect !mark
+mouse up 100 30
+expect-at 5 38 !moveMain
+# a double click returns it to its last place
+press double !moveFilter
+expect-at 1160 57 !moveFilter

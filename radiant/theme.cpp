@@ -134,6 +134,7 @@ void gui_font_apply(){
 
 void theme_construct_menu( Menu *menu ){
 	Menu* submenu = menu->addMenu( "GUI Theme" );
+	submenu->tearOff = true;
 	int index = 0;
 	for( const auto *name : { "Default", "Fusion", "Dark", "Darker", "GreyBlue2", "BlenderDark", "BlenderLight" } )
 	{

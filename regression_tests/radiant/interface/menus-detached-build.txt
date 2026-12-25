@@ -1,0 +1,24 @@
+# the detached Build menu follows changes. Without the preference menus have no line
+window 1200 900
+press Build
+press !tearoff
+expect Leaktest
+mouse move 600 800
+command BuildMenuCustomize
+press double Run Game
+type Other Game
+key Return
+press OK
+expect Other Game
+expect-not Run Game
+grab build main
+close Build
+expect-not Other Game
+key P
+press Layout
+grab preferences main
+press Detachable Menus
+press OK
+press Build
+expect Other Game
+expect-not !tearoff

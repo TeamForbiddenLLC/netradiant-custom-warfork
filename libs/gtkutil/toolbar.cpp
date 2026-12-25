@@ -72,27 +72,38 @@ static void ToolBar_showRest( ToolBar& toolbar, size_t first ){
 	Menu_popup( *menu );
 }
 
-bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rect& rect, bool vertical ){
-	const int size = ui.px( 26 );
-	const int gap = ui.px( 7 );
-	const int length = vertical ? rect.h : rect.w;
-	int position = ui.px( 1 );
+static int buttonSize( ui::Ui& ui ){
+	return ui.px( 26 );
+}
+static int separatorSize( ui::Ui& ui ){
+	return ui.px( 7 );
+}
+
+int ToolBar_length( ui::Ui& ui, const ToolBar& toolbar ){
+	int length = ui.px( 1 );
 	bool separator = false, any = false;
-	int needed = position;
 	for ( const auto& action : toolbar.actions )
 		if ( action->visible ) {
 			if ( action->separator ) {
 				separator = any;
 			}
 			else{
-				needed += size + ( std::exchange( separator, false ) ? gap : 0 );
+				length += buttonSize( ui ) + ( std::exchange( separator, false ) ? separatorSize( ui ) : 0 );
 				any = true;
 			}
 		}
-	separator = any = false;
-	const int end = needed > length ? length - ui.px( 18 ) : length; // space for the button that shows the rest
+	return length;
+}
+
+bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rect& rect, bool vertical ){
+	const int size = buttonSize( ui );
+	const int gap = separatorSize( ui );
+	const int length = vertical ? rect.h : rect.w;
+	int position = ui.px( 1 );
+	bool separator = false, any = false;
+	const int end = ToolBar_length( ui, toolbar ) > length ? length - ui.px( 18 ) : length; // space for the button that shows the rest
 	ui.drawRect( rect, ui.theme().panel );
-	const bool hovered = ui::contains( rect, ui.mouseX(), ui.mouseY() );
+	const bool hovered = mu_mouse_over( &ui.mu(), rect );
 	if ( hovered && !std::exchange( toolbar.hovered, hovered ) && toolbar.entered ) {
 		toolbar.entered();
 	}
@@ -128,7 +139,7 @@ bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rec
 		position += size;
 		if ( action.triggeredRight ) {
 			for ( ui::Event& event : ui.events() )
-				if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && ui::contains( place, event.x, event.y ) ) {
+				if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && mu_mouse_over( &ui.mu(), place ) ) {
 					event.consumed = true;
 					ui.post( action.triggeredRight );
 				}
@@ -143,7 +154,7 @@ bool ToolBar_build( ui::Ui& ui, const char* name, ToolBar& toolbar, const mu_Rec
 	mu_pop_id( &ui.mu() );
 
 	for ( ui::Event& event : ui.events() )
-		if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && ui::contains( rect, event.x, event.y ) ) {
+		if ( event.type == ui::Event::MouseDown && event.button == ui::MouseRight && !event.consumed && !ui.popupOpen() && mu_mouse_over( &ui.mu(), rect ) ) {
 			event.consumed = true;
 			return true;
 		}

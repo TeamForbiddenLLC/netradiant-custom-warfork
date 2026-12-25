@@ -516,13 +516,32 @@ MeshEntity::GeneralFunction(const GeneralFunctionFactors *sFactors,
                             const RefSliceDescriptor *refCol,
                             bool surfaceValues)
 {
+   // Check for bad inputs.
+   const auto checkSlice = [this](const SliceDesignation *slice, SliceType sliceType)
+   {
+      if (slice != nullptr && !slice->maxSlice &&
+          (slice->index < 0 || slice->index >= (int)_numSlices[sliceType]))
+      {
+         _errorReportCallback(_errorBadSliceString[sliceType]);
+         return false;
+      }
+      return true;
+   };
+   if (!checkSlice(alignRow, ROW_SLICE_TYPE) ||
+       !checkSlice(alignCol, COL_SLICE_TYPE) ||
+       !checkSlice(refRow != nullptr ? &refRow->designation : nullptr, ROW_SLICE_TYPE) ||
+       !checkSlice(refCol != nullptr ? &refCol->designation : nullptr, COL_SLICE_TYPE))
+   {
+      return;
+   }
+
    // We're about to make changes!
    CreateUndoPoint();
 
    // Make sure we have a definite number for the alignment slices, and for the
    // reference slices if any.
    int alignRowInt = InternalSliceDesignation(alignRow, ROW_SLICE_TYPE);
-   int alignColInt = InternalSliceDesignation(alignRow, COL_SLICE_TYPE);
+   int alignColInt = InternalSliceDesignation(alignCol, COL_SLICE_TYPE);
    RefSliceDescriptorInt rowDescriptor;
    RefSliceDescriptorInt *refRowInt = // will be NULL if no row reference
       InternalRefSliceDescriptor(refRow, ROW_SLICE_TYPE, rowDescriptor);
