@@ -98,6 +98,9 @@ class ExportWindow final : public PluginWindow
 		ui::checkbox( ui, "Create material information (.mtl file)", g_dialog.exportmaterials );
 		ui::endRegion( ui );
 	}
+	bool startsWithField() const override {
+		return true;
+	}
 public:
 	IToolWindow* window{};
 };

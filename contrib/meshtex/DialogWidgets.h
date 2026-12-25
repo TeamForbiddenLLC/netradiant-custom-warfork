@@ -99,7 +99,6 @@ private: // private methods
              const char *name,
              double& value,
              const SpinnerOptions& options);
-   void FadeDisabled(const ui::Rect& rect);
 
 public: // public member vars
 
