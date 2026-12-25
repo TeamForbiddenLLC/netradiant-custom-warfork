@@ -80,6 +80,16 @@ const Command& GlobalCommands_find( const char* command ){
 	return ( *i ).second;
 }
 
+bool GlobalCommand_exists( const char* command ){
+	return g_commands.find( command ) != g_commands.end();
+}
+
+void GlobalCommands_foreach( NamedAcceleratorCallback callback, void* data ){
+	for ( const auto& [name, command] : g_commands ){
+		callback( name.c_str(), command.m_accelerator, data );
+	}
+}
+
 typedef std::map<CopiedString, Toggle> Toggles;
 
 
@@ -95,6 +105,12 @@ const Toggle& GlobalToggles_find( const char* name ){
 	return ( *i ).second;
 }
 
+void GlobalToggles_foreach( NamedAcceleratorCallback callback, void* data ){
+	for ( const auto& [name, toggle] : g_toggles ){
+		callback( name.c_str(), toggle.m_command.m_accelerator, data );
+	}
+}
+
 typedef std::map<CopiedString, KeyEvent> KeyEvents;
 
 
@@ -108,6 +124,12 @@ const KeyEvent& GlobalKeyEvents_find( const char* name ){
 	KeyEvents::iterator i = g_keyEvents.find( name );
 	ASSERT_MESSAGE( i != g_keyEvents.end(), "failed to lookup keyEvent " << Quoted( name ) );
 	return ( *i ).second;
+}
+
+void GlobalKeyEvents_foreach( NamedAcceleratorCallback callback, void* data ){
+	for ( const auto& [name, keyEvent] : g_keyEvents ){
+		callback( name.c_str(), keyEvent.m_accelerator, data );
+	}
 }
 
 

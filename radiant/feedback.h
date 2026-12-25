@@ -179,6 +179,18 @@ private:
 	void SetHighlight( std::size_t row );
 	void DropHighlight();
 public:
+// read access for the MCP bridge (get_map_feedback / highlight_feedback)
+	std::size_t feedbackCount() const {
+		return m_feedbackElements.size();
+	}
+	const char* feedbackMessage( std::size_t index ) const {
+		return index < m_feedbackElements.size() ? m_feedbackElements[index]->getName() : "";
+	}
+	void highlightFeedback( std::size_t index ){
+		if ( index < m_feedbackElements.size() ){
+			SetHighlight( index );
+		}
+	}
 	void draw2D( VIEWTYPE viewType ){
 		if ( m_pDraw2D != 0 ) {
 			m_pDraw2D->Draw2D( viewType );

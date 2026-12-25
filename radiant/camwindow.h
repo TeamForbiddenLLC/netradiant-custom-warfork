@@ -35,6 +35,9 @@ void AddCameraMovedCallback( const SignalHandler& handler );
 void CamWnd_Update( CamWnd& camwnd );
 
 QWidget* CamWnd_getWidget( CamWnd& camwnd );
+/// \brief Grabs the current camera framebuffer (forces a redraw first).
+/// Returns false when the GL widget is unavailable or screen updates are off.
+bool CamWnd_GrabFrame( CamWnd& camwnd, class QImage& out );
 void CamWnd_setParent( CamWnd& camwnd, QWidget* parent );
 void CamWnd_Shown_Construct( QWidget* parent );
 

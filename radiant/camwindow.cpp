@@ -1096,6 +1096,17 @@ QWidget* CamWnd_getWidget( CamWnd& camwnd ){
 	return camwnd.m_gl_widget;
 }
 
+bool CamWnd_GrabFrame( CamWnd& camwnd, QImage& out ){
+	auto* glWidget = qobject_cast<QOpenGLWidget*>( camwnd.m_gl_widget );
+	if ( glWidget == nullptr || !ScreenUpdates_Enabled() ){
+		return false;
+	}
+	// paintGL only draws the scene when m_drawRequired is set.
+	camwnd.m_drawRequired = true;
+	out = glWidget->grabFramebuffer();
+	return !out.isNull();
+}
+
 ToggleShown g_camera_shown( true );
 
 void CamWnd_Shown_Construct( QWidget* parent ){

@@ -442,6 +442,15 @@ Tools g_build_tools;
 bool g_tools_changed = false;
 }
 
+std::vector<std::pair<CopiedString, std::size_t>> Build_listEntries(){
+	std::vector<std::pair<CopiedString, std::size_t>> entries;
+	entries.reserve( g_build_project.size() );
+	for ( const auto& [name, build] : g_build_project ){
+		entries.emplace_back( name, build.size() );
+	}
+	return entries;
+}
+
 void build_error_undefined_tool( const char* build, const char* tool ){
 	globalErrorStream() << "build " << Quoted( build ) << " refers to undefined tool " << Quoted( tool ) << '\n';
 }
