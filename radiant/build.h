@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstddef>
+#include <utility>
 #include <vector>
 #include "string/string.h"
 
@@ -34,6 +35,9 @@ inline constexpr const char* RADIANT_NO_AUTO_RUN_MARKER = "$RADIANT_NO_AUTO_RUN$
 /// \brief Evaluates the selected build. If allowRunEngine is not null it is set
 /// to false when the build contains the [NoAutoRun] marker.
 std::vector<CopiedString> build_construct_commands( size_t buildIdx, bool* allowRunEngine = nullptr );
+
+/// \brief (name, step_count) for every entry of the build project, in menu order.
+std::vector<std::pair<CopiedString, std::size_t>> Build_listEntries();
 
 void DoBuildMenu();
 

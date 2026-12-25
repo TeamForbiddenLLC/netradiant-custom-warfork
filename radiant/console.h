@@ -30,6 +30,13 @@
 #define SYS_NOCON 4 ///< no console, only print to the file (useful whenever Sys_Printf and output IS the problem)
 
 std::size_t Sys_Print( int level, const char* buf, std::size_t length );
+
+// Observers are invoked at the very top of Sys_Print (before any output
+// handling), on the calling thread. They must be cheap, non-throwing and
+// must never call Sys_Print themselves. Returns an id for removal, or -1.
+typedef void ( *SysPrintObserver )( int level, const char* buf, std::size_t length );
+int Sys_AddPrintObserver( SysPrintObserver observer );
+void Sys_RemovePrintObserver( int id );
 class TextOutputStream;
 TextOutputStream& getSysPrintOutputStream();
 TextOutputStream& getSysPrintWarningStream();

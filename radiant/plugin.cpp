@@ -75,6 +75,7 @@
 #include "findtexturedialog.h"
 #include "nullmodel.h"
 #include "grid.h"
+#include "mcpserver.h"
 
 #include "modulesystem/modulesmap.h"
 #include "modulesystem/singletonmodule.h"
@@ -270,6 +271,7 @@ public:
 		FindTextureDialog_Construct();
 		NullModel_construct();
 		MapRoot_construct();
+		MCPBridge_Construct();
 
 		EnginePath_verify();
 		EnginePath_Realise();
@@ -277,6 +279,7 @@ public:
 	~Radiant(){
 		EnginePath_Unrealise();
 
+		MCPBridge_Destroy();
 		MapRoot_destroy();
 		NullModel_destroy();
 		FindTextureDialog_Destroy();

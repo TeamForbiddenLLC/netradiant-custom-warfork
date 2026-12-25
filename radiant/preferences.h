@@ -119,6 +119,7 @@ void PreferencesDialog_addDisplayPreferences( const PreferencesPageCallback& cal
 void PreferencesDialog_addDisplayPage( const PreferenceGroupCallback& callback );
 void PreferencesDialog_addSettingsPreferences( const PreferencesPageCallback& callback );
 void PreferencesDialog_addSettingsPage( const PreferenceGroupCallback& callback );
+void PreferencesDialog_addMcpPreferences( const PreferencesPageCallback& callback );
 
 void PreferencesDialog_restartRequired( const char* staticName );
 

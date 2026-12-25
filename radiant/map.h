@@ -120,6 +120,7 @@ void Map_SetModified( Map& map, bool modified );
 
 bool Map_Save();
 bool Map_SaveAs();
+void Map_Rename( const char* filename );
 
 scene::Node& Node_Clone( scene::Node& node );
 scene::Node& Node_Clone_Selected( scene::Node& node );

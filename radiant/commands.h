@@ -30,12 +30,17 @@ void GlobalShortcuts_reportUnregistered();
 
 void GlobalCommands_insert( const char* name, const Callback<void()>& callback, const QKeySequence& accelerator = {} );
 const Command& GlobalCommands_find( const char* name );
+bool GlobalCommand_exists( const char* name );
+typedef void ( *NamedAcceleratorCallback )( const char* name, const QKeySequence& accelerator, void* data );
+void GlobalCommands_foreach( NamedAcceleratorCallback callback, void* data );
 
 void GlobalToggles_insert( const char* name, const Callback<void()>& callback, const BoolExportCallback& exportCallback, const QKeySequence& accelerator = {} );
 const Toggle& GlobalToggles_find( const char* name );
+void GlobalToggles_foreach( NamedAcceleratorCallback callback, void* data );
 
 void GlobalKeyEvents_insert( const char* name, const Callback<void()>& keyDown, const Callback<void()>& keyUp, const QKeySequence& accelerator = {} );
 const KeyEvent& GlobalKeyEvents_find( const char* name );
+void GlobalKeyEvents_foreach( NamedAcceleratorCallback callback, void* data );
 
 
 void DoCommandListDlg();

@@ -22,6 +22,8 @@
 #include "console.h"
 
 #include <ctime>
+#include <utility>
+#include <vector>
 
 #include "gtkutil/accelerator.h"
 #include "gtkutil/messagebox.h"
@@ -45,6 +47,27 @@
 namespace
 {
 FILE* g_hLogFile;
+
+std::vector<std::pair<int, SysPrintObserver>> g_printObservers;
+int g_nextPrintObserverId = 1;
+}
+
+int Sys_AddPrintObserver( SysPrintObserver observer ){
+	if ( observer == nullptr ) {
+		return -1;
+	}
+	const int id = g_nextPrintObserverId++;
+	g_printObservers.emplace_back( id, observer );
+	return id;
+}
+
+void Sys_RemovePrintObserver( int id ){
+	for ( auto it = g_printObservers.begin(); it != g_printObservers.end(); ++it ){
+		if ( it->first == id ) {
+			g_printObservers.erase( it );
+			return;
+		}
+	}
 }
 
 // called whenever we need to open/close/check the console log file
@@ -136,6 +159,11 @@ public:
 //#pragma GCC pop_options
 
 std::size_t Sys_Print( int level, const char* buf, std::size_t length ){
+	for ( const auto& [id, observer] : g_printObservers ){
+		(void)id;
+		observer( level, buf, length );
+	}
+
 	const bool contains_newline = std::find( buf, buf + length, '\n' ) != buf + length;
 
 	if ( level == SYS_ERR ) {

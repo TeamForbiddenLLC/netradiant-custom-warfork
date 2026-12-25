@@ -86,6 +86,10 @@ CPPFLAGS_QTSVG     ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt
 LIBS_QTSVG         ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Svg --libs-only-L --libs-only-l $(STDERR_TO_DEVNULL))
 CPPFLAGS_QTSVG     := $(CPPFLAGS_QTSVG)
 LIBS_QTSVG         := $(LIBS_QTSVG)
+CPPFLAGS_QTNETWORK ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Network --cflags $(STDERR_TO_DEVNULL)) -DQT_NO_KEYWORDS
+LIBS_QTNETWORK     ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Network --libs-only-L --libs-only-l $(STDERR_TO_DEVNULL))
+CPPFLAGS_QTNETWORK := $(CPPFLAGS_QTNETWORK)
+LIBS_QTNETWORK     := $(LIBS_QTNETWORK)
 ASSIMP_INTERNAL    ?= no
 CPPFLAGS_ASSIMP    ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) assimp --cflags $(STDERR_TO_DEVNULL))
 LIBS_ASSIMP        ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) assimp --libs-only-L --libs-only-l $(STDERR_TO_DEVNULL))
@@ -414,6 +418,7 @@ endif
 binaries: \
 	binaries-tools \
 	binaries-radiant \
+	binaries-mcp \
 
 .PHONY: binaries-radiant-all
 binaries-radiant: \
@@ -452,6 +457,11 @@ binaries-radiant-plugins: \
 binaries-radiant-core: \
 	$(INSTALLDIR)/radiant.$(EXE) \
 	$(INSTALLDIR)/radiant \
+
+.PHONY: binaries-mcp
+binaries-mcp: \
+	$(INSTALLDIR)/netradiant-mcp.$(EXE) \
+	$(INSTALLDIR)/netradiant-mcp \
 
 .PHONY: binaries-tools
 binaries-tools: \
@@ -870,9 +880,15 @@ libwebplib.$(A): CPPFLAGS_EXTRA := -Ilibs
 libwebplib.$(A): \
 	libs/webplib/webplib.o \
 
+$(INSTALLDIR)/netradiant-mcp.$(EXE): LDFLAGS_EXTRA := $(MWINDOWS)
+$(INSTALLDIR)/netradiant-mcp.$(EXE): LIBS_EXTRA := $(LIBS_QTCORE) $(LIBS_QTNETWORK)
+$(INSTALLDIR)/netradiant-mcp.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_QTCORE) $(CPPFLAGS_QTNETWORK) -Itools/mcp
+$(INSTALLDIR)/netradiant-mcp.$(EXE): \
+	tools/mcp/netradiant_mcp.o \
+
 $(INSTALLDIR)/radiant.$(EXE): LDFLAGS_EXTRA := $(MWINDOWS)
-$(INSTALLDIR)/radiant.$(EXE): LIBS_EXTRA := $(LIBS_GL) $(LIBS_DL) $(LIBS_XML) $(LIBS_GLIB) $(LIBS_QTWIDGETS) $(LIBS_QTSVG) $(LIBS_ZLIB)
-$(INSTALLDIR)/radiant.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_GL) $(CPPFLAGS_DL) $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) $(CPPFLAGS_QTSVG) -Ilibs -Iinclude
+$(INSTALLDIR)/radiant.$(EXE): LIBS_EXTRA := $(LIBS_GL) $(LIBS_DL) $(LIBS_XML) $(LIBS_GLIB) $(LIBS_QTWIDGETS) $(LIBS_QTSVG) $(LIBS_QTNETWORK) $(LIBS_ZLIB)
+$(INSTALLDIR)/radiant.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_GL) $(CPPFLAGS_DL) $(CPPFLAGS_XML) $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) $(CPPFLAGS_QTSVG) $(CPPFLAGS_QTNETWORK) -Ilibs -Iinclude -Itools/mcp
 $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/autosave.o \
 	radiant/brushmanip.o \
@@ -917,6 +933,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/mainframe.o \
 	radiant/main.o \
 	radiant/map.o \
+	radiant/mcpserver.o \
 	radiant/modelwindow.o \
 	radiant/prefabwindow.o \
 	radiant/mru.o \

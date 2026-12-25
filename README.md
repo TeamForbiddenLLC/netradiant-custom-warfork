@@ -24,3 +24,47 @@
 - Hid the NULL-texture sentinel shader from the texture browser.
 - Update Warfork and Unvanquished gamepacks for being used with Makebsp.
 - Forced direction arrows for `func_door` and `func_button` entities.
+
+## MCP support
+
+MakeRadiant ships a native MCP (Model Context Protocol) server so AI hosts
+(OpenCode, Claude Desktop, Cursor, VS Code, Cline, Zed, ...) can drive the
+live editor: inspect and build maps, edit brushes/patches/entities, adjust
+UVs (including Surface Inspector-style transforms), run builds, and look
+through the camera — all **locally only**, nothing is exposed to a network.
+
+Setup:
+
+1. In MakeRadiant, open **Preferences -> MCP** and tick **enabled**
+   (restart the editor afterwards; the bridge listens on 127.0.0.1 only and
+   writes a token-protected discovery file in the settings folder).
+2. Point your AI host at the `netradiant-mcp` executable that ships beside
+   `radiant` (`netradiant-mcp.exe` on Windows, `netradiant-mcp.x86_64` on
+   Linux). No Python or other runtime is required.
+
+Example (OpenCode `opencode.jsonc`):
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "netradiant": {
+        "type": "local",
+        "command": ["E:/path/to/install/netradiant-mcp.exe"]
+      }
+    }
+  }
+}
+```
+
+Other hosts use the same child command, e.g.
+`{"command": "<path>/install/netradiant-mcp.exe", "args": []}`.
+Run `netradiant-mcp --print-config` for ready-made snippets, `--self-test`
+to verify the shim, and `--check-bridge` to verify it against a running
+editor.
+
+The **developer (requires python)** sub-checkbox enables extra debugging
+tools and the optional Python cross-check harness under `tools/mcp/dev/`
+for people developing MCP itself; an AI can also switch it at runtime via
+the `set_mcp_developer_mode` tool when a Python interpreter is present.
+Normal users never need it.

@@ -522,6 +522,11 @@ void PreferencesDialog_addSettingsPage( const PreferenceGroupCallback& callback 
 	PreferenceGroupCallbacks_pushBack( g_settingsCallbacks, callback );
 }
 
+PreferencesPageCallbacks g_mcpPreferences;
+void PreferencesDialog_addMcpPreferences( const PreferencesPageCallback& callback ){
+	PreferencesPageCallbacks_pushBack( g_mcpPreferences, callback );
+}
+
 void Widget_connectToggleDependency( QWidget* self, QCheckBox* toggleButton ){
 	class EnabledTracker : public QObject
 	{
@@ -697,6 +702,16 @@ void PrefsDlg::BuildDialog(){
 							PreferenceTreeGroup preferenceGroup( *this, m_notebook, model, group );
 
 							PreferenceGroupCallbacks_constructGroup( g_settingsCallbacks, preferenceGroup );
+						}
+
+						{
+							const auto [ pageIndex, layout ] = PreferencePages_addPage( m_notebook, "MCP Preferences" );
+							{
+								PreferencesPage preferencesPage( *this, layout );
+								PreferencesPageCallbacks_constructPage( g_mcpPreferences, preferencesPage );
+							}
+
+							PreferenceTree_appendPage( model, model->invisibleRootItem(), "MCP", pageIndex );
 						}
 					}
 					// convenience calls
