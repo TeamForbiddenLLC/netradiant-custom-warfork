@@ -1,0 +1,17 @@
+# the places are still there after a restart. See toolbars-restart.again
+window 1200 800
+mouse down !moveMain
+mouse move 200 770
+mouse up 200 770
+mouse down !moveMain
+mouse move 200 762
+mouse up 200 762
+mouse down !moveFilter
+mouse move 700 200
+mouse up 700 200
+mouse down !movePlugin
+mouse move 10 300
+mouse up 10 300
+expect-at 200 762 !moveMain
+expect-at 700 200 !moveFilter
+expect-at 14 29 !movePlugin

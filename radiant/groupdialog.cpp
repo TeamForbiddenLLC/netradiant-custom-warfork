@@ -44,7 +44,10 @@ static std::map<std::string, ui::Rect>& unusedPlaces(){
 
 FloatingWindow* FloatingWindow::s_active;
 
-FloatingWindow::FloatingWindow( const char* name, const ui::Rect& rect ) : m_name( name ), m_rect( rect ){
+FloatingWindow::FloatingWindow( const char* name, const ui::Rect& rect, const FloatingWindowOptions& options ) : m_options( options ), m_name( name ), m_rect( rect ){
+	if ( !m_options.saved ) {
+		return;
+	}
 	if ( const auto place = unusedPlaces().extract( m_name ) ) {
 		m_rect = place.mapped();
 	}
@@ -93,8 +96,9 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	mu_Container& container = *mu_get_container( &mu, m_name.c_str() );
 	// keep it reachable. The place is only changed by the user, so it comes back when the main window grows
 	container.rect = { ui.px( m_rect.x ), ui.px( m_rect.y ), ui.px( m_rect.w ), ui.px( m_rect.h ) };
-	container.rect.w = std::clamp( container.rect.w, std::min( ui.px( 100 ), ui.width() ), ui.width() );
-	container.rect.h = std::clamp( container.rect.h, std::min( ui.px( 60 ), ui.height() ), ui.height() );
+	const int minWidth = m_options.resizable ? ui.px( 100 ) : 0, minHeight = m_options.resizable ? ui.px( 60 ) : 0;
+	container.rect.w = std::clamp( container.rect.w, std::min( minWidth, ui.width() ), ui.width() );
+	container.rect.h = std::clamp( container.rect.h, std::min( minHeight, ui.height() ), ui.height() );
 	container.rect.x = std::clamp( container.rect.x, 0, ui.width() - container.rect.w );
 	container.rect.y = std::clamp( container.rect.y, 0, ui.height() - container.rect.h );
 	container.open = 1;
@@ -104,9 +108,6 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	const ui::Rect rect = container.rect;
 	mu_begin_window_ex( &mu, m_name.c_str(), rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
 	ui::Rect area = rect;
-	const ui::Rect bar = ui::cutTop( area, ui.rowHeight() );
-	ui::Rect caption = bar;
-	const ui::Rect closeRect = ui::cutRight( caption, bar.h );
 
 	if ( mu.mouse_pressed != 0 ) {
 		if ( mu.hover_root == &container ) {
@@ -134,17 +135,23 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 	const auto distance = [&]( int from, int to ){
 		return int( ( to - from ) / scale );
 	};
-	const ui::Id move = ui.id( "!move" );
-	mu_update_control( &mu, move, caption, 0 );
-	if ( dragged( move ) ) {
-		m_rect = s_pressedRect;
-		m_rect.x += distance( s_pressedX, mu.mouse_pos.x );
-		m_rect.y += distance( s_pressedY, mu.mouse_pos.y );
+	bool closed = false;
+	if ( m_options.title ) {
+		const ui::Rect bar = ui::cutTop( area, ui.rowHeight() );
+		ui::Rect caption = bar;
+		const ui::Rect closeRect = ui::cutRight( caption, bar.h );
+		const ui::Id move = ui.id( "!move" );
+		mu_update_control( &mu, move, caption, 0 );
+		if ( dragged( move ) ) {
+			m_rect = s_pressedRect;
+			m_rect.x += distance( s_pressedX, mu.mouse_pos.x );
+			m_rect.y += distance( s_pressedY, mu.mouse_pos.y );
+		}
+		ui.drawRect( bar, ui.theme().title );
+		ui.drawText( ui::inset( caption, ui.px( 4 ) ), title, ui.theme().text );
+		mu_layout_set_next( &mu, closeRect, 0 );
+		closed = ui::iconButton( ui, ":close", "Close" );
 	}
-	ui.drawRect( bar, ui.theme().title );
-	ui.drawText( ui::inset( caption, ui.px( 4 ) ), title, ui.theme().text );
-	mu_layout_set_next( &mu, closeRect, 0 );
-	const bool closed = ui::iconButton( ui, ":close", "Close" );
 
 	// the border resizes the window
 	const int edge = ui.px( 5 );
@@ -163,15 +170,17 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 			shell::globalShell().setCursor( x && y ? Cursor::SizeNWSE : x ? Cursor::SizeH : Cursor::SizeV );
 		}
 	};
-	resize( "!right", right, true, false );
-	resize( "!bottom", bottom, false, true );
-	resize( "!corner", corner, true, true );
-	ui::cutRight( area, edge );
-	ui::cutBottom( area, edge );
-	ui::cutLeft( area, edge );
+	if ( m_options.resizable ) {
+		resize( "!right", right, true, false );
+		resize( "!bottom", bottom, false, true );
+		resize( "!corner", corner, true, true );
+		ui::cutRight( area, edge );
+		ui::cutBottom( area, edge );
+		ui::cutLeft( area, edge );
+	}
 
 	content( area );
-	ui.drawBox( rect, active() ? ui.theme().accent : ui.theme().border );
+	ui.drawBox( rect, active() && m_options.title ? ui.theme().accent : ui.theme().border );
 	mu_end_window( &mu );
 	return !closed;
 }
@@ -181,7 +190,7 @@ static std::vector<ToolWindow*>& toolWindows(){
 	return windows;
 }
 
-ToolWindow::ToolWindow( const char* name, const char* title, const ui::Rect& rect ) : m_window( name, rect ), title( title ){
+ToolWindow::ToolWindow( const char* name, const char* title, const ui::Rect& rect, const FloatingWindowOptions& options ) : m_window( name, rect, options ), title( title ){
 	toolWindows().push_back( this );
 }
 ToolWindow::~ToolWindow(){

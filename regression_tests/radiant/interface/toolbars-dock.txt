@@ -1,0 +1,86 @@
+# toolbars are dragged to other sides by their handle. The menu bar is 24 high, a toolbar 28
+window 1200 800
+expect-at 5 38 !moveMain
+expect-at 1160 57 !moveFilter
+expect-at 1190 57 !movePlugin
+expect-not !mark
+# a click does nothing
+mouse down !moveMain
+mouse up !moveMain
+expect-at 5 38 !moveMain
+# Escape and the loss of the focus cancel
+mouse down !moveMain
+mouse move 600 400
+expect !mark
+key Escape
+expect-not !mark
+mouse up 600 400
+expect-at 5 38 !moveMain
+mouse down !moveMain
+mouse move 600 700
+expect !mark
+cam focus-lost
+expect-not !mark
+mouse up 600 700
+expect-at 5 38 !moveMain
+# to the left side, where nothing is. The mark shows the place
+mouse down !moveMain
+mouse move 20 400
+expect-at 14 30 !mark
+grab mark main
+mouse up 20 400
+expect-not !mark
+expect-at 14 28 !moveMain
+expect-at 14 75 brush_flip_vert.png
+grab left main
+# along its line, but not beyond the end
+mouse down !moveMain
+mouse move 14 150
+mouse up 14 150
+expect-at 14 150 !moveMain
+mouse down !moveMain
+mouse move 14 770
+mouse up 14 770
+expect-at 14 221 !moveMain
+# to the bottom, above the status bar
+mouse down !moveMain
+mouse move 600 770
+mouse up 600 770
+expect-at 5 762 !moveMain
+grab bottom main
+mouse down !moveMain
+mouse move 300 762
+mouse up 300 762
+expect-at 300 762 !moveMain
+# back to the start of the line
+mouse down !moveMain
+mouse move 3 762
+mouse up 3 762
+expect-at 5 762 !moveMain
+expect-at 14 762 brush_flip_hor.png
+# next to the filters. Not all fits, the rest is in a menu
+mouse down !moveMain
+mouse move 1160 600
+mouse up 1160 600
+grab shared main
+expect-at 1160 28 !moveFilter
+expect-at 1160 767 :down
+press :down
+expect Transform (Q)
+key Escape
+# before them
+mouse down !moveMain
+mouse move 1160 30
+mouse up 1160 30
+expect-at 1160 28 !moveMain
+# a new line at the same side
+mouse down !moveMain
+mouse move 1130 200
+mouse up 1130 200
+expect-at 1160 28 !moveFilter
+grab lines main
+press right !moveMain
+press Reset toolbars
+expect-at 5 38 !moveMain
+expect-at 1160 57 !moveFilter
+expect-at 1190 57 !movePlugin

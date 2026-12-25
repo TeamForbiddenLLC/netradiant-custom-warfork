@@ -40,6 +40,7 @@
 #include "stream/stringstream.h"
 #include "stream/textstream.h"
 #include "string/string.h"
+#include "toolbars.h"
 
 #include <SDL3/SDL_keyboard.h>
 
@@ -285,6 +286,8 @@ void toolbar_construct_control_menu( Menu *menu ){
 				toolbar_exportState( toolbar->title.c_str(), toolbar->visible );
 			};
 		}
+		menu->addSeparator();
+		menu->addAction( "Reset toolbars", ToolBars_resetPlaces );
 		for ( ToolBar* toolbar : ToolBar::all() )
 		{
 			menu->addSeparator(); // separate different toolbars

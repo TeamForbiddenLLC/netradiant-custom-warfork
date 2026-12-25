@@ -100,6 +100,7 @@
 
 #include "colors.h"
 #include "tools.h"
+#include "toolbars.h"
 #include "filterbar.h"
 
 
@@ -833,7 +834,6 @@ void create_file_menu( MenuBar *menubar ){
 	// File menu
 	Menu *menu = menubar->addMenu( "&File" );
 
-
 	create_menu_item_with_mnemonic( menu, "&New Map", "NewMap" );
 	menu->addSeparator();
 
@@ -859,7 +859,6 @@ void create_file_menu( MenuBar *menubar ){
 void create_edit_menu( MenuBar *menubar ){
 	// Edit menu
 	Menu *menu = menubar->addMenu( "&Edit" );
-
 
 	create_menu_item_with_mnemonic( menu, "&Undo", "Undo" );
 	create_menu_item_with_mnemonic( menu, "&Redo", "Redo" );
@@ -897,7 +896,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	// View menu
 	Menu *menu = menubar->addMenu( "Vie&w" );
 
-
 	if ( style == MainFrame::eFloating ) {
 		create_check_menu_item_with_mnemonic( menu, "Camera View", "ToggleCamera" );
 		create_check_menu_item_with_mnemonic( menu, "XY (Top) View", "ToggleView" );
@@ -922,7 +920,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	{
 		Menu* submenu = menu->addMenu( "Camera" );
 
-
 		create_menu_item_with_mnemonic( submenu, "Focus on Selected", "CameraFocusOnSelected" );
 		create_menu_item_with_mnemonic( submenu, "&Center", "CenterView" );
 		create_menu_item_with_mnemonic( submenu, "&Up Floor", "UpFloor" );
@@ -941,7 +938,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Orthographic" );
-
 
 		if ( style == MainFrame::eRegular || style == MainFrame::eRegularLeft || style == MainFrame::eFloating ) {
 			create_menu_item_with_mnemonic( submenu, "&Next (XY, XZ, YZ)", "NextView" );
@@ -967,7 +963,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	{
 		Menu* submenu = menu->addMenu( "Show" );
 
-
 		create_check_menu_item_with_mnemonic( submenu, "Show Entity &Angles", "ShowAngles" );
 		create_check_menu_item_with_mnemonic( submenu, "Show Entity &Names", "ShowNames" );
 		create_check_menu_item_with_mnemonic( submenu, "Show Light Radiuses", "ShowLightRadiuses" );
@@ -992,7 +987,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	{
 		Menu* submenu = menu->addMenu( "Filter" );
 
-
 		Filters_constructMenu( submenu );
 	}
 	menu->addSeparator();
@@ -1003,7 +997,6 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Region" );
-
 
 		create_menu_item_with_mnemonic( submenu, "&Off", "RegionOff" );
 		create_menu_item_with_mnemonic( submenu, "&Set XY", "RegionSetXY" );
@@ -1021,7 +1014,6 @@ void create_selection_menu( MenuBar *menubar ){
 	{
 		Menu* submenu = menu->addMenu( "Components" );
 
-
 		create_check_menu_item_with_mnemonic( submenu, "&Edges", "DragEdges" );
 		create_check_menu_item_with_mnemonic( submenu, "&Vertices", "DragVertices" );
 		create_check_menu_item_with_mnemonic( submenu, "&Faces", "DragFaces" );
@@ -1035,7 +1027,6 @@ void create_selection_menu( MenuBar *menubar ){
 	{
 		Menu* submenu = menu->addMenu( "Nudge" );
 
-
 		create_menu_item_with_mnemonic( submenu, "Nudge Left", "SelectNudgeLeft" );
 		create_menu_item_with_mnemonic( submenu, "Nudge Right", "SelectNudgeRight" );
 		create_menu_item_with_mnemonic( submenu, "Nudge Up", "SelectNudgeUp" );
@@ -1047,7 +1038,6 @@ void create_selection_menu( MenuBar *menubar ){
 	{
 		Menu* submenu = menu->addMenu( "Rotate" );
 
-
 		create_menu_item_with_mnemonic( submenu, "Rotate X", "RotateSelectionX" );
 		create_menu_item_with_mnemonic( submenu, "Rotate Y", "RotateSelectionY" );
 		create_menu_item_with_mnemonic( submenu, "Rotate Z", "RotateSelectionZ" );
@@ -1057,7 +1047,6 @@ void create_selection_menu( MenuBar *menubar ){
 	}
 	{
 		Menu* submenu = menu->addMenu( "Flip" );
-
 
 		create_menu_item_with_mnemonic( submenu, "Flip &X", "MirrorSelectionX" );
 		create_menu_item_with_mnemonic( submenu, "Flip &Y", "MirrorSelectionY" );
@@ -1072,7 +1061,6 @@ void create_selection_menu( MenuBar *menubar ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Repeat" );
-
 
 		create_menu_item_with_mnemonic( submenu, "Repeat Transforms", "RepeatTransforms" );
 
@@ -1094,7 +1082,6 @@ void create_bsp_menu( MenuBar *menubar ){
 	// BSP menu
 	Menu *menu = menubar->addMenu( "&Build" );
 
-
 	create_menu_item_with_mnemonic( menu, "Customize...", "BuildMenuCustomize" );
 	create_menu_item_with_mnemonic( menu, "Run recent build", "Build_runRecentExecutedBuild" );
 
@@ -1108,7 +1095,6 @@ void create_bsp_menu( MenuBar *menubar ){
 void create_grid_menu( MenuBar *menubar ){
 	// Grid menu
 	Menu *menu = menubar->addMenu( "&Grid" );
-
 
 	Grid_constructMenu( menu );
 }
@@ -1134,14 +1120,12 @@ void create_entity_menu( MenuBar *menubar ){
 	// Entity menu
 	Menu *menu = menubar->addMenu( "E&ntity" );
 
-
 	Entity_constructMenu( menu );
 }
 
 void create_brush_menu( MenuBar *menubar ){
 	// Brush menu
 	Menu *menu = menubar->addMenu( "Brush" );
-
 
 	Brush_constructMenu( menu );
 }
@@ -1150,14 +1134,12 @@ void create_patch_menu( MenuBar *menubar ){
 	// Curve menu
 	Menu *menu = menubar->addMenu( "&Curve" );
 
-
 	Patch_constructMenu( menu );
 }
 
 void create_help_menu( MenuBar *menubar ){
 	// Help menu
 	Menu *menu = menubar->addMenu( "&Help" );
-
 
 //	create_menu_item_with_mnemonic( menu, "Manual", "OpenManual" );
 
@@ -1728,26 +1710,17 @@ void MainFrame::BuildStatusBar( ui::Ui& ui, const ViewArea& area ){
 void MainFrame::Build( ui::Ui& ui ){
 	ui::Rect area = ui.screen();
 	bool toolbarMenu = MenuBar_build( ui, *m_menuBar, ui::cutTop( area, ui.rowHeight() ) ); // the way back if all toolbars are hidden
-	const int size = ToolBar_size( ui );
-	if ( m_toolbar->visible ) {
-		toolbarMenu |= ToolBar_build( ui, "!toolbar", *m_toolbar, ui::cutTop( area, size ) );
-	}
 	BuildStatusBar( ui, { ui::cutBottom( area, ui.rowHeight() ) } );
-	if ( m_pluginToolbar->visible && !m_pluginToolbar->actions.empty() ) {
-		toolbarMenu |= ToolBar_build( ui, "!pluginToolbar", *m_pluginToolbar, ui::cutRight( area, size ), true );
-	}
-	if ( m_filterToolbar->visible ) {
-		toolbarMenu |= ToolBar_build( ui, "!filterToolbar", *m_filterToolbar, ui::cutRight( area, size ), true );
-	}
-	if ( toolbarMenu ) {
-		ui.post( [this]{ Menu_popup( *m_toolbarMenu ); } );
-	}
-
+	toolbarMenu |= ToolBars_build( ui, area );
 	BuildViews( ui, { area } );
 	if ( !g_Layout_builtInGroupDialog.m_value || CurrentStyle() == eFloating ) {
 		GroupDialog_buildFloating( ui );
 	}
 	ToolWindow::buildAll( ui );
+	toolbarMenu |= ToolBars_buildFloating( ui );
+	if ( toolbarMenu ) {
+		ui.post( [this]{ Menu_popup( *m_toolbarMenu ); } );
+	}
 	Menu_buildPopup( ui );
 	WaitDialog_build( ui );
 }
@@ -1903,6 +1876,7 @@ void MainFrame_Construct(){
 	XYShow_registerCommands();
 
 	FloatingWindow::registerPreferences();
+	ToolBars_registerPreferences();
 	shell::globalShell().setPlacement( { .maximized = true } ); // at the first start
 	GlobalPreferenceSystem().registerPreference( "MainWindow", makeCallbackF( MainWindow_importString ), makeCallbackF( MainWindow_exportString ) );
 	for ( const auto& [ name, ratio ] : { std::pair( "SplitColumns", &g_hSplit ), std::pair( "SplitLeft", &g_vSplit ), std::pair( "SplitRight", &g_vSplit2 ), std::pair( "SplitGroupDialog", &g_groupSplit ) } )

@@ -1076,6 +1076,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/texturetools.o \
 	radiant/texwindow.o \
 	radiant/theme.o \
+	radiant/toolbars.o \
 	radiant/tools.o \
 	radiant/treemodel.o \
 	radiant/undo.o \
