@@ -1,0 +1,54 @@
+# toolbar buttons of bobToolz; the one of the tree planter is a toggle
+window 1200 800
+answer-file basewf/maps/bobtoolz.map
+command OpenMap
+view XY 0 0 0 0.8
+wait 100
+# the others are hidden at first
+expect-not bobtoolz_poly
+window 1200 2400
+press right bobtoolz_merge
+press bobToolz::PolygonBuilder
+press bobToolz::TreePlanter
+press bobToolz::PlotSplines
+press bobToolz::DropEntity
+key Escape
+window 1200 800
+press bobtoolz_poly
+expect-file log.txt 1 bobToolz Polygons: Invalid number of brushes selected
+press bobtoolz_dropent
+expect-file log.txt 1 bobToolz::TreePlanter must be active
+# a brush to plant on, and the light above it
+click 380 380 shift
+click 280 300 shift
+press bobtoolz_treeplanter
+grab planter main
+press bobtoolz_dropent
+save dropped.map
+expect-file dropped.map 1 "origin" "280 300 256"
+click 400 400
+save planted.map
+expect-file planted.map 1 "classname" "misc_model"
+# not on the planter's brush
+click 0 220
+save same.map
+expect-file same.map 1 "classname" "misc_model"
+press bobtoolz_treeplanter
+grab planter-off main
+click 420 420
+save off.map
+expect-file off.map 1 "classname" "misc_model"
+command UnSelectSelection
+click -224 96 shift
+click -160 96 shift
+press bobtoolz_merge
+save merged.map
+expect-file merged.map 2 patchDef2
+command UnSelectSelection
+click 0 144 shift
+press bobtoolz_splitrow
+save rows.map
+expect-file rows.map 3 patchDef2
+command UnSelectSelection
+press bobtoolz_trainpathplot
+grab spline main

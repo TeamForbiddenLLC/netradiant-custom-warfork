@@ -1,6 +1,10 @@
 # layers browser: tree, selection, visibility. Places of 'cam' are relative to the camera view, which is left of the panel:
 # rows are at 0.0156, 0.069, 0.1224, 0.1758, columns at 0.431 (current), 0.54 (name), 0.976 (select), 1.0136 (visible)
 window 1200 800
+# the places are those without the toolbar of the plugins
+press right select_mousescale.png
+press Plugin Toolbar
+key Escape
 view XY 0 0 0 1
 answer-file basewf/maps/layers.map
 command OpenMap

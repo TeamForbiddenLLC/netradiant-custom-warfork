@@ -32,16 +32,43 @@
 #include "funchandlers.h"
 #include "bsploader.h"
 
-#include "bobToolz-GTK.h"
-#include <QDialog>
-#include <QCloseEvent>
-#include <QVBoxLayout>
-#include <QTableWidget>
-#include <QHeaderView>
-#include <QPushButton>
-#include <QCheckBox>
+#include "ipluginui.h"
+#include <algorithm>
+#include <string>
 #include "visfind.h"
 
+
+namespace
+{
+class VisWindow : public PluginWindow
+{
+	IToolWindow* m_window{};
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		if ( g_VisView ) {
+			g_VisView->ui_build( ui, rect );
+		}
+	}
+	void close( IToolWindow& window ) override {
+		g_VisView.reset();
+		SceneChangeNotify(); // not in the destructor, which also runs after the views were destroyed
+	}
+public:
+	void show(){
+		if ( m_window == nullptr ) {
+			m_window = &GlobalPluginUi().createWindow( *this, "!bspLeafs", "BSP leafs", { 300, 80, 450, 420 } );
+		}
+		m_window->show();
+	}
+	void hide(){
+		if ( m_window != nullptr ) {
+			m_window->hide();
+		}
+	}
+	bool active() const {
+		return m_window->active();
+	}
+} g_visWindow;
+}
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
@@ -50,8 +77,10 @@
 DVisDrawer::DVisDrawer(){
 	m_list = nullptr;
 	m_colorPerSurf = false;
-
-	ui_create();
+	m_current = -1;
+	m_scrollToCurrent = false;
+	m_sortColumn = 2; // sort by nsurfs
+	m_sortDescending = true;
 
 	constructShaders();
 	GlobalShaderCache().attachRenderable( *this );
@@ -62,10 +91,8 @@ DVisDrawer::~DVisDrawer(){
 	destroyShaders();
 
 	delete m_list;
-	delete m_dialog;
+	g_visWindow.hide();
 	FreeBSPData();
-
-	SceneChangeNotify();
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -146,96 +173,120 @@ void DVisDrawer::SetList( DMetaSurfaces* pointList ){
 void DVisDrawer::ClearPoints(){
 	SetList( nullptr );
 	m_windings.clear();
-	m_table->setCurrentCell( -1, -1 ); // unset current item, so QTableWidget::currentCellChanged will be triggered for the same valid index later
+	m_current = -1; // so that ui_setCurrent() has an effect for the same row later
 }
 
 
-class VisDialog : public QDialog
-{
-protected:
-	void closeEvent( QCloseEvent *event ) override {
-		event->ignore();
-		g_VisView.reset();
+void DVisDrawer::ui_setCurrent( int row ){
+	if( row != m_current ){
+		m_current = row;
+		const int leafnum = m_leafs[row].columns[0];
+		SetList( BuildTrace( leafnum, m_colorPerSurf ) );
+		m_windings = BuildLeafWindings( leafnum );
 	}
-	using QDialog::QDialog;
-	// excess, intent is to have arrows working in the table
-	bool event( QEvent *event ) override {
-		if( event->type() == QEvent::ShortcutOverride ){
-			event->accept();
-			return true;
+}
+
+void DVisDrawer::ui_sort(){
+	const int leafnum = m_current >= 0 ? m_leafs[m_current].columns[0] : -1;
+	std::ranges::stable_sort( m_leafs, [this]( const Leaf& one, const Leaf& other ){
+		const int a = one.columns[m_sortColumn], b = other.columns[m_sortColumn];
+		return m_sortDescending ? a > b : a < b;
+	} );
+	if( leafnum >= 0 ){
+		m_current = std::ranges::find( m_leafs, leafnum, []( const Leaf& leaf ){ return leaf.columns[0]; } ) - m_leafs.begin();
+	}
+}
+
+void DVisDrawer::ui_build( ui::Ui& ui, const ui::Rect& rect ){
+	mu_Context& mu = ui.mu();
+	ui::Rect area = ui::inset( rect, ui.px( 4 ) );
+	ui::Rect bottom = ui::cutBottom( area, 2 * ( ui.rowHeight() + ui.px( 4 ) ) );
+
+	static ui::Column columns[]{ { "", 40 }, { "leaf #", 80 }, { "leafs visible", 95 }, { "surfs visible", 95 }, { "shaders visible", 110 } }; // the first one has numbers of rows
+	constexpr const char* table = "!leafs";
+	mu_push_id( &mu, table, int( strlen( table ) ) );
+	if( std::exchange( m_scrollToCurrent, false ) && m_current >= 0 ){
+		ui::listScrollTo( ui, "!list", m_current );
+	}
+	// arrows work in the table without a click into it
+	if( g_visWindow.active() ){
+		if( mu.focus == 0 && !ui.modal() && !ui.popupOpen() ){
+			mu_push_id( &mu, "!list", 5 );
+			mu_set_focus( &mu, ui.id( "!rows" ) );
+			mu_pop_id( &mu );
 		}
-		return QDialog::event( event );
+		ui.claimKeyboard(); // no shortcuts
 	}
-};
+	mu_pop_id( &mu );
 
-void DVisDrawer::ui_create(){
-	m_dialog = new VisDialog( g_pRadiantWnd, Qt::Dialog | Qt::WindowCloseButtonHint );
-	m_dialog->setWindowTitle( "BSP leafs" );
-
+	int current = m_current, title = -1;
+	const ui::ListEvent event = ui::table( ui, table, area, columns, int( m_leafs.size() ), current, [this]( int row, int column ){
+		return std::to_string( column == 0 ? row + 1 : m_leafs[row].columns[column - 1] );
+	}, &title );
+	if( event.changed ){
+		ui.post( [leafnum = m_leafs[current].columns[0]]{
+			if( g_VisView ){
+				g_VisView->ui_leaf_show( leafnum );
+			}
+		} );
+	}
+	if( title > 0 ){
+		m_sortDescending = title - 1 == m_sortColumn && !m_sortDescending;
+		m_sortColumn = title - 1;
+		ui_sort();
+		ui.requestRedraw();
+	}
 	{
-		auto *vbox = new QVBoxLayout( m_dialog );
-		{
-			m_table = new QTableWidget( 0, 4 );
-			vbox->addWidget( m_table );
-			m_table->setHorizontalHeaderLabels( { "leaf #", "leafs visible", "surfs visible", "shaders visible" } );
-			m_table->horizontalHeader()->setSortIndicator( 2, Qt::SortOrder::DescendingOrder ); // sort by nsurfs
-			m_table->setSizeAdjustPolicy( QAbstractScrollArea::SizeAdjustPolicy::AdjustToContentsOnFirstShow );
-			m_table->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
-			QObject::connect( m_table, &QTableWidget::currentCellChanged, [this]( int currentRow, int currentColumn, int previousRow, int previousColumn ){
-				// globalOutputStream() << previousRow << "->" << currentRow << ";" << previousColumn << "->" << currentColumn << "\n";
-				if( currentRow != previousRow && currentRow >= 0 ){
-					const int leafnum = m_table->item( currentRow, 0 )->data( Qt::ItemDataRole::DisplayRole ).toInt();
-					SetList( BuildTrace( leafnum, m_colorPerSurf ) );
-					m_windings = BuildLeafWindings( leafnum );
-				}
-			} );
-			m_table->setSelectionBehavior( QAbstractItemView::SelectionBehavior::SelectRows );
-			m_table->setSelectionMode( QAbstractItemView::SelectionMode::SingleSelection );
-		}
-		{
-			auto *check = new QCheckBox( "Color per leaf" );
-			vbox->addWidget( check );
-			QObject::connect( check, &QCheckBox::stateChanged, [check, this]( int on ){
-				if( on )
-					check->setText( "Color per surface" );
-				else
-					check->setText( "Color per leaf" );
-				m_colorPerSurf = on;
-				const int row = m_table->currentRow();
-				ClearPoints();
-				m_table->setCurrentCell( row, 0 );
-			} );
-		}
-		{
-			auto *butt = new QPushButton( "From Cam or Selection" );
-			vbox->addWidget( butt );
-			QObject::connect( butt, &QPushButton::clicked, []( bool ){ DoVisAnalyse(); } );
-		}
+		mu_push_id( &mu, table, int( strlen( table ) ) );
+		int x = area.x - mu_get_container( &mu, "!list" )->scroll.x;
+		mu_pop_id( &mu );
+		for( int i = 0; i <= m_sortColumn + 1; ++i )
+			x += ui.px( columns[i].width );
+		const ui::Rect header{ area.x, area.y, area.w, ui.rowHeight() };
+		mu_push_clip_rect( &mu, header );
+		ui.drawIcon( { x - ui.px( 18 ), header.y, ui.px( 14 ), header.h }, m_sortDescending ? ":down" : ":up", ui.px( 12 ), ui.theme().accent );
+		mu_pop_clip_rect( &mu );
+	}
+
+	ui::cutTop( bottom, ui.px( 4 ) );
+	mu_layout_set_next( &mu, ui::cutTop( bottom, ui.rowHeight() ), 0 );
+	bool colorPerSurf = m_colorPerSurf;
+	if( ui::checkbox( ui, colorPerSurf ? "Color per surface" : "Color per leaf", colorPerSurf ) ){
+		m_colorPerSurf = colorPerSurf;
+		ui.post( []{
+			if( g_VisView ){
+				g_VisView->ui_colorChanged();
+			}
+		} );
+	}
+	ui::cutTop( bottom, ui.px( 4 ) );
+	mu_layout_set_next( &mu, bottom, 0 );
+	if( ui::button( ui, "From Cam or Selection" ) ){
+		ui.post( DoVisAnalyse );
+	}
+}
+
+void DVisDrawer::ui_colorChanged(){
+	const int row = m_current;
+	ClearPoints();
+	if( row >= 0 ){
+		ui_setCurrent( row );
 	}
 }
 
 void DVisDrawer::ui_leaf_add( int leafnum, int nleafs, int nsurfs, int nshaders ){
-	const int row = m_table->rowCount();
-	m_table->insertRow( row );
-	auto setColData = [&]( int col, int num ){
-		auto *item = new QTableWidgetItem();
-		item->setFlags( Qt::ItemFlag::ItemIsEnabled | Qt::ItemFlag::ItemIsSelectable );
-		item->setData( Qt::ItemDataRole::DisplayRole, num );
-		m_table->setItem( row, col, item );
-	};
-	setColData( 0, leafnum );
-	setColData( 1, nleafs );
-	setColData( 2, nsurfs );
-	setColData( 3, nshaders );
+	m_leafs.push_back( { { leafnum, nleafs, nsurfs, nshaders } } );
 }
 
 void DVisDrawer::ui_show(){
-	m_table->setSortingEnabled( true ); // enable once after construction for performance
-	m_dialog->show();
+	ui_sort(); // once after construction for performance
+	g_visWindow.show();
 }
 
 void DVisDrawer::ui_leaf_show( int leafnum ){
-	for( int i = 0; i < m_table->rowCount(); ++i )
-		if( m_table->item( i, 0 )->data( Qt::ItemDataRole::DisplayRole ).toInt() == leafnum )
-			return m_table->setCurrentCell( i, 0 );
+	for( int i = 0; i < int( m_leafs.size() ); ++i )
+		if( m_leafs[i].columns[0] == leafnum ){
+			m_scrollToCurrent = true;
+			return ui_setCurrent( i );
+		}
 }

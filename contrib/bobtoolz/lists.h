@@ -21,7 +21,7 @@
 
 #include <vector>
 #include "string/string.h"
-#include <QStringList>
+#include <string>
 
 bool LoadExclusionList( const char* filename, std::vector<CopiedString>& exclusionList );
-QStringList LoadListStore( char* filename );
+std::vector<std::string> LoadListStore( char* filename );
