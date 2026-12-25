@@ -130,11 +130,8 @@ DialogWidgets::Check(const ui::Rect& rect,
                      const char *text,
                      bool& value)
 {
-   // A disabled checkbox changes a copy.
-   bool copy = value;
    mu_layout_set_next(&ui.mu(), rect, 0);
-   ui::checkbox(ui, text, enabled ? value : copy);
-   FadeDisabled(rect);
+   ui::checkbox(ui, text, value, enabled);
 }
 
 /**
@@ -153,11 +150,10 @@ DialogWidgets::Radio(const ui::Rect& rect,
 {
    int current = value;
    mu_layout_set_next(&ui.mu(), rect, 0);
-   if (ui::radio(ui, text, current, option) && enabled)
+   if (ui::radio(ui, text, current, option, enabled, &value))
    {
       value = option;
    }
-   FadeDisabled(rect);
 }
 
 /**
@@ -299,21 +295,5 @@ DialogWidgets::Spin(const ui::Rect& rect,
       snprintf(buffer, sizeof(buffer), "%.*f", options.decimals, value);
       std::string text(buffer);
       ui::textField(ui, id, text, { .enabled = false });
-   }
-}
-
-/**
- * Cover a widget with the color of the window if it is disabled.
- *
- * @param rect The place of the widget.
- */
-void
-DialogWidgets::FadeDisabled(const ui::Rect& rect)
-{
-   if (!enabled)
-   {
-      ui::Color color = ui.theme().window;
-      color.a = 150;
-      ui.drawRect(rect, color);
    }
 }

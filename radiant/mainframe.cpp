@@ -1555,6 +1555,7 @@ void MainFrame::Create(){
 		GlobalWindowObservers_updateModifiers( Modifiers() );
 		ViewWidget::focusLost();
 	};
+	shell.ui().openLink = []( const std::string& address ){ OpenURL( address.c_str() ); };
 	shell.ui().onKey = []( ui::Key key, bool down ){
 		// the state of modifiers follows from the key itself for modifier keys
 		const auto modifier = []( uint16_t code ){

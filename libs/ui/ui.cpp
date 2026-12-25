@@ -29,6 +29,24 @@ uint64_t milliseconds(){
 }
 constexpr int c_offscreen = -0x100000;
 constexpr int c_tooltipDelay = 500;
+constexpr int c_repeatDelay = 500, c_repeatInterval = 75; // of buttons that are held
+
+/// \brief The key types a character. That is known by the text event, which follows it.
+bool typesCharacter( const Event& event, const Event* next ){
+	const Key key = event.key;
+	if ( key.code >= KeyF1 && key.code < KeyF1 + 35 ) {
+		return false;
+	}
+	if ( key.mods & ModAlt ) { // with Ctrl it is AltGr on some systems
+#if defined( __APPLE__ ) // accents, which wait for the next character
+		if ( !( key.mods & ModCtrl ) && ( key.code == '`' || key.code == 'E' || key.code == 'I' || key.code == 'N' || key.code == 'U' ) ) {
+			return true;
+		}
+#endif
+		return next != nullptr && next->type == Event::Text;
+	}
+	return !( key.mods & ModCtrl );
+}
 }
 
 Rect cutLeft( Rect& r, int size ){
@@ -186,12 +204,37 @@ void Ui::postFirst( std::function<void()> action ){
 	m_redraw = true;
 }
 
+uint64_t Ui::time() const {
+	return clock ? clock() : milliseconds();
+}
+
+/// \brief The key may move the focus or use the focused widget, so that later events belong to another one.
+bool Ui::navigates( const Event& event ) const {
+	if ( event.type != Event::KeyDown || ( navigation.items.empty() && ( m_popups.empty() || !m_popups.back().list ) ) ) {
+		return false;
+	}
+	switch ( event.key.code )
+	{
+	case KeyTab:
+	case ' ':
+	case KeyReturn:
+	case KeyEnter:
+	case KeyEscape:
+	case KeyLeft:
+	case KeyRight:
+	case KeyUp:
+	case KeyDown:
+		return true;
+	}
+	return false;
+}
+
 /// \brief Moves events to the current pass. microui sees one button change per pass, and only after it has noticed what is below the mouse.
 /// \return true if there was something
 bool Ui::takeInput(){
 	size_t taken = 0;
-	bool button = false;
-	while ( taken < m_queue.size() && !button )
+	bool button = false, single = false;
+	while ( taken < m_queue.size() && !button && !single )
 	{
 		Event& event = m_queue[taken];
 		button = event.type == Event::MouseDown || event.type == Event::MouseUp;
@@ -201,6 +244,10 @@ bool Ui::takeInput(){
 		}
 		if ( button && m_unsettled ) {
 			break; // comes again after two passes
+		}
+		single = navigates( event );
+		if ( single && taken != 0 ) {
+			break;
 		}
 		++taken;
 		m_modifiers = event.key.mods;
@@ -228,6 +275,9 @@ bool Ui::takeInput(){
 		default:
 			break;
 		}
+	}
+	if ( single && taken == 1 && m_queue[0].key.code == ' ' && m_queue.size() > 1 && m_queue[1].type == Event::Text ) {
+		++taken; // the text of this key
 	}
 	m_mu->key_down = m_modifiers & ModShift ? MU_KEY_SHIFT : 0;
 	m_events.assign( std::make_move_iterator( m_queue.begin() ), std::make_move_iterator( m_queue.begin() + taken ) );
@@ -299,8 +349,10 @@ void Ui::pass( const std::function<void()>& build ){
 	++m_pass;
 	m_keyboardClaimedBefore = std::exchange( m_keyboardClaimed, Claim::None );
 	m_tooltip.clear();
+	m_repeating = false;
+	pages.clear();
 	for ( Popup& popup : m_popups )
-		popup.container = nullptr;
+		popup.shown = std::exchange( popup.container, nullptr );
 	const int pressed = m_mu->mouse_pressed;
 	mu_Container* const root = m_mu->next_hover_root;
 
@@ -309,6 +361,7 @@ void Ui::pass( const std::function<void()>& build ){
 		mu_set_focus( m_mu.get(), field.focusRequest );
 		field.focusRequest = 0;
 	}
+	navigate();
 
 	const auto window = [this]( const char* name, const std::function<void()>& content ){
 		mu_Container* container = mu_get_container( m_mu.get(), name );
@@ -322,7 +375,7 @@ void Ui::pass( const std::function<void()>& build ){
 	const size_t modals = m_modals.size();
 	for ( size_t layer = 0; layer <= modals; ++layer )
 	{
-		const bool active = layer == modals;
+		const bool active = m_layerActive = layer == modals;
 		Input input;
 		if ( !active ) {
 			input = disableInput();
@@ -365,13 +418,16 @@ void Ui::pass( const std::function<void()>& build ){
 	}
 	mu_end( m_mu.get() );
 
-	for ( Event& event : m_events )
+	for ( size_t i = 0; i < m_events.size(); ++i )
+	{
+		Event& event = m_events[i];
 		if ( ( event.type == Event::KeyDown || event.type == Event::KeyUp ) && !event.consumed && onKey && modals == 0 ) {
-			const bool types = ( event.key.code < KeyF1 || event.key.code >= KeyF1 + 35 ) && ( event.key.mods & ( ModCtrl | ModAlt ) ) != ModCtrl; // Ctrl+Alt is AltGr on some systems
-			if ( event.type == Event::KeyUp || keyboardClaim() == Claim::None || ( keyboardClaim() == Claim::Text && !types ) ) {
+			const Event* next = i + 1 < m_events.size() ? &m_events[i + 1] : m_queue.empty() ? nullptr : &m_queue.front();
+			if ( event.type == Event::KeyUp || keyboardClaim() == Claim::None || ( keyboardClaim() == Claim::Text && !typesCharacter( event, next ) ) ) {
 				event.consumed = onKey( event.key, event.type == Event::KeyDown );
 			}
 		}
+	}
 	m_events.clear();
 	m_building = false;
 }
@@ -380,7 +436,11 @@ void Ui::runModal( const std::function<bool()>& build ){
 	ASSERT_MESSAGE( !m_building, "Ui::runModal() called from a build function: use Ui::post()" );
 	ASSERT_MESSAGE( pump, "Ui::pump is not set" );
 	closePopups();
-	const Id edited = field.id != 0 && m_mu->focus == field.id ? field.id : 0;
+	const bool navigated = ( navigation.visible || modal() ) && std::ranges::find( navigation.building, m_mu->focus, &Navigation::Item::id ) != navigation.building.end();
+	const Id edited = m_mu->focus != 0 && ( m_mu->focus == field.id || navigated ) ? m_mu->focus : 0;
+	const bool visible = navigation.visible;
+	const Id origin = navigation.origin;
+	navigation = {};
 	mu_set_focus( m_mu.get(), 0 );
 	m_mu->mouse_down = 0;
 	Modal modal{ &build, true };
@@ -390,6 +450,9 @@ void Ui::runModal( const std::function<bool()>& build ){
 		pump();
 	std::erase( m_modals, &modal );
 	mu_set_focus( m_mu.get(), 0 );
+	navigation = {};
+	navigation.visible = visible;
+	navigation.origin = origin;
 	field.focusRequest = edited; // typing goes on where it was, not to the shortcuts
 	m_redraw = true;
 }
@@ -401,6 +464,311 @@ bool Ui::keyPressed( Key key ){
 			return true;
 		}
 	return false;
+}
+
+void Ui::beginNavigation(){
+	if ( m_layerActive ) {
+		navigation.building.clear(); // only one window has the keyboard
+		navigation.collecting = true;
+	}
+}
+
+void Ui::control( Id id, Rect rect, Control kind, bool enabled, const void* group, bool checked ){
+	const bool reachable = enabled && navigation.collecting && m_popupDepth == 0;
+	// elsewhere a clicked button must not take keys from the shortcuts
+	const bool hold = kind == Control::Field || kind == Control::List || kind == Control::Editor || ( reachable && ( modal() || navigation.visible ) );
+	mu_update_control( m_mu.get(), id, rect, enabled ? hold ? MU_OPT_HOLDFOCUS : 0 : MU_OPT_NOINTERACT );
+	if ( !reachable ) {
+		return;
+	}
+	navigation.building.push_back( { id, kind, rect, group, checked } );
+	if ( m_mu->mouse_pressed != 0 && m_mu->focus == id ) {
+		navigation.origin = id;
+	}
+	if ( navigation.reveal == id ) {
+		navigation.reveal = 0;
+		if ( !pages.empty() && pages.back() != nullptr ) {
+			mu_Container& page = *pages.back();
+			const int margin = m_mu->style->padding;
+			const int above = rect.y - margin - page.body.y, below = rect.y + rect.h + margin - page.body.y - page.body.h;
+			if ( above < 0 || below > 0 ) {
+				page.scroll.y = std::max( 0, page.scroll.y + ( above < 0 ? above : below ) );
+				m_redraw = true;
+			}
+		}
+	}
+}
+
+void Ui::drawFocus( Id id, Rect rect ){
+	if ( focused( id ) ) {
+		drawBox( rect, m_theme.accent );
+		drawBox( inset( rect, 1 ), m_theme.accent );
+	}
+}
+
+void Ui::focusItem( Id id ){
+	mu_set_focus( m_mu.get(), id );
+	navigation.origin = navigation.reveal = id;
+	navigation.visible = true;
+}
+
+void Ui::focusNext( bool back ){
+	const auto& items = navigation.items;
+	const auto position = [&]( Id id ){
+		return int( std::ranges::find( items, id, &Navigation::Item::id ) - items.begin() );
+	};
+	const int count = int( items.size() );
+	int index = position( m_mu->focus );
+	if ( index == count ) {
+		index = position( navigation.origin );
+	}
+	if ( index == count ) {
+		index = back ? 0 : count - 1;
+	}
+	for ( int i = 0; i < count; ++i )
+	{
+		index = ( index + ( back ? count - 1 : 1 ) ) % count;
+		// only the chosen radio button of a group
+		const Navigation::Item& item = items[index];
+		if ( item.kind != Control::Radio || item.checked || std::ranges::none_of( items, [&item]( const Navigation::Item& other ){ return other.group == item.group && other.checked; } ) ) {
+			focusItem( item.id );
+			return;
+		}
+	}
+}
+
+/// \brief Handles the keys that choose and use widgets, before anything else sees them.
+void Ui::navigate(){
+	Navigation& nav = navigation;
+	nav.items.swap( nav.building );
+	nav.building.clear();
+	nav.collecting = false;
+	nav.activated = nav.stepped = 0;
+	// buttons at the right edge are built from right to left
+	const auto sameRow = []( const Navigation::Item& a, const Navigation::Item& b ){
+		return std::abs( a.rect.y * 2 + a.rect.h - b.rect.y * 2 - b.rect.h ) < a.rect.h;
+	};
+	for ( size_t begin = 0; begin < nav.items.size(); )
+	{
+		size_t end = begin + 1;
+		while ( end < nav.items.size() && sameRow( nav.items[end - 1], nav.items[end] ) && nav.items[end].rect.x < nav.items[end - 1].rect.x )
+			++end;
+		std::reverse( nav.items.begin() + begin, nav.items.begin() + end );
+		begin = end;
+	}
+	if ( m_mu->mouse_pressed != 0 ) {
+		nav.visible = false;
+	}
+
+	const bool editing = field.id != 0 && m_mu->focus == field.id;
+	if ( !m_popups.empty() && m_popups.back().list ) {
+		navigatePopup( m_popups.back() );
+		return;
+	}
+	if ( nav.items.empty() || m_keyboardClaimedBefore == Claim::All || drag.active || ( !m_popups.empty() && !editing ) ) {
+		return;
+	}
+	const auto item = std::ranges::find( nav.items, m_mu->focus, &Navigation::Item::id );
+	if ( item == nav.items.end() && editing ) { // in another window
+		return;
+	}
+	for ( Event& event : m_events )
+	{
+		const uint16_t code = event.key.code;
+		const uint8_t mods = event.key.mods & ~ModKeypad;
+		if ( event.type != Event::KeyDown || event.consumed || ( mods != 0 && !( code == KeyTab && mods == ModShift ) ) ) {
+			continue;
+		}
+		if ( code == KeyTab ) {
+			if ( item == nav.items.end() || item->kind != Control::Editor ) {
+				event.consumed = true;
+				focusNext( mods != 0 );
+			}
+			return;
+		}
+		if ( item == nav.items.end() || item->kind == Control::Field || item->kind == Control::List || item->kind == Control::Editor ) {
+			return; // these handle their keys
+		}
+		const bool arrow = code == KeyLeft || code == KeyRight || code == KeyUp || code == KeyDown;
+		if ( code == ' ' || ( item->kind == Control::Button && nav.visible && ( code == KeyReturn || code == KeyEnter ) ) ) {
+			nav.activated = item->id;
+			nav.visible = true;
+			event.consumed = true;
+			for ( Event& text : m_events )
+				text.consumed |= text.type == Event::Text;
+			return;
+		}
+		if ( item->kind == Control::Slider || item->kind == Control::Combo ) {
+			const int more = item->kind == Control::Slider ? 1 : -1; // the first one of a list is above
+			const int steps = code == KeyUp ? more
+			                : code == KeyDown ? -more
+			                : code == KeyPageUp ? 10 * more
+			                : code == KeyPageDown ? -10 * more
+			                : code == KeyHome ? -Navigation::toEnd
+			                : code == KeyEnd ? Navigation::toEnd
+			                : item->kind == Control::Combo ? 0
+			                : code == KeyRight ? 1
+			                : code == KeyLeft ? -1 : 0;
+			if ( steps != 0 || arrow ) {
+				nav.stepped = item->id;
+				nav.steps = steps;
+				nav.visible = true;
+				event.consumed = true;
+			}
+		}
+		else if ( arrow ) {
+			event.consumed = true;
+			const bool back = code == KeyLeft || code == KeyUp;
+			if ( item->kind != Control::Radio ) {
+				focusNext( back );
+				return;
+			}
+			// choose the neighbour in the group
+			for ( auto other = item; back ? other != nav.items.begin() : ++other != nav.items.end(); )
+			{
+				if ( back ) {
+					--other;
+				}
+				if ( other->kind == Control::Radio && other->group == item->group ) {
+					focusItem( other->id );
+					nav.activated = other->id;
+					break;
+				}
+			}
+		}
+		return;
+	}
+}
+
+/// \brief Keys of openList().
+void Ui::navigatePopup( Popup& popup ){
+	if ( std::ranges::any_of( m_events, []( const Event& event ){ return event.type == Event::MouseMove; } ) ) {
+		popup.highlighted = -1; // the mouse chooses again
+	}
+	bool close = false;
+	for ( Event& event : m_events )
+	{
+		const uint16_t code = event.key.code;
+		if ( event.type == Event::Text ) {
+			event.consumed = true;
+		}
+		if ( event.type != Event::KeyDown || event.consumed || code == KeyShift || code == KeyControl || code == KeyAlt || code == KeyMeta ) {
+			continue;
+		}
+		event.consumed = true; // no shortcuts while it is open
+		const int last = popup.items - 1;
+		const int before = popup.highlighted;
+		switch ( code )
+		{
+		case KeyEscape:
+			close = true;
+			break;
+		case ' ':
+		case KeyReturn:
+		case KeyEnter:
+			popup.activate = before >= 0;
+			break;
+		case KeyDown:
+			popup.highlighted = std::min( before + 1, last );
+			break;
+		case KeyUp:
+			popup.highlighted = before < 0 ? last : std::max( before - 1, 0 );
+			break;
+		case KeyHome:
+		case KeyPageUp:
+			popup.highlighted = std::min( 0, last );
+			break;
+		case KeyEnd:
+		case KeyPageDown:
+			popup.highlighted = last;
+			break;
+		}
+		popup.reveal |= popup.highlighted != before;
+	}
+	if ( close ) {
+		m_popups.pop_back();
+		m_redraw = true;
+	}
+}
+
+void Ui::openList( Id id, Rect anchor, int highlighted ){
+	openPopup( id, anchor );
+	m_popups.back().list = true;
+	m_popups.back().highlighted = highlighted;
+	m_popups.back().reveal = true;
+}
+
+Ui::ItemState Ui::nextItem( Rect rect, bool enabled ){
+	if ( !enabled || m_popupDepth == 0 || m_popupDepth > int( m_popups.size() ) || !m_popups[m_popupDepth - 1].list ) {
+		return ItemState::None;
+	}
+	Popup& popup = m_popups[m_popupDepth - 1];
+	if ( popup.next++ != popup.highlighted ) {
+		return ItemState::None;
+	}
+	if ( popup.reveal && popup.width != 0 ) {
+		popup.reveal = false;
+		const Rect body = popup.container->body;
+		const int above = rect.y - body.y, below = rect.y + rect.h - body.y - body.h;
+		if ( popup.height > m_height && ( above < 0 || below > 0 ) ) {
+			popup.container->scroll.y = std::max( 0, popup.container->scroll.y + ( above < 0 ? above : below ) );
+			m_redraw = true;
+		}
+	}
+	return std::exchange( popup.activate, false ) ? ItemState::Activated : ItemState::Highlighted;
+}
+
+bool Ui::popupHovered() const {
+	return m_mu->hover_root != nullptr && std::ranges::find( m_popups, m_mu->hover_root, &Popup::shown ) != m_popups.end();
+}
+
+int Ui::heldSteps( Id id, Rect rect ){
+	if ( m_mu->mouse_pressed == MouseLeft && m_mu->focus == id ) {
+		m_repeat = { id, time() + c_repeatDelay };
+		m_repeating = true;
+		return 1;
+	}
+	if ( m_repeat.id != id ) {
+		return 0;
+	}
+	if ( m_mu->focus != id || m_mu->mouse_down != MouseLeft ) {
+		m_repeat = {};
+		return 0;
+	}
+	m_repeating = true;
+	const uint64_t now = time();
+	if ( now < m_repeat.next || !mu_mouse_over( m_mu.get(), rect ) ) {
+		return 0;
+	}
+	m_repeat.next += c_repeatInterval;
+	if ( m_repeat.next <= now ) { // don't catch up after a long frame
+		m_repeat.next = now + c_repeatInterval;
+	}
+	return 1;
+}
+
+int Ui::wheelSteps( Id id, Rect rect, bool always ){
+	if ( !mu_mouse_over( m_mu.get(), rect ) ) {
+		return 0;
+	}
+	if ( !always && std::ranges::any_of( pages, [this]( const mu_Container* page ){ return page != nullptr && page->content_size.y + m_mu->style->padding * 2 > page->body.h; } ) ) {
+		return 0;
+	}
+	if ( m_wheelRest.id != id ) {
+		m_wheelRest = { id, 0 };
+	}
+	for ( Event& event : m_events )
+		if ( event.type == Event::Wheel && !event.consumed && event.wheel != 0 ) {
+			event.consumed = true;
+			m_mu->scroll_delta = {};
+			if ( m_wheelRest.notches * event.wheel < 0 ) {
+				m_wheelRest.notches = 0;
+			}
+			m_wheelRest.notches += event.wheel; // touchpads send parts
+		}
+	const int steps = int( m_wheelRest.notches );
+	m_wheelRest.notches -= steps;
+	return steps;
 }
 
 void Ui::drawTextAt( Font& font, std::string_view text, int x, int y, Color colour ){
@@ -561,6 +929,7 @@ bool Ui::beginPopup( Id id, int minWidth ){
 	mu_push_clip_rect( m_mu.get(), rect );
 	popup.container = container;
 	popup.wantedWidth = 0;
+	popup.next = 0;
 	++m_popupDepth;
 	return true;
 }
@@ -580,6 +949,7 @@ void Ui::endPopup(){
 		return;
 	}
 	Popup& popup = m_popups[m_popupDepth];
+	popup.items = popup.next;
 	const int width = std::max( popup.wantedWidth + m_mu->style->padding * 2, px( 40 ) );
 	const int height = popup.container->content_size.y + m_mu->style->padding * 2;
 	if ( width != popup.width || height != popup.height ) {
@@ -604,9 +974,9 @@ void Ui::drawTooltip(){
 	}
 	else if ( m_tooltip != m_tooltipShown ) {
 		m_tooltipShown = m_tooltip;
-		m_tooltipSince = milliseconds();
+		m_tooltipSince = time();
 	}
-	if ( !drag.active && milliseconds() - m_tooltipSince < c_tooltipDelay ) {
+	if ( !drag.active && time() - m_tooltipSince < c_tooltipDelay ) {
 		m_tooltipPending = true;
 		return;
 	}

@@ -67,21 +67,9 @@ class ConfigWindow final : public PluginWindow
 		ui::cutTop( group.rect, ui.px( 4 ) );
 		return rect;
 	}
-	/// \brief Shows that a widget is disabled. It has got a copy of the value.
-	static void fade( ui::Ui& ui, const ui::Rect& rect ){
-		ui::Color color = ui.theme().window;
-		color.a = 150;
-		ui.drawRect( rect, color );
-	}
 	static bool check( ui::Ui& ui, const ui::Rect& rect, const char* name, bool& param, bool enabled ){
-		bool value = param;
 		mu_layout_set_next( &ui.mu(), rect, 0 );
-		ui::checkbox( ui, name, value );
-		if ( !enabled ) {
-			fade( ui, rect );
-			return false;
-		}
-		return std::exchange( param, value ) != value;
+		return ui::checkbox( ui, name, param, enabled );
 	}
 	/// \param lines of the content
 	static Group add_group( ui::Ui& ui, Group& parent, const char *name, bool& param, float lines, bool changeShaders ){
@@ -111,18 +99,9 @@ class ConfigWindow final : public PluginWindow
 		float number = param;
 		mu_push_id( &ui.mu(), &param, sizeof( &param ) );
 		mu_layout_set_next( &ui.mu(), rect, 0 );
-		ui::slider( ui, "!slider", number, min, max, "" );
+		ui::slider( ui, "!slider", number, min, max, "", 1, group.enabled );
 		mu_pop_id( &ui.mu() );
-		if ( !group.enabled ) {
-			fade( ui, rect );
-			return;
-		}
-		int value = std::lround( number );
-		for ( ui::Event& event : ui.events() )
-			if ( event.type == ui::Event::Wheel && !event.consumed && event.wheel != 0 && mu_mouse_over( &ui.mu(), rect ) ) {
-				event.consumed = true;
-				value = std::clamp( value + ( event.wheel > 0 ? 3 : -3 ), min, max );
-			}
+		const int value = std::lround( number );
 		if ( std::exchange( param, value ) != value ) {
 			changed( ui, changeShaders );
 		}

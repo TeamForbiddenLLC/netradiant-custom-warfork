@@ -1,0 +1,46 @@
+# dialogs and tool windows are used with the keyboard only
+window 1200 800
+view XY 0 0 0 1
+# Tab and Space are for the dialog, Return presses the button that has the frame
+command BrushIcosahedron
+expect Subdivisions:
+key Tab
+key Space
+grab check Arbitrary sides
+key Tab
+key Tab
+key Return
+expect-not Subdivisions:
+save cancelled.map
+expect-file cancelled.map 24 blx_grey
+# the numbers of a tool window, then its buttons
+click -32 -32 shift
+command ArbitraryRotation
+expect Arbitrary rotation
+key Tab
+key Tab
+type 90
+key Tab
+key Tab
+key Tab
+grab buttons Arbitrary rotation
+key Space
+expect Arbitrary rotation
+save rotated.map
+# back to Cancel
+key Shift+Tab
+key Space
+expect-not Arbitrary rotation
+key Space
+save cloned.map
+# the list of pages, a page and the buttons of the preferences
+command Preferences
+wait 50
+type cam
+expect Camera View Preferences
+key Tab
+key Tab
+key Tab
+grab page NetRadiant Preferences
+key Escape
+expect-not NetRadiant Preferences

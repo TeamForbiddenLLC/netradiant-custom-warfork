@@ -138,15 +138,13 @@ bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOp
 				event.consumed = true;
 				stepBy( event.key.code == ui::KeyPageUp ? 10 : -10, 1 );
 			}
-			else if ( event.type == ui::Event::Wheel && event.wheel != 0 && mu_mouse_over( &mu, rect ) ) {
-				event.consumed = true;
-				mu.scroll_delta = {}; // the page stays
-				stepBy( event.wheel > 0 ? 1 : -1, factor( event.key.mods ) );
-			}
 			else if ( event.type == ui::Event::KeyDown && ( event.key.code == ui::KeyUp || event.key.code == ui::KeyDown ) ) {
 				down = event.key.code == ui::KeyDown;
 			}
 		}
+	}
+	if ( const int steps = ui.wheelSteps( id, rect, editing ) ) {
+		stepBy( steps, factor( ui.modifiers() ) );
 	}
 	mu_layout_set_next( &mu, rect, 0 );
 	ui::spinBox( ui, name, value, { .min = item.min, .max = item.max, .step = step( !down ), .decimals = item.decimals } );
@@ -155,12 +153,6 @@ bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOp
 
 static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth ){
 	const bool enabled = item.enabled();
-	// widgets without an own disabled state work on a copy, so they show the value and don't change it
-	DialogItem copy;
-	if ( !enabled ) {
-		copy = item;
-	}
-	DialogItem& value = enabled ? item : copy;
 	ui::Rect label;
 	const auto field = [&]( std::initializer_list<int> widths, int height = 0 ){
 		std::vector<int> all{ labelWidth };
@@ -178,7 +170,7 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 	{
 	case DialogItem::CheckBox:
 		field( { -1 } );
-		ui::checkbox( ui, item.text, value.checked );
+		ui::checkbox( ui, item.text, item.checked, enabled );
 		break;
 	case DialogItem::Combo:
 		field( { -1 } );
@@ -194,9 +186,9 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 		break;
 	case DialogItem::Slider: {
 		field( { -1 } );
-		float number = value.number;
-		if ( ui::slider( ui, "!value", number, item.min, item.max, item.decimals == 0 ? "%.0f" : "%.1f" ) ) {
-			value.number = std::round( number / item.step ) * item.step;
+		float number = item.number;
+		if ( ui::slider( ui, "!value", number, item.min, item.max, item.decimals == 0 ? "%.0f" : "%.1f", item.keyStep, enabled ) ) {
+			item.number = std::round( number / item.step ) * item.step;
 		}
 		break;
 	}
@@ -208,7 +200,7 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 		mu_layout_row( &ui.mu(), int( widths.size() ), widths.data(), 0 );
 		ui::label( ui, item.name, MU_OPT_ALIGNRIGHT );
 		for ( size_t i = 0; i < item.options.size(); ++i )
-			ui::radio( ui, item.options[i], value.index, int( i ) );
+			ui::radio( ui, item.options[i], item.index, int( i ), enabled );
 		break;
 	}
 	case DialogItem::RadioIcons: {
@@ -220,22 +212,23 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 		{
 			const ui::Rect rect = ui::next( ui );
 			const ui::Id id = ui.id( item.options[i] );
-			mu_update_control( &ui.mu(), id, rect, 0 );
-			if ( ui.pressed( id ) ) {
-				value.index = int( i );
+			ui.control( id, rect, ui::Ui::Control::Radio, enabled, &item, item.index == int( i ) );
+			if ( enabled && ui.pressed( id ) ) {
+				item.index = int( i );
 			}
 			ui.drawIcon( rect, item.options[i], ui.px( 48 ) );
-			ui.drawBox( rect, value.index == int( i ) ? ui.theme().accent : ui.theme().border );
+			ui.drawBox( rect, item.index == int( i ) ? ui.theme().accent : ui.theme().border );
+			ui.drawFocus( id, ui::inset( rect, ui.px( 2 ) ) );
 		}
 		break;
 	}
 	case DialogItem::Text:
 		field( { -1 } );
-		ui::textField( ui, "!value", value.string, { .suggestions = value.options, .enabled = enabled } );
+		ui::textField( ui, "!value", item.string, { .suggestions = item.options, .enabled = enabled } );
 		break;
 	case DialogItem::Path:
 		field( { ui.px( -90 ), -1 } );
-		ui::textField( ui, "!value", value.string, { .enabled = enabled } );
+		ui::textField( ui, "!value", item.string, { .enabled = enabled } );
 		if ( ui::button( ui, "Browse...", enabled ) ) {
 			ui.post( [&item]{
 				const std::string start = path_is_absolute( item.string.c_str() ) ? item.string : std::string();
@@ -264,11 +257,6 @@ static void DialogItem_build( ui::Ui& ui, DialogItem& item, const int labelWidth
 	}
 	const ui::Rect last = ui.mu().last_rect;
 	const ui::Rect line{ label.x, last.y, last.x + last.w - label.x, last.h };
-	if ( !enabled && ( item.type == DialogItem::CheckBox || item.type == DialogItem::Slider ) ) { // fade it
-		ui::Color colour = ui.theme().panel;
-		colour.a = 150;
-		ui.drawRect( last, colour );
-	}
 	if ( !item.tooltip.empty() && mu_mouse_over( &ui.mu(), line ) ) {
 		ui.tooltip( item.tooltip );
 	}
@@ -409,13 +397,15 @@ DialogItem* Dialog::addCombo( DialogForm* form, const char* name, int& data, Str
 
 DialogItem* Dialog::addSlider( DialogForm* form, const char* name, int& data, int lower, int upper, int step_increment, int page_increment ){
 	DialogItem* item = DialogForm_addInt( form, DialogItem::Slider, name, lower, upper, IntImportCaller( data ), IntExportCaller( data ) );
-	item->step = step_increment;
+	item->step = 1;
+	item->keyStep = step_increment;
 	return item;
 }
 
 DialogItem* Dialog::addSlider( DialogForm* form, const char* name, float& data, double lower, double upper, double step_increment, double page_increment ){
 	DialogItem* item = DialogForm_addFloat( form, DialogItem::Slider, name, lower, upper, 1, FloatImportCaller( data ), FloatExportCaller( data ) );
 	item->step = .1; // as before, whatever the caller asks for
+	item->keyStep = step_increment;
 	return item;
 }
 

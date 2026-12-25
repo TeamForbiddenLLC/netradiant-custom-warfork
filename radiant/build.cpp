@@ -1071,7 +1071,7 @@ EMessageBoxReturn BuildMenuDialog_construct( ProjectList& projectList ){
 			ret = result;
 			open = false;
 		};
-		ui::beginDialog( ui, "Build Menu", 700, showVariables ? 760 : 500 );
+		ui::beginDialog( ui, "Build Menu", 700, showVariables ? 760 : 500, true );
 		ui::Rect area = ui::inset( mu_get_current_container( &ui.mu() )->body, ui.px( 8 ) );
 		ui::Rect buttons = ui::cutRight( area, ui.px( 80 ) );
 		ui::cutRight( area, ui.px( 10 ) );

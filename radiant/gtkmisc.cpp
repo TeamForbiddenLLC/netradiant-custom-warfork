@@ -34,36 +34,132 @@
 
 #include "gtkmisc.h"
 
+#if defined( __APPLE__ )
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
 #include "commands.h"
 #include "generic/vector.h"
+#include "preferencesystem.h"
 #include "shell/shell.h"
 #include "stream/stringstream.h"
 #include "stream/textstream.h"
 #include "string/string.h"
 #include "toolbars.h"
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keyboard.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
+#include <memory>
 
 
 void process_gui(){
 	shell::globalShell().processEvents();
 }
 
+namespace
+{
+/// \brief Colours, which the user has saved in the colour dialog.
+ui::Color g_customColours[16];
+int g_nextCustomColour;
+
+struct CustomColours
+{
+	static void importString( const char* string ){
+		int count = 0, length = 0;
+		for ( unsigned value; count < int( std::size( g_customColours ) ) && sscanf( string, "%6x %n", &value, &length ) == 1; string += length )
+			g_customColours[count++] = ui::rgb( value >> 16 & 255, value >> 8 & 255, value & 255 );
+		g_nextCustomColour = count % int( std::size( g_customColours ) );
+	}
+	static void exportString( const StringImportCallback& importer ){
+		std::string text;
+		for ( const ui::Color& colour : g_customColours )
+			if ( colour.a != 0 ) { // used
+				char hex[8];
+				snprintf( hex, sizeof( hex ), "%02x%02x%02x ", colour.r, colour.g, colour.b );
+				text += hex;
+			}
+		importer( text.c_str() );
+	}
+};
+
+/// \brief Colour that the user picks anywhere on the screen, while the colour dialog stays open.
+struct ScreenColour
+{
+	bool picked{};
+	float rgb[3];
+};
+
+#if defined( __APPLE__ ) && defined( __BLOCKS__ )
+template<typename Result = id, typename... Arguments>
+Result objc_send( id object, const char* name, Arguments... arguments ){
+	return reinterpret_cast<Result ( * )( id, SEL, Arguments... )>( objc_msgSend )( object, sel_registerName( name ), arguments... );
+}
+
+bool ScreenColour_supported(){
+	return objc_getClass( "NSColorSampler" ) != nullptr; // since macOS 10.15
+}
+
+void ScreenColour_pick( const std::shared_ptr<ScreenColour>& result ){
+	const id sampler = objc_send( objc_send( reinterpret_cast<id>( objc_getClass( "NSColorSampler" ) ), "alloc" ), "init" );
+	objc_send<void>( sampler, "showSamplerWithSelectionHandler:", ^( id colour ){ // in the main thread; nil if cancelled
+		if ( colour != nullptr ) {
+			colour = objc_send( colour, "colorUsingColorSpace:", objc_send( reinterpret_cast<id>( objc_getClass( "NSColorSpace" ) ), "sRGBColorSpace" ) );
+		}
+		if ( colour != nullptr ) {
+			int i = 0;
+			for ( const char* component : { "redComponent", "greenComponent", "blueComponent" } )
+				result->rgb[i++] = std::clamp( float( objc_send<double>( colour, component ) ), 0.f, 1.f );
+			result->picked = true;
+			shell::globalShell().ui().requestRedraw();
+			SDL_Event wake{};
+			wake.type = SDL_EVENT_USER;
+			SDL_PushEvent( &wake );
+		}
+		objc_send<void>( sampler, "release" );
+	} );
+}
+#else
+bool ScreenColour_supported(){
+	return false;
+}
+void ScreenColour_pick( const std::shared_ptr<ScreenColour>& result ){
+}
+#endif
+}
+
+void ColorDialog_registerPreferences( PreferenceSystem& preferences ){
+	preferences.registerPreference( "CustomColors", makeCallbackF( CustomColours::importString ), makeCallbackF( CustomColours::exportString ) );
+}
+
 bool color_dialog( Vector3& color, const char* title ){
 	ui::Ui& ui = shell::globalShell().ui();
 	float rgb[3] = { color[0], color[1], color[2] };
+	double hsv[3]{}; // as in the fields: up to 359, 255, 255
 	std::string hex;
-	const auto toHex = [&rgb]{
+	const auto showHex = [&]{
 		char text[8];
 		snprintf( text, sizeof( text ), "#%02x%02x%02x", int( rgb[0] * 255 + .5f ), int( rgb[1] * 255 + .5f ), int( rgb[2] * 255 + .5f ) );
-		return std::string( text );
+		hex = text;
 	};
-	hex = toHex();
+	const auto showHsv = [&]{
+		float values[3];
+		ui::rgbToHsv( rgb, values );
+		if ( values[1] > 0 ) { // grey keeps the hue
+			hsv[0] = int( values[0] * 360 + .5f ) % 360;
+		}
+		hsv[1] = int( values[1] * 255 + .5f );
+		hsv[2] = int( values[2] * 255 + .5f );
+	};
+	showHex();
+	showHsv();
+	const auto screenColour = std::make_shared<ScreenColour>(); // the answer may come after the dialog was closed
 	bool running = true, accepted = false;
 	ui.runModal( [&]{
 		// text fields use these keys too
@@ -73,26 +169,43 @@ bool color_dialog( Vector3& color, const char* title ){
 				accept |= event.key.code == ui::KeyReturn || event.key.code == ui::KeyEnter;
 				reject |= event.key.code == ui::KeyEscape;
 			}
-		ui::beginDialog( ui, title, 380, 365 );
+		ui::beginDialog( ui, title, 380, 478 );
 		ui::row( ui, { -1 }, ui.px( 240 ) );
-		bool changed = ui::colourPicker( ui, "!colour", rgb );
-		ui::row( ui, { ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), -1 } );
+		bool changed = false; // others than the fields of hue, saturation and value
+		if ( ui::colourPicker( ui, "!colour", rgb ) ) {
+			changed = true;
+			hsv[0] = int( ui.picker.hue * 360 + .5f ) % 360;
+		}
+		const auto spinner = [&ui]( const char* label, double& value, double max ){
+			ui::label( ui, label );
+			mu_push_id( &ui.mu(), label, 1 );
+			const bool changed = ui::spinBox( ui, "!channel", value, { .min = 0, .max = max } );
+			mu_pop_id( &ui.mu() );
+			return changed;
+		};
+		const std::initializer_list<int> widths{ ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), ui.px( 14 ), ui.px( 62 ), -1 };
+		ui::row( ui, widths );
+		constexpr const char* names[] = { "H", "S", "V" };
+		bool hsvChanged = false;
+		for ( int i = 0; i < 3; ++i )
+			hsvChanged |= spinner( names[i], hsv[i], i == 0 ? 359 : 255 );
+		if ( hsvChanged ) {
+			ui::hsvToRgb( { float( hsv[0] / 360 ), float( hsv[1] / 255 ), float( hsv[2] / 255 ) }, rgb );
+			ui::setPickerHue( ui, "!colour", hsv[0] / 360 );
+			showHex();
+		}
+		ui::row( ui, widths );
 		constexpr const char* channels[] = { "R", "G", "B" };
 		for ( int i = 0; i < 3; ++i )
 		{
-			ui::label( ui, channels[i] );
 			double value = int( rgb[i] * 255 + .5f );
-			mu_push_id( &ui.mu(), &i, sizeof( i ) );
-			if ( ui::spinBox( ui, "!channel", value, { .min = 0, .max = 255 } ) ) {
+			if ( spinner( channels[i], value, 255 ) ) {
 				rgb[i] = value / 255;
 				changed = true;
 			}
-			mu_pop_id( &ui.mu() );
 		}
-		if ( changed ) {
-			hex = toHex();
-		}
-		if ( ui::textField( ui, "!hex", hex ) & ui::Changed ) {
+		const bool typed = ui::textField( ui, "!hex", hex ) & ui::Changed;
+		if ( typed ) {
 			const char* digits = hex.c_str() + ( hex.starts_with( '#' ) ? 1 : 0 );
 			unsigned value;
 			int length = 0;
@@ -100,8 +213,51 @@ bool color_dialog( Vector3& color, const char* title ){
 				rgb[0] = ( value >> 16 & 255 ) / 255.f;
 				rgb[1] = ( value >> 8 & 255 ) / 255.f;
 				rgb[2] = ( value & 255 ) / 255.f;
+				showHsv();
 			}
 		}
+
+		const int swatch = ui.px( 41 );
+		ui::row( ui, { swatch, swatch, swatch, swatch, swatch, swatch, swatch, swatch } );
+		for ( size_t i = 0; i < std::size( g_customColours ); ++i )
+		{
+			const ui::Color& colour = g_customColours[i];
+			const ui::Rect rect = ui::next( ui );
+			const ui::Id id = ui.id( "!custom" + std::to_string( i ) );
+			ui.control( id, rect, ui::Ui::Control::Button, colour.a != 0 );
+			ui.drawRect( rect, colour.a != 0 ? colour : ui.theme().panel );
+			ui.drawBox( rect, colour.a != 0 && ui.mu().hover == id ? ui.theme().accent : ui.theme().border );
+			ui.drawFocus( id, rect );
+			if ( colour.a != 0 && ui.pressed( id ) ) {
+				rgb[0] = colour.r / 255.f;
+				rgb[1] = colour.g / 255.f;
+				rgb[2] = colour.b / 255.f;
+				changed = true;
+			}
+		}
+		ui::row( ui, { ui.px( 180 ), -1 } );
+		if ( ui::button( ui, "Add to Custom Colors" ) ) {
+			g_customColours[g_nextCustomColour] = ui::rgb( int( rgb[0] * 255 + .5f ), int( rgb[1] * 255 + .5f ), int( rgb[2] * 255 + .5f ) );
+			g_nextCustomColour = ( g_nextCustomColour + 1 ) % int( std::size( g_customColours ) );
+			ui.requestRedraw();
+		}
+		static const bool canPick = ScreenColour_supported();
+		if ( !canPick ) {
+			ui::label( ui, "" );
+		}
+		else if ( ui::button( ui, "Pick Screen Color", !shell::globalShell().offscreen() ) ) {
+			ui.post( [screenColour]{ ScreenColour_pick( screenColour ); } );
+		}
+		if ( std::exchange( screenColour->picked, false ) ) {
+			std::ranges::copy( screenColour->rgb, rgb );
+			changed = true;
+		}
+		if ( changed ) {
+			showHsv();
+			showHex();
+			ui.requestRedraw(); // the fields are already built
+		}
+
 		ui::row( ui, { ui.px( -170 ), ui.px( -85 ), -1 } );
 		ui::label( ui, "" );
 		accept |= ui::button( ui, "OK" );

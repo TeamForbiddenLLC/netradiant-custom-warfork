@@ -198,6 +198,9 @@ bool TextEdit::key( Key key, const Clipboard& clipboard, int pageLines ){
 	const bool ctrl = key.mods & ModCtrl;
 	// macOS moves by words with Option; Control does this elsewhere
 	const bool word = key.mods & ( ModCtrl | ModAlt );
+	if ( ( key.mods & ModAlt ) && key.code != KeyLeft && key.code != KeyRight && key.code != KeyUp && key.code != KeyDown && key.code != KeyBackspace && key.code != KeyDelete ) {
+		return false; // may be a shortcut
+	}
 	const int lineIndex = lineAt( m_cursor );
 #if defined( __APPLE__ )
 	if ( ctrl && !( key.mods & ModAlt ) && ( key.code == KeyLeft || key.code == KeyRight || ( m_multiline && ( key.code == KeyUp || key.code == KeyDown ) ) ) ) {

@@ -34,7 +34,7 @@ void OpenURL( const char *url ){
 	// let's put a little comment
 	globalOutputStream() << "OpenURL: " << url << '\n';
 	// local paths need the scheme and must not contain special characters of addresses
-	const bool local = strstr( url, "://" ) == nullptr;
+	const bool local = strstr( url, "://" ) == nullptr && strncmp( url, "mailto:", 7 ) != 0;
 	std::string address = local ? url[0] == '/' ? "file://" : "file:///" : "";
 	for ( const char* c = url; *c != '\0'; ++c )
 	{

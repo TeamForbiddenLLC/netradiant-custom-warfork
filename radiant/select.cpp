@@ -1595,11 +1595,17 @@ protected:
 	void build( ui::Ui& ui, const ui::Rect& rect ) override {
 		ui::beginRegion( ui, "!content", rect, false );
 		constexpr struct { const char *axis, *button; } rows[] = { { "X", "OK" }, { "Y", "Cancel" }, { "Z", "Apply" } };
+		ui::Rect buttons[3];
 		for ( int i = 0; i < 3; ++i )
 		{
 			ui::row( ui, { ui.px( 24 ), ui.px( -90 ), -1 } );
 			ui::label( ui, rows[i].axis, MU_OPT_ALIGNCENTER );
 			Spinner_build( ui, rows[i].axis, m_values[i], m_options, ui.mu().last_rect );
+			buttons[i] = ui::next( ui );
+		}
+		for ( int i = 0; i < 3; ++i ) // after the numbers, also for the Tab key
+		{
+			mu_layout_set_next( &ui.mu(), buttons[i], 0 );
 			if ( ui::button( ui, rows[i].button ) ) {
 				ui.post( [this, i]{ i == 0 ? accept() : i == 1 ? close() : apply(); } );
 			}

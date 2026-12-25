@@ -28,6 +28,7 @@ void drawButton( Ui& ui, Id id, Rect rect, bool active, bool enabled ){
 	const Theme& theme = ui.theme();
 	ui.drawRect( rect, active ? theme.buttonActive : enabled && ui.mu().hover == id ? theme.buttonHover : theme.button );
 	ui.drawBox( rect, active ? theme.accent : theme.border );
+	ui.drawFocus( id, rect );
 }
 bool containsNoCase( std::string_view text, std::string_view part ){
 	return std::search( text.begin(), text.end(), part.begin(), part.end(), []( char a, char b ){ return tolower( static_cast<unsigned char>( a ) ) == tolower( static_cast<unsigned char>( b ) ); } ) != text.end();
@@ -47,9 +48,11 @@ Rect next( Ui& ui ){
 void beginRegion( Ui& ui, std::string_view name, Rect rect, bool scroll ){
 	mu_layout_set_next( &ui.mu(), rect, 0 );
 	mu_begin_panel_ex( &ui.mu(), std::string( name ).c_str(), scroll ? 0 : MU_OPT_NOSCROLL );
+	ui.pages.push_back( scroll ? mu_get_current_container( &ui.mu() ) : nullptr );
 }
 
 void endRegion( Ui& ui ){
+	ui.pages.pop_back();
 	mu_end_panel( &ui.mu() );
 }
 
@@ -107,9 +110,94 @@ void label( Ui& ui, std::string_view text, int align ){
 	ui.drawText( next( ui ), text, ui.theme().text, align );
 }
 
+/// \brief Address in \p word, for example "(me@example.com)". Empty if there is none.
+static std::string_view findLink( std::string_view word ){
+	size_t begin = std::min( word.find( "http://" ), word.find( "https://" ) );
+	if ( begin == word.npos ) {
+		const size_t at = word.find( '@' );
+		if ( at == word.npos ) {
+			return {};
+		}
+		const auto usable = []( char c ){ return isalnum( static_cast<unsigned char>( c ) ) || c == '.' || c == '_' || c == '-' || c == '+'; };
+		begin = at;
+		while ( begin > 0 && usable( word[begin - 1] ) )
+			--begin;
+		size_t end = at + 1;
+		while ( end < word.size() && usable( word[end] ) )
+			++end;
+		while ( word[end - 1] == '.' )
+			--end;
+		const std::string_view host = word.substr( at + 1, end - at - 1 );
+		return begin == at || host.find( '.' ) == host.npos ? std::string_view() : word.substr( begin, end - begin );
+	}
+	size_t end = word.size();
+	while ( strchr( ".,;:!?)>\"'", word[end - 1] ) != nullptr )
+		--end;
+	return word.substr( begin, end - begin );
+}
+
+/// \brief Wraps text like mu_text(), and makes the addresses in it clickable.
+static void linkedText( Ui& ui, std::string_view text ){
+	mu_Context& mu = ui.mu();
+	Font& font = ui.font();
+	mu_layout_begin_column( &mu );
+	row( ui, { -1 }, font.height() );
+	int index = 0;
+	for ( size_t lineBegin = 0; lineBegin <= text.size(); )
+	{
+		const size_t lineEnd = std::min( text.find( '\n', lineBegin ), text.size() );
+		std::string_view line = text.substr( lineBegin, lineEnd - lineBegin );
+		lineBegin = lineEnd + 1;
+		Rect rect = next( ui );
+		int x = 0;
+		while ( !line.empty() )
+		{
+			const std::string_view word = line.substr( 0, line.find( ' ' ) );
+			line.remove_prefix( std::min( word.size() + 1, line.size() ) );
+			if ( x > 0 && x + font.width( word ) > rect.w ) {
+				rect = next( ui );
+				x = 0;
+			}
+			const std::string_view link = findLink( word );
+			const auto draw = [&]( std::string_view part, Color colour ){
+				ui.drawTextAt( font, part, rect.x + x, rect.y, colour );
+				x += font.width( part );
+			};
+			if ( link.empty() ) {
+				draw( word, ui.theme().text );
+			}
+			else{
+				const size_t before = link.data() - word.data();
+				draw( word.substr( 0, before ), ui.theme().text );
+				const Rect place{ rect.x + x, rect.y, font.width( link ), rect.h };
+				const Id id = ui.id( "!link" + std::to_string( index++ ) );
+				mu_update_control( &mu, id, place, 0 );
+				draw( link, ui.theme().accent );
+				if ( mu.hover == id ) {
+					ui.drawRect( { place.x, place.y + place.h - 1, place.w, 1 }, ui.theme().accent );
+				}
+				if ( ui.onShown ) {
+					ui.onShown( link, place );
+				}
+				if ( ui.pressed( id ) ) {
+					ui.post( [&ui, address = ( link.find( "://" ) == link.npos ? "mailto:" : "" ) + std::string( link )]{ ui.openLink( address ); } );
+				}
+				draw( word.substr( before + link.size() ), ui.theme().text );
+			}
+			x += font.width( " " );
+		}
+	}
+	mu_layout_end_column( &mu );
+}
+
 void paragraph( Ui& ui, const std::string& text ){
 	row( ui, { -1 } );
-	mu_text( &ui.mu(), text.c_str() );
+	if ( ui.openLink && ( text.find( '@' ) != text.npos || text.find( "://" ) != text.npos ) ) {
+		linkedText( ui, text );
+	}
+	else{
+		mu_text( &ui.mu(), text.c_str() );
+	}
 	if ( ui.onShown ) {
 		ui.onShown( text, ui.mu().last_rect ); // drawn by microui
 	}
@@ -126,7 +214,7 @@ void heading( Ui& ui, std::string_view text ){
 bool button( Ui& ui, std::string_view text, bool enabled ){
 	const Id id = ui.id( text );
 	const Rect rect = next( ui );
-	mu_update_control( &ui.mu(), id, rect, enabled ? 0 : MU_OPT_NOINTERACT );
+	ui.control( id, rect, Ui::Control::Button, enabled );
 	drawButton( ui, id, rect, false, enabled );
 	ui.drawText( inset( rect, ui.px( 3 ) ), text, enabled ? ui.theme().text : ui.theme().textDisabled, MU_OPT_ALIGNCENTER );
 	return enabled && ui.pressed( id );
@@ -135,7 +223,7 @@ bool button( Ui& ui, std::string_view text, bool enabled ){
 bool iconButton( Ui& ui, const std::string& name, std::string_view tooltip, bool active, bool enabled ){
 	const Id id = ui.id( name );
 	const Rect rect = next( ui );
-	mu_update_control( &ui.mu(), id, rect, enabled ? 0 : MU_OPT_NOINTERACT );
+	ui.control( id, rect, Ui::Control::Button, enabled );
 	drawButton( ui, id, rect, active, enabled );
 	const Color colour = name[0] == ':' ? ui.theme().text : rgb( 255, 255, 255 );
 	ui.drawIcon( rect, name, std::min( rect.w, rect.h ) - ui.px( 4 ), enabled ? colour : faded( colour ) );
@@ -145,14 +233,15 @@ bool iconButton( Ui& ui, const std::string& name, std::string_view tooltip, bool
 	return enabled && ui.pressed( id );
 }
 
-static bool choice( Ui& ui, std::string_view text, const char* frame, const char* mark, bool marked ){
+/// \param group null for a check box
+static bool choice( Ui& ui, std::string_view text, const char* frame, const char* mark, bool marked, bool enabled, const void* group ){
 	const Id id = ui.id( text );
 	const Rect rect = next( ui );
-	mu_update_control( &ui.mu(), id, rect, 0 );
+	ui.control( id, rect, group != nullptr ? Ui::Control::Radio : Ui::Control::Toggle, enabled, group, marked );
 	const int size = std::min( ui.px( 16 ), rect.h );
 	const Rect box{ rect.x, rect.y + ( rect.h - size ) / 2, size, size };
 	const Theme& theme = ui.theme();
-	const Color fill = ui.mu().hover == id ? theme.fieldHover : theme.field;
+	const Color fill = !enabled ? theme.panel : ui.mu().hover == id ? theme.fieldHover : theme.field;
 	if ( frame != nullptr ) {
 		ui.drawIcon( box, frame, size, theme.border );
 		ui.drawIcon( box, frame, size - 2, fill );
@@ -162,79 +251,131 @@ static bool choice( Ui& ui, std::string_view text, const char* frame, const char
 		ui.drawBox( box, theme.border );
 	}
 	if ( marked ) {
-		ui.drawIcon( box, mark, size, theme.accent );
+		ui.drawIcon( box, mark, size, enabled ? theme.accent : theme.textDisabled );
 	}
 	const int skip = size + ui.px( 6 );
-	ui.drawText( { rect.x + skip, rect.y, rect.w - skip, rect.h }, text, theme.text );
-	return ui.pressed( id );
+	ui.drawText( { rect.x + skip, rect.y, rect.w - skip, rect.h }, text, enabled ? theme.text : theme.textDisabled );
+	ui.drawFocus( id, { rect.x, rect.y, std::min( rect.w, skip + ui.font().width( text ) + ui.px( 4 ) ), rect.h } );
+	return enabled && ui.pressed( id );
 }
 
-bool checkbox( Ui& ui, std::string_view text, bool& value ){
-	if ( choice( ui, text, nullptr, ":check", value ) ) {
+bool checkbox( Ui& ui, std::string_view text, bool& value, bool enabled ){
+	if ( choice( ui, text, nullptr, ":check", value, enabled, nullptr ) ) {
 		value = !value;
 		return true;
 	}
 	return false;
 }
 
-bool radio( Ui& ui, std::string_view text, int& value, int option ){
-	if ( choice( ui, text, ":circle", ":dot", value == option ) && value != option ) {
+bool radio( Ui& ui, std::string_view text, int& value, int option, bool enabled, const void* group ){
+	if ( choice( ui, text, ":circle", ":dot", value == option, enabled, group != nullptr ? group : &value ) && value != option ) {
 		value = option;
 		return true;
 	}
 	return false;
 }
 
-bool slider( Ui& ui, std::string_view name, float& value, float min, float max, const char* format ){
+bool slider( Ui& ui, std::string_view name, float& value, float min, float max, const char* format, float step, bool enabled ){
 	const Id id = ui.id( name );
 	const Rect rect = next( ui );
-	mu_update_control( &ui.mu(), id, rect, 0 );
+	ui.control( id, rect, Ui::Control::Slider, enabled );
 	const float before = value;
-	if ( ui.mu().focus == id && ( ui.mu().mouse_down | ui.mu().mouse_pressed ) == MU_MOUSE_LEFT && rect.w > 0 ) {
-		value = min + ( ui.mouseX() - rect.x ) * ( max - min ) / rect.w;
+	if ( enabled ) {
+		if ( ui.mu().focus == id && ( ui.mu().mouse_down | ui.mu().mouse_pressed ) == MU_MOUSE_LEFT && rect.w > 0 ) {
+			value = min + ( ui.mouseX() - rect.x ) * ( max - min ) / rect.w;
+		}
+		if ( const int steps = ui.keySteps( id ) + 3 * ui.wheelSteps( id, rect, false ) ) {
+			value += steps * ( step != 0 ? step : ( max - min ) / 100 );
+		}
 	}
 	value = std::clamp( value, min, max );
 	const Theme& theme = ui.theme();
-	ui.drawRect( rect, ui.mu().hover == id ? theme.fieldHover : theme.field );
-	ui.drawRect( { rect.x, rect.y, int( rect.w * ( value - min ) / ( max - min ) ), rect.h }, theme.selection );
+	ui.drawRect( rect, !enabled ? theme.panel : ui.mu().hover == id ? theme.fieldHover : theme.field );
+	ui.drawRect( { rect.x, rect.y, int( rect.w * ( value - min ) / ( max - min ) ), rect.h }, enabled ? theme.selection : theme.button );
 	ui.drawBox( rect, theme.border );
+	ui.drawFocus( id, rect );
 	char text[64];
 	snprintf( text, sizeof( text ), format, value );
-	ui.drawText( rect, text, theme.text, MU_OPT_ALIGNCENTER );
+	ui.drawText( rect, text, enabled ? theme.text : theme.textDisabled, MU_OPT_ALIGNCENTER );
 	return value != before;
 }
 
 bool combo( Ui& ui, std::string_view name, int& current, std::span<const std::string> options ){
 	const Id id = ui.id( name );
 	Rect rect = next( ui );
-	mu_update_control( &ui.mu(), id, rect, 0 );
+	const int count = int( options.size() );
+	const int before = current;
+	ui.control( id, rect, Ui::Control::Combo );
+	if ( const int steps = ui.keySteps( id ); steps != 0 && count > 0 ) {
+		current = std::clamp( current + steps, 0, count - 1 );
+	}
 	const bool open = ui.isPopupOpen( id );
 	drawButton( ui, id, rect, open, true );
 	const Rect anchor = rect;
 	ui.drawIcon( cutRight( rect, rect.h ), ":down", ui.px( 14 ), ui.theme().text );
 	cutLeft( rect, ui.px( 6 ) );
-	if ( current >= 0 && current < int( options.size() ) ) {
+	if ( current >= 0 && current < count ) {
 		ui.drawText( rect, options[current], ui.theme().text );
 	}
 	if ( ui.pressed( id ) ) {
-		open ? ui.closePopups() : ui.openPopup( id, anchor );
+		if ( open ) {
+			ui.closePopups();
+		}
+		else{
+			ui.openList( id, anchor, current < count ? current : -1 );
+		}
 	}
-	bool changed = false;
 	if ( ui.beginPopup( id, anchor.w ) ) {
-		for ( int i = 0; i < int( options.size() ); ++i )
+		bool chosen = false;
+		for ( int i = 0; i < count; ++i )
 		{
 			const bool checked = i == current;
 			mu_push_id( &ui.mu(), &i, sizeof( i ) );
 			if ( menuItem( ui, options[i], { .checked = &checked } ) ) {
-				changed = i != current;
 				current = i;
+				chosen = true;
 			}
 			mu_pop_id( &ui.mu() );
 		}
 		ui.endPopup();
+		if ( chosen && ui.navigation.collecting ) { // the click has moved the focus into the list
+			mu_set_focus( &ui.mu(), id );
+		}
 	}
-	return changed;
+	return current != before;
 }
+
+/// \brief Menu of the right mouse button for a text. Call it after the text was built.
+/// \param opened the button was pressed
+/// \return true if an item was chosen. The click on it has taken the focus of the text
+static bool editMenu( Ui& ui, Id id, TextEdit& edit, bool readOnly, bool opened ){
+	if ( opened ) {
+		ui.openList( id, { ui.mouseX(), ui.mouseY(), 0, 0 } );
+	}
+	if ( !ui.beginPopup( id ) ) {
+		return false;
+	}
+	bool chosen = false;
+	const auto item = [&]( const char* text, Key key, bool enabled ){
+		if ( menuItem( ui, text, { .shortcut = key, .enabled = enabled } ) ) {
+			key.code == KeyDelete ? edit.insert( {} ) : void( edit.key( key, ui.clipboard ) );
+			chosen = true;
+		}
+	};
+	const bool selection = edit.hasSelection();
+	item( "Undo", { 'Z', ModCtrl }, !readOnly && edit.canUndo() );
+	item( "Redo", { 'Z', ModCtrl | ModShift }, !readOnly && edit.canRedo() );
+	menuSeparator( ui );
+	item( "Cut", { 'X', ModCtrl }, !readOnly && selection );
+	item( "Copy", { 'C', ModCtrl }, selection );
+	item( "Paste", { 'V', ModCtrl }, !readOnly && ui.clipboard.get && !ui.clipboard.get().empty() );
+	item( "Delete", { KeyDelete }, !readOnly && selection );
+	menuSeparator( ui );
+	item( "Select All", { 'A', ModCtrl }, edit.selectionEnd() - edit.selectionBegin() < edit.text().size() );
+	ui.endPopup();
+	return chosen;
+}
+constexpr Id c_editMenu = 0x7c3f2a19; // changes the id of the text
 
 // text fields
 
@@ -253,7 +394,12 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 		field.focusNext = false;
 		mu_set_focus( &mu, id );
 	}
-	mu_update_control( &mu, id, rect, options.enabled ? MU_OPT_HOLDFOCUS : MU_OPT_NOINTERACT );
+	const Id menu = id ^ c_editMenu;
+	const bool menuPressed = field.id == id && mu.focus == id && mu.mouse_pressed != 0 && ui.isPopupOpen( menu ) && ui.popupHovered();
+	ui.control( id, rect, Ui::Control::Field, options.enabled );
+	if ( menuPressed ) {
+		mu_set_focus( &mu, id ); // a click into the menu does not leave the field
+	}
 	const Id previous = field.lastBuilt;
 	if ( options.enabled ) {
 		field.lastBuilt = id;
@@ -327,7 +473,10 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 
 		// mouse
 		const size_t at = ui.font().indexAt( edit.text(), ui.mouseX() - inner.x + field.scroll );
-		if ( ui.pressed( id ) ) {
+		if ( menuPressed ) {
+			field.dragging = false;
+		}
+		else if ( ui.pressed( id ) ) {
 			field.dragging = ui.clicks() == 1;
 			if ( ui.clicks() == 2 ) {
 				edit.selectWord( at );
@@ -346,8 +495,13 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 			field.dragging = false;
 		}
 
-		// keyboard
 		const unsigned revision = edit.revision();
+		editMenu( ui, menu, edit, false, ui.pressed( id, MouseRight ) );
+		if ( menuPressed ) {
+			mu_set_focus( &mu, id );
+		}
+
+		// keyboard
 		bool leave = false;
 		for ( Event& event : ui.events() )
 		{
@@ -360,6 +514,9 @@ int textFieldRaw( Ui& ui, Id id, Rect rect, std::string& value, const FieldOptio
 			}
 			if ( event.type != Event::KeyDown ) {
 				continue;
+			}
+			if ( ( event.key.mods & ModAlt ) && ( event.key.code == KeyReturn || event.key.code == KeyEnter || event.key.code == KeyEscape || event.key.code == KeyTab ) ) {
+				continue; // may be a shortcut
 			}
 			event.consumed = true;
 			const bool suggesting = ui.isPopupOpen( popup ) && !suggestions.empty();
@@ -479,6 +636,7 @@ bool spinBox( Ui& ui, std::string_view name, double& value, const SpinOptions& o
 	const Id id = ui.id( name );
 	Rect rect = next( ui );
 	const double before = value;
+	const bool editing = ui.field.id == id;
 	const auto format = [&]( double number ){
 		char text[64];
 		snprintf( text, sizeof( text ), "%.*f", options.decimals, number );
@@ -488,8 +646,9 @@ bool spinBox( Ui& ui, std::string_view name, double& value, const SpinOptions& o
 		value = strtod( format( std::clamp( number, options.min, options.max ) ).c_str(), nullptr );
 	};
 
+	const int factor = ui.modifiers() & ModCtrl ? 10 : 1;
+	double steps = ui.wheelSteps( id, rect, editing ) * factor;
 	Rect arrows = cutRight( rect, ui.px( 16 ) );
-	double steps = 0;
 	mu_push_id( &ui.mu(), &id, sizeof( id ) );
 	for ( const char* icon : { ":up", ":down" } )
 	{
@@ -499,12 +658,12 @@ bool spinBox( Ui& ui, std::string_view name, double& value, const SpinOptions& o
 		drawButton( ui, arrow, part, false, true );
 		ui.drawIcon( part, icon, ui.px( 12 ), ui.theme().text );
 		if ( ui.pressed( arrow ) ) {
-			steps += icon[1] == 'u' ? 1 : -1;
+			ui.navigation.origin = id;
 		}
+		steps += ui.heldSteps( arrow, part ) * ( icon[1] == 'u' ? factor : -factor );
 	}
 	mu_pop_id( &ui.mu() );
 
-	const bool editing = ui.field.id == id;
 	std::string text = editing ? ui.field.edit.text() : format( value );
 	if ( editing ) {
 		if ( ui.keyPressed( { KeyUp } ) ) {
@@ -531,7 +690,7 @@ bool spinBox( Ui& ui, std::string_view name, double& value, const SpinOptions& o
 	return value != before;
 }
 
-static void hsvToRgb( const float ( &hsv )[3], float ( &colour )[3] ){
+void hsvToRgb( const float ( &hsv )[3], float ( &colour )[3] ){
 	for ( int i = 0; i < 3; ++i )
 	{
 		const float k = std::fmod( ( i == 0 ? 5 : i == 1 ? 3 : 1 ) + hsv[0] * 6, 6.f );
@@ -539,7 +698,7 @@ static void hsvToRgb( const float ( &hsv )[3], float ( &colour )[3] ){
 	}
 }
 
-static void rgbToHsv( const float ( &colour )[3], float ( &hsv )[3] ){
+void rgbToHsv( const float ( &colour )[3], float ( &hsv )[3] ){
 	const float max = std::max( { colour[0], colour[1], colour[2] } ), min = std::min( { colour[0], colour[1], colour[2] } );
 	const float range = max - min;
 	float hue = 0;
@@ -554,6 +713,12 @@ static void rgbToHsv( const float ( &colour )[3], float ( &hsv )[3] ){
 
 static Color toColour( const float ( &colour )[3] ){
 	return rgb( int( colour[0] * 255 + .5f ), int( colour[1] * 255 + .5f ), int( colour[2] * 255 + .5f ) );
+}
+
+void setPickerHue( Ui& ui, std::string_view name, float hue ){
+	mu_push_id( &ui.mu(), name.data(), int( name.size() ) );
+	ui.picker = { ui.id( "!picker" ), hue };
+	mu_pop_id( &ui.mu() );
 }
 
 bool colourPicker( Ui& ui, std::string_view name, float ( &colour )[3] ){
@@ -642,7 +807,7 @@ static Rect popupRow( Ui& ui, Id id, std::string_view text, int extraWidth, bool
 	const int icon = ui.px( 24 ), padding = ui.px( 8 );
 	ui.popupContentWidth( icon + ui.font().width( text ) + extraWidth + padding * 2 );
 	mu_update_control( &ui.mu(), id, full, enabled ? 0 : MU_OPT_NOINTERACT );
-	if ( highlighted || ( enabled && over( ui, full ) ) ) {
+	if ( highlighted || ( enabled && over( ui, full ) && !ui.itemsByKeyboard() ) ) {
 		ui.drawRect( full, ui.theme().selection );
 	}
 	const Rect place{ full.x + icon, full.y, full.w - icon - padding, full.h };
@@ -690,7 +855,11 @@ bool menuItem( Ui& ui, std::string_view text, const ItemOptions& options ){
 	const std::string shortcut = options.shortcut.toString();
 	const int shortcutWidth = shortcut.empty() ? 0 : ui.font().width( shortcut ) + ui.px( 24 );
 	Rect rect;
-	const Rect place = popupRow( ui, id, text, shortcutWidth, options.enabled, false, rect );
+	const Ui::ItemState state = ui.nextItem( [&ui]{
+		const mu_Layout& items = layout( ui );
+		return Rect{ items.body.x, items.body.y + items.next_row, items.body.w, ui.px( 24 ) };
+	}(), options.enabled );
+	const Rect place = popupRow( ui, id, text, shortcutWidth, options.enabled, state != Ui::ItemState::None, rect );
 	ui.drawText( place, shortcut, ui.theme().textDisabled, MU_OPT_ALIGNRIGHT );
 	const Rect icon{ rect.x, rect.y, ui.px( 24 ), rect.h };
 	if ( options.checked != nullptr && *options.checked ) {
@@ -702,7 +871,7 @@ bool menuItem( Ui& ui, std::string_view text, const ItemOptions& options ){
 	if ( movedOver( ui, rect ) ) {
 		ui.closeSubPopups();
 	}
-	if ( options.enabled && ui.pressed( id ) ) {
+	if ( state == Ui::ItemState::Activated || ( options.enabled && ui.pressed( id ) ) ) {
 		ui.closePopups();
 		return true;
 	}
@@ -740,7 +909,7 @@ ListEvent list( Ui& ui, std::string_view name, Rect rect, int count, int& select
 	mutableLayout( ui ).max = { content.x + contentWidth, content.y + count * rowHeight };
 
 	const Id id = ui.id( "!rows" );
-	mu_update_control( &mu, id, body, MU_OPT_HOLDFOCUS );
+	ui.control( id, body, Ui::Control::List );
 	ListEvent event;
 	event.focused = mu.focus == id;
 	const bool hovered = over( ui, body );
@@ -800,6 +969,7 @@ ListEvent list( Ui& ui, std::string_view name, Rect rect, int count, int& select
 		}
 		draw( item );
 	}
+	ui.drawFocus( id, body );
 	endRegion( ui );
 	return event;
 }
@@ -899,6 +1069,12 @@ TreeEvent tree( Ui& ui, std::string_view name, Rect rect, int count, int& select
 		const TreeRow item = rowAt( selected );
 		if ( item.hasChildren && ui.keyPressed( { item.expanded ? KeyLeft : KeyRight } ) ) {
 			event.toggled = selected;
+		}
+		else if ( ( !item.hasChildren || !item.expanded ) && item.depth > 0 && ui.keyPressed( { KeyLeft } ) ) { // to the parent
+			while ( selected > 0 && rowAt( --selected ).depth >= item.depth )
+				;
+			event.changed = true;
+			listScrollTo( ui, name, selected );
 		}
 	}
 	return event;
@@ -1038,12 +1214,24 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 	mutableLayout( ui ).max = { content.x + numbers + ( editor.columns + 2 ) * advance, content.y + edit.lineCount() * lineHeight };
 	const int textX = content.x + numbers;
 
-	mu_update_control( &mu, id, body, MU_OPT_HOLDFOCUS );
+	const Id menu = id ^ c_editMenu;
+	const bool menuPressed = mu.focus == id && mu.mouse_pressed != 0 && ui.isPopupOpen( menu ) && ui.popupHovered();
+	ui.control( id, body, Ui::Control::Editor );
+	if ( menuPressed ) {
+		mu_set_focus( &mu, id ); // a click into the menu does not leave the text
+	}
 	if ( mu.focus == id ) {
+		editMenu( ui, menu, edit, editor.readOnly, ui.pressed( id, MouseRight ) );
+		if ( menuPressed ) {
+			mu_set_focus( &mu, id );
+		}
 		ui.claimKeyboard( Ui::Claim::Text );
 		const int line = std::clamp( ( ui.mouseY() - content.y ) / lineHeight, 0, edit.lineCount() - 1 );
 		const size_t at = edit.lineStart( line ) + font.indexAt( edit.line( line ), ui.mouseX() - textX );
-		if ( ui.pressed( id ) ) {
+		if ( menuPressed ) {
+			editor.dragging = false;
+		}
+		else if ( ui.pressed( id ) ) {
 			editor.dragging = ui.clicks() == 1;
 			if ( ui.clicks() == 2 ) {
 				edit.selectWord( at );
@@ -1152,33 +1340,52 @@ bool textEditor( Ui& ui, std::string_view name, Rect rect, Editor& editor ){
 
 // dialogs and more
 
-void beginDialog( Ui& ui, std::string_view title, int width, int height ){
+void beginDialog( Ui& ui, std::string_view title, int width, int height, bool resizable ){
 	const std::string name( title );
 	if ( ui.onShown ) {
 		ui.onShown( title, {} ); // drawn by microui
 	}
 	mu_Container& container = *mu_get_container( &ui.mu(), name.c_str() );
-	const int w = std::min( ui.px( width ), ui.width() ), h = std::min( ui.px( height ), ui.height() );
+	int w = std::min( ui.px( width ), ui.width() ), h = std::min( ui.px( height ), ui.height() );
+	if ( resizable ) {
+		mu_Vec2& wanted = ui.dialogSizes[ui.id( name )];
+		const mu_Vec2 change{ ui.px( width ) - wanted.x, ui.px( height ) - wanted.y };
+		if ( container.rect.w != 0 && wanted.x != 0 ) {
+			w = std::clamp( container.rect.w + change.x, std::min( ui.px( 240 ), ui.width() ), ui.width() );
+			h = std::clamp( container.rect.h + change.y, std::min( ui.px( 160 ), ui.height() ), ui.height() );
+		}
+		wanted = { ui.px( width ), ui.px( height ) };
+	}
 	if ( container.rect.w == 0 ) {
 		container.rect = { ( ui.width() - w ) / 2, ( ui.height() - h ) / 2, w, h };
 	}
 	container.rect = { std::clamp( container.rect.x, 0, ui.width() - w ), std::clamp( container.rect.y, 0, ui.height() - h ), w, h };
 	container.open = 1;
 	const Rect rect = container.rect;
-	mu_begin_window_ex( &ui.mu(), name.c_str(), rect, MU_OPT_NOCLOSE | MU_OPT_NORESIZE );
+	mu_begin_window_ex( &ui.mu(), name.c_str(), rect, MU_OPT_NOCLOSE | ( resizable ? 0 : MU_OPT_NORESIZE ) );
+	ui.pages.push_back( &container );
+	ui.beginNavigation();
 	const Rect clip = mu_get_clip_rect( &ui.mu() );
 	mu_pop_clip_rect( &ui.mu() );
 	ui.drawBox( rect, ui.theme().accent );
+	if ( resizable ) { // where microui has the handle
+		const int size = ui.px( 2 );
+		for ( const auto [ x, y ] : { std::pair( 1, 1 ), { 1, 3 }, { 3, 1 } } )
+			ui.drawRect( { rect.x + rect.w - ( x + 1 ) * size, rect.y + rect.h - ( y + 1 ) * size, size, size }, ui.theme().textDisabled );
+	}
 	mu_push_clip_rect( &ui.mu(), clip );
 }
 
 void endDialog( Ui& ui ){
+	ui.endNavigation();
+	ui.pages.pop_back();
 	mu_end_window( &ui.mu() );
 }
 
 int messageBox( Ui& ui, std::string_view title, std::string_view text, std::span<const char* const> buttons ){
 	int result = -1;
 	const std::string content( text );
+	bool opened = true;
 	ui.runModal( [&]{
 		bool open = true;
 		beginDialog( ui, title, 420, 170 );
@@ -1191,6 +1398,10 @@ int messageBox( Ui& ui, std::string_view title, std::string_view text, std::span
 		{
 			mu_layout_set_next( &ui.mu(), cutRight( bar, std::max( ui.px( 80 ), ui.font().width( buttons[i] ) + ui.px( 20 ) ) ), 0 );
 			cutRight( bar, ui.px( 6 ) );
+			if ( i == 0 && std::exchange( opened, false ) ) {
+				ui.field.focusRequest = ui.id( buttons[i] );
+				ui.requestRedraw();
+			}
 			if ( button( ui, buttons[i] ) ) {
 				result = i;
 				open = false;

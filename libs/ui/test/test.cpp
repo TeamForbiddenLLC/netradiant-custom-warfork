@@ -7,6 +7,7 @@
 #include "stream/textstream.h"
 #include "itextstream.h"
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -297,6 +298,363 @@ static void testFields( Page& page ){
 	page.ui.onKey = nullptr;
 }
 
+/// \brief Dialog with every widget that Tab reaches.
+struct Form
+{
+	int pressed{}, cancelled{};
+	bool check{}, open{ true };
+	int choice = 1, option{};
+	float amount = 5;
+	double number = 10;
+	std::string text = "abc", more = "xyz";
+	std::vector<std::string> options{ "First", "Second", "Third" };
+	int row = -1;
+
+	bool build( Ui& ui ){
+		for ( const Event& event : ui.events() ) // like the dialogs of the editor
+			if ( event.type == Event::KeyDown && !event.consumed && ( event.key.code == KeyReturn || event.key.code == KeyEscape ) ) {
+				open = false;
+			}
+		beginDialog( ui, "Form", 300, 300 );
+		row_( ui );
+		textField( ui, "!text", text );
+		row_( ui );
+		pressed += button( ui, "Go" );
+		button( ui, "Never", false );
+		checkbox( ui, "Check", check );
+		radio( ui, "One", choice, 0 );
+		radio( ui, "Two", choice, 1 );
+		radio( ui, "Three", choice, 2 );
+		slider( ui, "!slider", amount, 0, 10, "%.1f", 1 );
+		combo( ui, "!combo", option, options );
+		spinBox( ui, "!spin", number, { .min = 0, .max = 100 } );
+		textField( ui, "!more", more );
+		Rect rect = next( ui );
+		list( ui, "!list", rect, 3, row, []( const ListRow& ){} );
+		// from right to left, as usual
+		Rect bar = next( ui );
+		mu_layout_set_next( &ui.mu(), cutRight( bar, ui.px( 60 ) ), 0 );
+		cancelled += button( ui, "Cancel" );
+		mu_layout_set_next( &ui.mu(), cutRight( bar, ui.px( 60 ) ), 0 );
+		if ( button( ui, "OK" ) ) {
+			open = false;
+		}
+		endDialog( ui );
+		return open;
+	}
+	static void row_( Ui& ui ){
+		mu_layout_row( &ui.mu(), 1, std::array{ -1 }.data(), 0 );
+	}
+};
+
+static void testNavigation( Page& page ){
+	Ui& ui = page.ui;
+	int shortcuts = 0;
+	ui.onKey = [&]( Key, bool down ){ shortcuts += down; return true; };
+
+	// in the main window these keys are shortcuts, also after a click on a button
+	const int presses = page.demo.presses;
+	page.click( "Press" );
+	page.click( "Snap to grid" );
+	const bool snap = page.demo.snap;
+	for ( const char* key : { "Space", "Tab", "Shift+Tab", "Down", "Return" } )
+		page.key( key );
+	CHECK( shortcuts == 5 && page.demo.presses == presses + 1 && page.demo.snap == snap );
+	CHECK( ui.mu().focus == 0 );
+
+	Form form;
+	const auto keys = [&]( const char* text, int count = 1 ){
+		for ( int i = 0; i < count; ++i )
+			page.key( text );
+	};
+	page.script = {
+		[&]{
+			keys( "Tab" );
+			page.type( "typed" );
+			CHECK( form.text == "typed" );
+			keys( "Tab" );
+			keys( "Space" );
+			keys( "Return" ); // presses the button and doesn't close the dialog
+			CHECK( form.pressed == 2 && form.open );
+			page.capture( "navigation" );
+			keys( "Tab" ); // not to the disabled one
+			keys( "Space" );
+			CHECK( form.check );
+			keys( "Tab" ); // to the chosen radio button
+			keys( "Down" );
+			CHECK( form.choice == 2 );
+			keys( "Down" );
+			CHECK( form.choice == 2 );
+			keys( "Up", 2 );
+			CHECK( form.choice == 0 );
+			keys( "Tab" );
+			keys( "Right" );
+			CHECK( form.amount == 6 );
+			keys( "Down", 2 );
+			CHECK( form.amount == 4 );
+			keys( "End" );
+			CHECK( form.amount == 10 );
+		},
+		[&]{
+			keys( "Tab" );
+			keys( "Down" );
+			CHECK( form.option == 1 && !page.visible( "Third" ) );
+			keys( "Space" );
+			CHECK( page.visible( "Third" ) );
+			page.capture( "navigation-combo" );
+			keys( "Down" );
+			CHECK( form.option == 1 );
+			keys( "Return" );
+			CHECK( form.option == 2 && !page.visible( "First" ) && form.open );
+			keys( "Space" );
+			keys( "Up" );
+			keys( "Esc" ); // only the list
+			CHECK( form.option == 2 && !page.visible( "First" ) && form.open );
+			keys( "Home" );
+			CHECK( form.option == 0 );
+			keys( "Tab" );
+			keys( "Up" );
+			CHECK( form.number == 11 );
+			keys( "Tab" );
+			page.type( "last" );
+			CHECK( form.more == "last" );
+			keys( "Tab" );
+			keys( "Down" );
+			CHECK( form.row == 0 );
+			keys( "Tab", 2 ); // over OK, which is built after it
+			keys( "Space" );
+			CHECK( form.cancelled == 1 );
+			keys( "Tab" ); // around
+			page.type( "again" );
+			CHECK( form.text == "again" );
+			keys( "Shift+Tab", 3 );
+			CHECK( form.row == 0 );
+			keys( "Up" );
+			keys( "Shift+Tab" );
+			page.type( "back" );
+			CHECK( form.more == "back" );
+		},
+		[&]{ // everything in one frame
+			for ( const char* key : { "Tab", "Tab", "Tab", "Space", "Tab", "Tab" } )
+			{
+				Event event;
+				event.type = Event::KeyDown;
+				event.key = Key::fromString( key );
+				ui.push( event );
+				if ( event.key.code == KeySpace ) {
+					event.type = Event::Text;
+					event.text = " ";
+					ui.push( event );
+				}
+			}
+			page.update();
+			CHECK( form.text == "again" && form.pressed == 2 && form.cancelled == 2 );
+			CHECK( ui.mu().focus != 0 );
+		},
+		[&]{ // a click goes on from there
+			page.click( "Go" );
+			CHECK( form.pressed == 3 );
+			CHECK( !ui.focused( ui.mu().focus ) );
+			keys( "Space" );
+			CHECK( form.pressed == 4 );
+			page.click( "Check" );
+			keys( "Tab" );
+			keys( "Down" );
+			CHECK( form.choice == 1 );
+			keys( "Return" ); // only buttons use it
+			CHECK( !form.open );
+		},
+	};
+	ui.runModal( [&]{ return form.build( ui ); } );
+	CHECK( page.script.empty() && shortcuts == 5 );
+
+	// buttons of a message box
+	const char* const buttons[] = { "Yes", "No" };
+	page.script = { [&]{ keys( "Right" ); keys( "Return" ); } };
+	CHECK( messageBox( ui, "Question", "Which?", buttons ) == 1 );
+	page.script = { [&]{ keys( "Space" ); } };
+	CHECK( messageBox( ui, "Question", "Which?", buttons ) == 0 );
+	page.script = { [&]{ keys( "Return" ); } };
+	CHECK( messageBox( ui, "Question", "Which?", buttons ) == 0 );
+
+	// size of a dialog
+	Rect size{};
+	const auto corner = [&]( int dx, int dy ){
+		const int x = size.x + size.w - 3, y = size.y + size.h - 3;
+		page.mouse( Event::MouseMove, x, y );
+		page.mouse( Event::MouseDown, x, y );
+		page.mouse( Event::MouseMove, x + dx, y + dy );
+		page.mouse( Event::MouseUp, x + dx, y + dy );
+		page.update();
+	};
+	page.script = {
+		[&]{ CHECK( size.w == 300 && size.h == 200 ); corner( 50, 30 ); },
+		[&]{ CHECK( size.w == 350 && size.h == 230 ); corner( -300, -300 ); },
+		[&]{ CHECK( size.w == 240 && size.h == 160 ); keys( "Esc" ); },
+	};
+	ui.runModal( [&]{
+		bool open = true;
+		for ( const Event& event : ui.events() )
+			open &= event.type != Event::KeyDown;
+		beginDialog( ui, "Resizable", 300, 200, true );
+		size = mu_get_current_container( &ui.mu() )->rect;
+		endDialog( ui );
+		return open;
+	} );
+
+	// addresses
+	std::string opened;
+	ui.openLink = [&]( const std::string& address ){ opened = address; };
+	page.script = {
+		[&]{ page.capture( "links" ); page.click( "http://example.com/a" ); CHECK( opened == "http://example.com/a" ); },
+		[&]{ page.click( "me@example.com" ); CHECK( opened == "mailto:me@example.com" ); keys( "Esc" ); },
+	};
+	messageBox( ui, "About", "Plugin by somebody (me@example.com)\nSee http://example.com/a.", buttons );
+	ui.openLink = nullptr;
+	ui.onKey = nullptr;
+}
+
+static void testSpinBox( Page& page ){
+	Demo& demo = page.demo;
+	Ui& ui = page.ui;
+	uint64_t now = 1000;
+	ui.clock = [&]{ return now; };
+	demo.spin = 100;
+	page.update();
+	const Rect value = page.find( "100" );
+	const Rect view = page.find( "Amount" );
+	const int x = page.width * demo.columns - 14; // arrow at the right edge of the page
+	page.mouse( Event::MouseMove, x, value.y );
+	page.mouse( Event::MouseDown, x, value.y );
+	page.update();
+	CHECK( demo.spin == 101 && ui.animating() );
+	for ( int i = 0; i < 20; ++i ) // time counts, not frames
+		page.update();
+	CHECK( demo.spin == 101 );
+	now += 499;
+	page.update();
+	CHECK( demo.spin == 101 );
+	now += 1;
+	page.update();
+	CHECK( demo.spin == 102 );
+	for ( int i = 0; i < 30; ++i )
+	{
+		now += 25;
+		page.update();
+	}
+	CHECK( demo.spin == 112 );
+	page.mouse( Event::MouseUp, x, value.y );
+	page.update();
+	now += 1000;
+	page.update();
+	CHECK( demo.spin == 112 && !ui.animating() );
+
+	// the wheel works without a click
+	const auto wheel = [&]( float notches ){
+		Event event;
+		event.type = Event::Wheel;
+		event.wheel = notches;
+		ui.push( event );
+		page.update();
+	};
+	page.move( value.x + 5, value.y );
+	wheel( 1 );
+	CHECK( demo.spin == 113 );
+	for ( int i = 0; i < 4; ++i )
+		wheel( -.5f );
+	CHECK( demo.spin == 111 );
+	// but not if it scrolls the page
+	const int height = std::exchange( page.height, 340 );
+	page.update();
+	const Rect small = page.find( "111" );
+	CHECK( small.w != 0 );
+	page.move( small.x + 5, small.y );
+	wheel( -1 );
+	CHECK( demo.spin == 111 && page.find( "111" ).y < small.y );
+	page.click( "111" );
+	const int y = page.find( "111" ).y;
+	page.move( small.x + 5, y + 3 );
+	wheel( -1 );
+	CHECK( demo.spin == 110 && page.find( "110" ).y == y );
+	page.key( "Esc" );
+	page.move( small.x + 5, view.y );
+	wheel( 100 );
+	page.height = height;
+	page.update();
+	ui.clock = nullptr;
+}
+
+static void testFieldMenu( Page& page ){
+	Demo& demo = page.demo;
+	Ui& ui = page.ui;
+	const auto menu = [&]{
+		const Rect rect = page.find( demo.other.c_str() );
+		page.mouse( Event::MouseMove, rect.x + 3, rect.y + 3 );
+		page.mouse( Event::MouseDown, rect.x + 3, rect.y + 3, 1, MouseRight );
+		page.mouse( Event::MouseUp, rect.x + 3, rect.y + 3, 1, MouseRight );
+		page.update();
+	};
+	demo.other = "one two";
+	ui.clipboard.set( "" );
+	page.update();
+	page.click( "one two" );
+	page.key( "Home" );
+	for ( int i = 0; i < 3; ++i )
+		page.key( "Shift+Right" );
+	menu();
+	CHECK( page.visible( "Select All" ) && ui.field.edit.selected() == "one" );
+	page.capture( "field-menu" );
+	page.click( "Paste" ); // disabled: nothing to paste
+	page.click( "Undo" );
+	CHECK( page.visible( "Select All" ) && demo.other == "one two" );
+	page.click( "Cut" );
+	CHECK( !page.visible( "Select All" ) && demo.other == " two" && ui.clipboard.get() == "one" );
+	page.type( "1" ); // it still has the keyboard
+	CHECK( demo.other == "1 two" );
+	menu();
+	page.click( "Select All" );
+	CHECK( ui.field.edit.selected() == "1 two" );
+	menu();
+	page.click( "Paste" );
+	CHECK( demo.other == "one" );
+	menu();
+	page.click( "Undo" );
+	CHECK( demo.other == "1 two" );
+	menu();
+	page.click( "Redo" );
+	CHECK( demo.other == "one" );
+	// by keyboard; Escape closes only the menu
+	page.key( "Ctrl+A" );
+	menu();
+	page.key( "Esc" );
+	CHECK( !page.visible( "Select All" ) && ui.field.id != 0 );
+	menu();
+	page.key( "Down" ); // Undo
+	page.key( "Down" ); // Cut, as there is nothing to redo
+	page.key( "Return" );
+	CHECK( demo.other.empty() && ui.field.id != 0 );
+	page.key( "Esc" );
+
+	// Alt with a key is a shortcut, unless it types something or moves the cursor
+	std::string keys;
+	ui.onKey = [&]( Key key, bool down ){ keys += down ? key.toString() + ' ' : ""; return true; };
+	demo.other = "one two";
+	page.update();
+	page.click( "one two" );
+	page.key( "End" );
+	for ( const char* key : { "Alt+D", "Alt+Left", "Alt+Up", "Alt+Backspace", "Alt+Return", "Q", "Ctrl+D" } )
+		page.key( key );
+	Event event;
+	event.type = Event::KeyDown;
+	event.key = Key::fromString( "Alt+S" );
+	ui.push( event );
+	page.type( "x" );
+	CHECK( keys == "Alt+D Alt+Return Ctrl+D " );
+	CHECK( demo.other == "xtwo" );
+	page.key( "Esc" );
+	ui.onKey = nullptr;
+}
+
 static void testPopups( Page& page ){
 	Demo& demo = page.demo;
 	page.click( "Wireframe" );
@@ -385,6 +743,12 @@ static void testLists( Page& page ){
 	CHECK( page.visible( "model1.md3" ) );
 	page.key( "Left" );
 	CHECK( !page.visible( "model1.md3" ) );
+	page.click( group.x - 8, group.y + 5 );
+	page.click( "model3.md3" );
+	page.key( "Left" ); // to the parent
+	CHECK( demo.treeRow == 0 && page.visible( "model3.md3" ) );
+	page.key( "Left" );
+	CHECK( !page.visible( "model3.md3" ) );
 	page.click( "models/group1", 0, 2 );
 	CHECK( page.visible( "model11.md3" ) );
 
@@ -570,6 +934,9 @@ int main( int argc, char* argv[] ){
 		};
 		testControls( page );
 		testFields( page );
+		testNavigation( page );
+		testSpinBox( page );
+		testFieldMenu( page );
 		testPopups( page );
 		testDialog( page );
 		testLists( page );

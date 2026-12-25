@@ -60,6 +60,12 @@ public:
 	void insert( std::string_view text );
 	void undo();
 	void redo();
+	bool canUndo() const {
+		return !m_undo.empty();
+	}
+	bool canRedo() const {
+		return !m_redo.empty();
+	}
 
 	/// \brief Selects the next match after the cursor, wrapping around. Ignores ASCII case.
 	bool find( std::string_view what, bool backwards = false );
