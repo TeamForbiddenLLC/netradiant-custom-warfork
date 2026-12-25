@@ -4,7 +4,7 @@ Compressed architecture overview of this repository for AI-assisted development.
 
 ## What This Project Is
 
-**MakeRadiant** is a fork of [NetRadiant-Custom](https://github.com/Garux/netradiant-custom), which itself descends from GtkRadiant 1.4/1.5. It is a C++ level editor for id Tech games (Quake, Quake III Arena, Quake Live, Warfork/QFusion, Unvanquished, etc.) with a Qt/OpenGL editor UI and a plugin/module architecture influenced by GtkRadiant legacy code.
+**MakeRadiant** is a fork of [NetRadiant-Custom](https://github.com/Garux/netradiant-custom), which itself descends from GtkRadiant 1.4/1.5. It is a C++ level editor for id Tech games (Quake, Quake III Arena, Quake Live, Warfork/QFusion, Unvanquished, etc.) with its own editor UI (microui on SDL3, drawn with Metal) and a plugin/module architecture influenced by GtkRadiant legacy code.
 
 This fork focuses on **makebsp/makelight workflows** and a customized **Warfork** gamepack. Fork additions include bundled compiler integration, viewport context-menu tools, `vertexcolor` preview, prefab support (`misc_prefab`), UI font scaling, and updated gamepack overlays.
 
@@ -54,8 +54,8 @@ This fork focuses on **makebsp/makelight workflows** and a customized **Warfork*
 
 ## Editor Architecture (radiant/)
 
-- **Entry/lifecycle**: `radiant/radiant.cpp`/`main.cpp`, `mainframe.cpp`, `plugin.cpp`. The editor loads modules through the module system, constructs UI panels (texture/model/prefab browsers, entity inspector, console, etc.), and runs a Qt event loop with embedded OpenGL viewports.
-- **Preferences/settings**: `preferences.cpp`, `theme.cpp`, QSettings-backed config. Qt/QSettings identity intentionally remains `QtRadiant`/`NetRadiant-Custom` to preserve existing user settings even though fork branding is MakeRadiant.
+- **Entry/lifecycle**: `radiant/radiant.cpp`/`main.cpp`, `mainframe.cpp`, `plugin.cpp`. The editor loads modules through the module system, constructs UI panels (texture/model/prefab browsers, entity inspector, console, etc.), and runs the event loop of `libs/shell`. Everything is drawn into one window.
+- **Preferences/settings**: `preferences.cpp`, `theme.cpp`. Preferences and shortcuts are the same files as before the removal of Qt; places of windows are kept separately (`radiant/groupdialog.cpp`).
 - **Scene graph** (`libs/scenelib.h`, `traverselib.h`, `instancelib.h`, `radiant/scenegraph.cpp`):
   - `scene::Node` is the hierarchical graph node; `scene::Instance` represents a concrete instantiation with parent/child transforms and bounds.
   - Nodes support contained interfaces via `NodeTypeCastTable` / `NodeContainedCast`, e.g. `TransformNode`, `Bounded`, `Renderable`, `Selectable`, `Instantiable`, `Traversable`.
@@ -64,7 +64,10 @@ This fork focuses on **makebsp/makelight workflows** and a customized **Warfork*
 - **Map handling** (`radiant/map.cpp`, `radiant/map.h`, `radiant/mapfile.cpp`, `plugins/mapq3/`, `plugins/mapxml/`):
   - Maps are loaded into a scene graph, saved through writers, and represented through `MapFile` / `MapFormat` modules.
   - Selection is manipulated through `GlobalSelection()` and undoable commands; viewport context menus are wired in `radiant/xywindow.cpp`, `radiant/map.cpp`, etc.
-- **Viewports/renderer**: camera, XY, and entity/model preview windows (`camwindow.cpp`, `xywindow.cpp`, `renderer.cpp`, `render.cpp`, etc.), OpenGL shaders and renderable submission; texture/model/prefab browsers embed OpenGL preview widgets.
+- **Viewports/renderer**: camera, XY, and entity/model preview windows (`camwindow.cpp`, `xywindow.cpp`, `renderer.cpp`, `render.cpp`, etc.) derive from `radiant/viewwidget.h` and draw with `gfx::DrawContext`; so do the texture/model/prefab browsers.
+- **Drawing**: `libs/ri` (render interface, Metal; its Vulkan backend does not work yet, so the editor only runs on macOS), `libs/gfx` (`draw.h`: drawing for the views, shaders in `libs/gfx/shaders`, Slang).
+- **Interface**: `libs/ui` (widgets on microui, read `libs/ui/README.md` first: build functions only build, everything else goes into `ui.post()`), `libs/shell` (window, input, timers, file dialogs on SDL3), `radiant/panel.h` (pages and tool windows), `radiant/dialog.h` (preferences and dialogs), `libs/gtkutil/{menu,toolbar}.h` (menus and toolbars as data, connected to commands by name). Plugins get windows from `include/ipluginui.h`.
+- **Tests**: `make ui-test gfx-test shell-test editor-test`. `editor-test` runs the scripts in `regression_tests/radiant/interface` in the real editor without a window; their commands are listed at the top of `radiant/script.cpp`. `regression_tests/radiant/rendering` compares pictures and maps with those of the last Qt version (commit `b60edbf8`).
 - **Entity system** (`plugins/entity/`): entity plugin provides `EntityCreator`/`EntityClass` definitions parsed from `.ent`/`.def`, instantiates scene nodes for entity classes, handles keys (`origin`, `angle`/`angles`, `modelscale`, `targetname`, etc.), filters, target/name dependency tracking, and undo support.
 - **Modulesystem** (`libs/modulesystem/`, `include/iplugin.h`, `imodule.h`): shared libraries register named modules (e.g. `prefab`, `shaders`, `image`, `mapq3`, `entity`) through `GlobalModuleServer`/`ModuleRegistry`; they are discovered via `.xlink`/plugin paths and loaded dynamically.
 
@@ -85,4 +88,4 @@ This fork focuses on **makebsp/makelight workflows** and a customized **Warfork*
 - Use `AGENTS.md` (local, excluded) for agent instructions and this `CONTEXT.md` for shared architecture context (`CONTEXT.md` is tracked and may be committed with normal changes).
 - Preserve user edits and local runtime data under `install/`, `settings/`, `studies/`, etc.
 - Prefer existing GtkRadiant/NetRadiant patterns (scene graph type casts, callbacks, module registration, `CopiedString`, `UndoableCommand`) over introducing new abstractions.
-- Keep internal Qt/QSettings identifiers (`QtRadiant`, `NetRadiant-Custom`) stable to avoid breaking user settings; fork branding changes are limited to user-facing names/packaging.
+- Fork branding changes are limited to user-facing names/packaging; keep the names of settings directories and files stable.

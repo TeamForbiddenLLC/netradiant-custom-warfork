@@ -70,24 +70,6 @@ CPPFLAGS_PNG       ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) li
 LIBS_PNG           ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) libpng --libs-only-L --libs-only-l $(STDERR_TO_DEVNULL))
 CPPFLAGS_PNG       := $(CPPFLAGS_PNG)
 LIBS_PNG           := $(LIBS_PNG)
-# Qt is a set of frameworks on OS X: -F and -framework must not be filtered out
-QT_PKGCONFIG_LIBS  ?= $(if $(filter Darwin,$(OS)),--libs,--libs-only-L --libs-only-l)
-CPPFLAGS_QTCORE    ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Core --cflags $(STDERR_TO_DEVNULL)) -DQT_NO_KEYWORDS
-LIBS_QTCORE        ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Core $(QT_PKGCONFIG_LIBS) $(STDERR_TO_DEVNULL))
-CPPFLAGS_QTCORE    := $(CPPFLAGS_QTCORE)
-LIBS_QTCORE        := $(LIBS_QTCORE)
-CPPFLAGS_QTGUI     ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Gui --cflags $(STDERR_TO_DEVNULL)) -DQT_NO_KEYWORDS
-LIBS_QTGUI         ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Gui $(QT_PKGCONFIG_LIBS) $(STDERR_TO_DEVNULL))
-CPPFLAGS_QTGUI     := $(CPPFLAGS_QTGUI)
-LIBS_QTGUI         := $(LIBS_QTGUI)
-CPPFLAGS_QTWIDGETS ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Widgets --cflags $(STDERR_TO_DEVNULL)) -DQT_NO_KEYWORDS
-LIBS_QTWIDGETS     ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Widgets $(QT_PKGCONFIG_LIBS) $(STDERR_TO_DEVNULL))
-CPPFLAGS_QTWIDGETS := $(CPPFLAGS_QTWIDGETS)
-LIBS_QTWIDGETS     := $(LIBS_QTWIDGETS)
-CPPFLAGS_QTSVG     ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Svg --cflags $(STDERR_TO_DEVNULL)) -DQT_NO_KEYWORDS
-LIBS_QTSVG         ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Svg $(QT_PKGCONFIG_LIBS) $(STDERR_TO_DEVNULL))
-CPPFLAGS_QTSVG     := $(CPPFLAGS_QTSVG)
-LIBS_QTSVG         := $(LIBS_QTSVG)
 ASSIMP_INTERNAL    ?= no
 CPPFLAGS_ASSIMP    ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) assimp --cflags $(STDERR_TO_DEVNULL))
 LIBS_ASSIMP        ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) assimp --libs-only-L --libs-only-l $(STDERR_TO_DEVNULL))
@@ -98,8 +80,6 @@ else
 CPPFLAGS_ASSIMP    := -Ilibs/assimp/include -DASSIMP_INCLUDE\(x\)=\#x
 LIBS_ASSIMP        := -lassimp_ -L$(INSTALLDIR)
 endif
-CPPFLAGS_GL        ?=
-LIBS_GL            ?= -lGL # -lopengl32 on Win32
 CPPFLAGS_DL        ?=
 LIBS_DL            ?= -ldl # nothing on Win32
 CPPFLAGS_ZLIB      ?=
@@ -121,7 +101,6 @@ DEPENDENCIES_CHECK ?= quiet
 endif
 
 # these are used on Win32 only
-GTKDIR             ?= $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) $(PKGCONFIG) Qt5Widgets --variable=prefix $(STDERR_TO_DEVNULL))
 WHICHDLL           ?= which
 DLLINSTALL         ?= install-dlls.sh
 
@@ -239,8 +218,6 @@ ifeq ($(OS),Win32)
 
 	# workaround: we have no "ldd" for Win32, so...
 	LDD =
-	# workaround: OpenGL library for Win32 is called opengl32.dll
-	LIBS_GL = -lopengl32
 	# workaround: no -ldl on Win32
 	LIBS_DL =
 else
@@ -261,7 +238,6 @@ ifeq ($(OS),Darwin)
 	# workaround for weird prints
 	ECHO_NOLF = /bin/echo -n
 
-	LIBS_GL = -framework OpenGL
 	# workaround: we have no "ldd" for OS X, so...
 	LDD =
 	OTOOL = otool
@@ -361,6 +337,7 @@ dependencies-check:
 	checkbinary git-core "$(GIT)"; \
 	[ "$(DOWNLOAD_GAMEPACKS)" = "yes" ] || [ "$(DOWNLOAD_GAMEPACKS)" = "all" ] && checkbinary subversion "$(SVN)"; \
 	checkbinary wget "$(WGET)"; \
+	checkbinary "slang (shader compiler, set SLANGC to its path)" "$(SLANGC)"; \
 	[ "$(OS)" = "Win32" ] && checkbinary mingw32 "$(WINDRES)"; \
 	[ -n "$(LDD)" ] && checkbinary libc6 "$(LDD)"; \
 	[ -n "$(OTOOL)" ] && checkbinary xcode "$(OTOOL)"; \
@@ -399,13 +376,9 @@ dependencies-check:
 	checkheader libglib2.0-dev glib.h g_path_is_absolute "$(CPPFLAGS_GLIB)" "$(LIBS_GLIB)"; \
 	checkheader libxml2-dev libxml/xpath.h xmlXPathInit "$(CPPFLAGS_XML)" "$(LIBS_XML)"; \
 	checkheader libpng12-dev png.h png_create_read_struct "$(CPPFLAGS_PNG)" "$(LIBS_PNG)"; \
-	checkheader "mesa-common-dev (or another OpenGL library)" GL/gl.h glClear "$(CPPFLAGS_GL)" "$(LIBS_GL)"; \
-	checkheader Qt5Core QCoreApplication QCoreApplication::exec "$(CPPFLAGS_QTCORE)" "$(LIBS_QTCORE)"; \
-	checkheader Qt5Gui QGuiApplication QGuiApplication::exec "$(CPPFLAGS_QTGUI)" "$(LIBS_QTGUI)"; \
-	checkheader Qt5Widgets QApplication QApplication::exec "$(CPPFLAGS_QTWIDGETS)" "$(LIBS_QTWIDGETS)"; \
-	checkheader Qt5Svg QSvgWidget QSvgWidget::mouseGrabber "$(CPPFLAGS_QTSVG)" "$(LIBS_QTSVG)"; \
 	[ "$(ASSIMP_INTERNAL)" != "yes" ] && checkheader libassimp-dev assimp/Importer.hpp Assimp::Importer::MaxLenHint "$(CPPFLAGS_ASSIMP)" "$(LIBS_ASSIMP)"; \
 	[ "$(OS)" != "Win32" ] && checkheader libc6-dev dlfcn.h dlopen "$(CPPFLAGS_DL)" "$(LIBS_DL)"; \
+	checkheader libsdl3-dev SDL3/SDL.h SDL_Init "$(CPPFLAGS_SDL)" "$(LIBS_SDL)"; \
 	checkheader zlib1g-dev zlib.h zlibVersion "$(CPPFLAGS_ZLIB)" "$(LIBS_ZLIB)"; \
 	[ "$$failed" = "0" ] && $(ECHO) All required libraries have been found!
 	@$(ECHO)
@@ -706,7 +679,7 @@ $(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT): libs/ri/test/smoke.3d.
 ri-smoke: $(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/smoke.3d.$(RI_SHADER_EXT)
 	$(INSTALLDIR)/ri-smoke.$(EXE) $(INSTALLDIR)/ri-smoke-shaders/
 
-# microui based interface, which is going to replace Qt: 'make ui-test' runs its tests, 'make ui-demo' builds a window with all widgets
+# interface based on microui: 'make ui-test' runs its tests, 'make ui-demo' builds a window with all widgets
 CPPFLAGS_SDL       ?= $(shell $(PKGCONFIG) sdl3 --cflags $(STDERR_TO_DEVNULL))
 LIBS_SDL           ?= $(shell $(PKGCONFIG) sdl3 --libs $(STDERR_TO_DEVNULL))
 
@@ -1434,8 +1407,8 @@ $(INSTALLDIR)/plugins/meshtex.$(DLL): \
 	contrib/meshtex/SetScaleDialog.o \
 	libui.$(A) \
 
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) -Ilibs -Iinclude
 $(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): \
 	contrib/bkgrnd2d/bkgrnd2d.o \
 	contrib/bkgrnd2d/dialog.o \
@@ -1558,7 +1531,7 @@ endif
 ifeq ($(OS),Win32)
 install-dll: binaries
 ifeq ($(INSTALL_DLLS),yes)
-	MKDIR="$(MKDIR)" CP="$(CP)" CAT="$(CAT)" GTKDIR="$(GTKDIR)" WHICHDLL="$(WHICHDLL)" INSTALLDIR="$(INSTALLDIR)" $(SH) $(DLLINSTALL)
+	MKDIR="$(MKDIR)" CP="$(CP)" CAT="$(CAT)" WHICHDLL="$(WHICHDLL)" INSTALLDIR="$(INSTALLDIR)" $(SH) $(DLLINSTALL)
 endif
 else
 install-dll: binaries

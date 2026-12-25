@@ -18,8 +18,12 @@ To get a copy of the source using the commandline git client:
 
 
 
-Linux(using X-windows)
-======================
+The editor only works on macOS at the moment: on Linux and Windows it needs the
+Vulkan backend of libs/ri, which is not finished.
+
+
+Linux
+=====
 
 environment:
 - gcc >= version 3.1 (preferably)
@@ -27,8 +31,8 @@ environment:
 - svn >= 1.1 (some build steps use svn)
 
 dependencies:
-- qt5
-- qt5-svg
+- SDL3
+- slangc (https://shader-slang.org), in PATH or given as SLANGC=path
 - glib
 - libxml2 >= 2.0.0
 - zlib >= 1.2.0 (for archivezip module)
@@ -42,31 +46,20 @@ run:
 Execute 'install/radiant.x86'
 
 
-OSX(using X-windows)
-====================
+macOS
+=====
 
 environment:
-- OS X 10.5 or 10.6
-- Xcode developer tools installed (OSX DVD)
-- X11 (from the OS X DVD)
-- MacPorts or fink or homebrew installed
-- the following packages installed:
-  Macports (reported as working in 10.15.3):
-    gtkglext pkgconfig glib2-devel libxml2 gtk2 pango atk gettext wget
-  Fink:
-    gtkglext1 pkgconfig glib2-dev libxml2 gtk+2 gtk+2-dev pango1-xft2-ft219-dev atk1 gettext-dev wget
-  homebrew (does not work due to X11->Quartz switch, requires patched gtkglext):
-    gtk+ gtkglext
+- Xcode command line tools
+- homebrew with: pkgconf sdl3 glib libxml2 libpng jpeg-turbo assimp
+- slangc (https://shader-slang.org), in PATH or given as SLANGC=path
 
 build:
-run 'make'
-
-homebrew build:
-run 'export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/opt/X11/lib/pkgconfig
-make'
+make binaries-radiant BUILD=release SLANGC=/path/to/slangc -j$(sysctl -n hw.ncpu)
+  (the map compilers q3map2, mbspc and qdata do not build on macOS at the moment)
 
 run:
-Switch into the install folder, and run NetRadiant.app
+install/radiant.arm64 (install/radiant.x86_64 on Intel)
 
 
 Win32 (using MSYS2)
@@ -77,9 +70,9 @@ environment:
 - from MSYS2 MINGW32 or MSYS2 MINGW64 shell:
   pacman -S --needed base-devel
     32 bit:
-  pacman -S --needed mingw-w64-i686-{toolchain,qt5-base,qt5-svg,assimp,libxml2}
+  pacman -S --needed mingw-w64-i686-{toolchain,sdl3,assimp,libxml2}
     64 bit:
-  pacman -S --needed mingw-w64-x86_64-{toolchain,qt5-base,qt5-svg,assimp,libxml2}
+  pacman -S --needed mingw-w64-x86_64-{toolchain,sdl3,assimp,libxml2}
     these are only strictly required for gamepacks:
   pacman -S --needed unzip svn git
 

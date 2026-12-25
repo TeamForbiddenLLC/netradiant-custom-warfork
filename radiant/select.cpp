@@ -38,7 +38,6 @@
 #include "scenelib.h"
 
 #include "gtkutil/idledraw.h"
-#include "gtkutil/dialog.h"
 #include "gtkutil/widget.h"
 #include "gtkutil/clipboard.h"
 #include "brushmanip.h"

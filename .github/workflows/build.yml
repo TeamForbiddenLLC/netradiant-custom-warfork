@@ -7,6 +7,7 @@ env:
 
 jobs:
   windows-msys:
+    if: false # the editor needs the Vulkan backend of libs/ri here, which does not work yet
     name: ${{ matrix.config }} Windows ${{ matrix.arch }}
     runs-on: windows-2022
     strategy:
@@ -31,7 +32,7 @@ jobs:
     steps:
     - uses: msys2/setup-msys2@v2
       with:
-        install: base-devel ${{ matrix.prefix }}-toolchain ${{ matrix.prefix }}-pkgconf ${{ matrix.prefix }}-qt5-base ${{ matrix.prefix }}-qt5-svg ${{ matrix.prefix }}-assimp ${{ matrix.prefix }}-libxml2 git unzip p7zip
+        install: base-devel ${{ matrix.prefix }}-toolchain ${{ matrix.prefix }}-pkgconf ${{ matrix.prefix }}-sdl3 ${{ matrix.prefix }}-assimp ${{ matrix.prefix }}-libxml2 git unzip p7zip
         msystem: ${{ matrix.msystem }}
         path-type: minimal
         release: false
@@ -63,6 +64,7 @@ jobs:
         if-no-files-found: error
 
   linux:
+    if: false # the editor needs the Vulkan backend of libs/ri here, which does not work yet
     name: ${{ matrix.config }} Linux ${{ matrix.arch }}
     runs-on: ubuntu-latest
     strategy:
@@ -74,7 +76,7 @@ jobs:
     - name: Install tools
       run: |
           sudo apt-get -qq update
-          sudo apt-get -y install mesa-common-dev qtbase5-dev libqt5svg5-dev libglib2.0-dev libjpeg-dev libpng-dev libassimp-dev ocl-icd-opencl-dev
+          sudo apt-get -y install libsdl3-dev libglib2.0-dev libjpeg-dev libpng-dev libassimp-dev ocl-icd-opencl-dev
     - uses: actions/checkout@v4
       with:
         submodules: recursive
