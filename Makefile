@@ -1514,7 +1514,7 @@ $(INSTALLDIR)/mbspc.$(EXE): \
 	tools/mbspc/qcommon/unzip.o \
 
 .PHONY: install-data
-install-data: binaries
+install-data: binaries-radiant
 ifeq ($(INSTALL_DATA),yes)
 	$(MKDIR) $(INSTALLDIR)/gamepacks/games
 	$(FIND) $(INSTALLDIR_BASE)/ -name .svn -exec $(RM_R) {} \; -prune

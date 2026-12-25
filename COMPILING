@@ -51,11 +51,11 @@ macOS
 
 environment:
 - Xcode command line tools
-- homebrew with: pkgconf sdl3 glib libxml2 libpng jpeg-turbo assimp
+- homebrew with: pkgconf sdl3 glib libxml2 libpng jpeg-turbo assimp wget
 - slangc (https://shader-slang.org), in PATH or given as SLANGC=path
 
 build:
-make binaries-radiant BUILD=release SLANGC=/path/to/slangc -j$(sysctl -n hw.ncpu)
+make dependencies-check install-data BUILD=release SLANGC=/path/to/slangc -j$(sysctl -n hw.ncpu)
   (the map compilers q3map2, mbspc and qdata do not build on macOS at the moment)
 
 run:
