@@ -1407,13 +1407,6 @@ $(INSTALLDIR)/plugins/meshtex.$(DLL): \
 	contrib/meshtex/SetScaleDialog.o \
 	libui.$(A) \
 
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) -Ilibs -Iinclude
-$(INSTALLDIR)/plugins/bkgrnd2d.$(DLL): \
-	contrib/bkgrnd2d/bkgrnd2d.o \
-	contrib/bkgrnd2d/dialog.o \
-	contrib/bkgrnd2d/plugin.o \
-
 $(INSTALLDIR)/h2data.$(EXE): LIBS_EXTRA := $(LIBS_XML)
 $(INSTALLDIR)/h2data.$(EXE): CPPFLAGS_EXTRA := $(CPPFLAGS_XML) -Wno-format-overflow \
 	-Itools/quake2/qdata_heretic2/common -Itools/quake2/qdata_heretic2/qcommon -Itools/quake2/qdata_heretic2 -Itools/quake2/common -Ilibs -Iinclude
