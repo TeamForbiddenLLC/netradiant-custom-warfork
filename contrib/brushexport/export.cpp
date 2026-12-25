@@ -364,7 +364,6 @@ private:
 	ExportData& exporter;
 };
 
-#include "plugin.h"
 #include "qerplugin.h"
 
 bool ExportSelection( const StringSetWithLambda& ignorelist, collapsemode m, bool exmat, const std::string& path, bool limNames, bool objs, bool weld ){
@@ -372,7 +371,7 @@ bool ExportSelection( const StringSetWithLambda& ignorelist, collapsemode m, boo
 
 	if( GlobalSelectionSystem().countSelected() == 0 ){
 		globalErrorStream() << "Nothing is selected.\n";
-		GlobalRadiant().m_pfnMessageBox( g_pRadiantWnd, "Nothing is selected.", "brushexport", EMessageBoxType::Error, 0 );
+		GlobalRadiant().m_pfnMessageBox( "Nothing is selected.", "brushexport", EMessageBoxType::Error, 0 );
 		return false;
 	}
 

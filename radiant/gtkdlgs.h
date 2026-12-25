@@ -32,11 +32,11 @@
 
 #include "string/string.h"
 #include "ui/ui.h"
+#include "ipluginui.h"
 
 #include <functional>
 #include <span>
 
-inline constexpr const char* c_buttonsOkCancel[] = { "OK", "Cancel" };
 inline constexpr const char* c_buttonsFindClose[] = { "Find", "Close" };
 inline constexpr const char* c_buttonsClose[] = { "Close" };
 /// \brief Shows a modal dialog with buttons below its content. Return presses the first one. Must not be called from a build function.
@@ -45,7 +45,7 @@ inline constexpr const char* c_buttonsClose[] = { "Close" };
 int ButtonDialog_run( const char* title, int width, int rows, std::span<const char* const> buttons, const std::function<void( ui::Ui& )>& build );
 inline constexpr int c_dialogLabelWidth = 100;
 /// \brief Line of a dialog: label, which can be dragged to change the value, and spin box.
-bool DialogSpinner_build( ui::Ui& ui, const char* label, double& value, const struct SpinnerOptions& options );
+bool DialogSpinner_build( ui::Ui& ui, const char* label, double& value, const SpinnerOptions& options );
 
 bool DoLightIntensityDlg( int *intensity );
 void DoShaderInfoDlg( const char* name, const char* filename, const char* title );

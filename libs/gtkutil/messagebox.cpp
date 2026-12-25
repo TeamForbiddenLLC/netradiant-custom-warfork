@@ -4,12 +4,21 @@
 
 #include <SDL3/SDL_messagebox.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <string>
+#include <string_view>
+#include <utility>
 
 static bool g_native;
+static std::string g_answer;
 
 void message_box_allowNative( bool allow ){
 	g_native = allow;
+}
+
+void message_box_answer( const char* label ){
+	g_answer = label;
 }
 
 namespace
@@ -64,7 +73,8 @@ EMessageBoxReturn message_box( const char* text, const char* title, EMessageBoxT
 	const Buttons options( type, buttons );
 	if ( shell.offscreen() ) {
 		fprintf( stderr, "%s: %s\n", title, text );
-		return options.closed;
+		const std::string answer = std::exchange( g_answer, {} );
+		return options.result( int( std::ranges::find( options.labels, answer ) - options.labels.begin() ) );
 	}
 	return options.result( ui::messageBox( shell.ui(), title, text, options.labels ) );
 }

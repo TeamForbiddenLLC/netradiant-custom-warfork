@@ -1,0 +1,26 @@
+# window of a plugin, which stays open while the views are used
+window 1200 800
+view XY 0 0 0 1.2
+command brushexport2::Export.obj
+expect BrushExport-Plugin 3.0
+grab brushexport main
+key Escape
+expect-not BrushExport-Plugin 3.0
+command brushexport2::Export.obj
+command UnSelectSelection
+answer-file nothing.obj
+press Save As
+expect-file log.txt 1 brushexport: Nothing is selected.
+drag -200 100 -120 180
+answer-file own.obj
+press Save As
+expect-file own.obj 1 g 
+expect-file own.mtl 1 newmtl
+# Save writes the same file again, with other settings
+press Collapse mesh
+press Create (o)bjects
+press Save
+expect-file own.obj 1 o 
+press beside Ignored materials
+close BrushExport
+expect-not BrushExport-Plugin 3.0

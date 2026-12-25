@@ -11,3 +11,5 @@ EMessageBoxReturn message_box( const char* text, const char* title = "NetRadiant
 EMessageBoxReturn message_box_native( const char* text, const char* title, EMessageBoxType type, int buttons = 0 );
 /// \brief Default is false, as scripts and tests must not open windows.
 void message_box_allowNative( bool allow );
+/// \brief For scripts: the next message box without an interface is answered with the button \p label.
+void message_box_answer( const char* label );

@@ -4,6 +4,7 @@
 
 #include "stream/textstream.h"
 #include "itextstream.h"
+#include "os/path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -227,7 +228,7 @@ AtlasRegion Icons::get( const std::string& name, int size ){
 	if ( const char* builtin = builtinIcon( name ) ) {
 		file.assign( builtin, builtin + strlen( builtin ) );
 	}
-	else if ( readFile( m_path + name.substr( 0, name.rfind( '.' ) ) + ".svg", file ) && m_light ) { // whatever type the caller names
+	else if ( readFile( ( path_is_absolute( name.c_str() ) ? "" : m_path ) + name.substr( 0, name.rfind( '.' ) ) + ".svg", file ) && m_light ) { // whatever type the caller names
 		constexpr std::string_view grey = "#c0c0c0", replacement = "#505050";
 		const auto same = []( uint8_t a, char b ){ return ( a >= 'A' && a <= 'Z' ? a + 32 : a ) == b; };
 		for ( auto at = file.begin(); ( at = std::search( at, file.end(), grey.begin(), grey.end(), same ) ) != file.end(); )

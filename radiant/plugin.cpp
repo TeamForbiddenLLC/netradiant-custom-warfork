@@ -75,6 +75,10 @@
 #include "findtexturedialog.h"
 #include "nullmodel.h"
 #include "grid.h"
+#include "dialog.h"
+#include "gtkdlgs.h"
+#include "panel.h"
+#include "shell/shell.h"
 
 #include "modulesystem/modulesmap.h"
 #include "modulesystem/singletonmodule.h"
@@ -107,6 +111,68 @@ Vector3 XYWindow_windowToWorld( const WindowVector& position ){
 
 Vector3 Camera_getOrigin(){
 	return Camera_getOrigin( *g_pParentWnd->GetCamWnd() );
+}
+
+namespace
+{
+class HostedWindow final : public ToolWindow, public IToolWindow
+{
+	PluginWindow& m_content;
+public:
+	HostedWindow( PluginWindow& content, const char* name, const char* title, const ui::Rect& rect ) : ToolWindow( name, title, rect ), m_content( content ){
+	}
+	bool shown() const override {
+		return ToolWindow::shown();
+	}
+	void show() override {
+		ToolWindow::show();
+	}
+	void hide() override {
+		ToolWindow::hide();
+	}
+	bool active() const override {
+		return ToolWindow::active();
+	}
+	void setTitle( const char* title ) override {
+		ToolWindow::title = title;
+	}
+protected:
+	void build( ui::Ui& ui, const ui::Rect& rect ) override {
+		m_content.build( ui, rect );
+	}
+	void close() override {
+		m_content.close( *this );
+	}
+	bool usesReturn() const override {
+		return m_content.usesReturn();
+	}
+	void accept() override {
+		m_content.accept();
+	}
+	void shownChanged() override {
+		m_content.shownChanged( shown() );
+	}
+};
+
+IToolWindow& PluginUi_createWindow( PluginWindow& content, const char* name, const char* title, const ui::Rect& rect ){
+	static std::vector<std::unique_ptr<HostedWindow>> windows;
+	return *windows.emplace_back( std::make_unique<HostedWindow>( content, name, title, rect ) );
+}
+
+ui::Ui& PluginUi_ui(){
+	return shell::globalShell().ui();
+}
+
+const PluginUi& getPluginUi(){
+	static constexpr PluginUi table{
+		.ui = PluginUi_ui,
+		.runDialog = ButtonDialog_run,
+		.dialogSpinner = DialogSpinner_build,
+		.spinner = Spinner_build,
+		.createWindow = PluginUi_createWindow,
+	};
+	return table;
+}
 }
 
 class RadiantCoreAPI
@@ -159,6 +225,8 @@ public:
 		m_radiantcore.m_pfnFileDialog = &file_dialog;
 		m_radiantcore.m_pfnColorDialog = &color_dialog;
 		m_radiantcore.m_pfnDirDialog = &dir_dialog;
+
+		m_radiantcore.getPluginUi = &getPluginUi;
 	}
 	_QERFuncTable_1* getTable(){
 		return &m_radiantcore;

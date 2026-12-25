@@ -5,6 +5,8 @@
 
 #include "ui/ui.h"
 
+#include <string>
+
 class Panel
 {
 public:
@@ -16,7 +18,7 @@ public:
 /// \brief Movable window inside of the main window. The place is saved in the preferences.
 class FloatingWindow
 {
-	const char* m_name;
+	const std::string m_name;
 	ui::Rect m_rect; // in units of the interface
 	bool m_raise{};
 	static FloatingWindow* s_active;

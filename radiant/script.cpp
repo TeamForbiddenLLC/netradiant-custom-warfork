@@ -34,6 +34,8 @@
 ///   time VIEW COUNT                   draws 'camera' or 'xy' repeatedly, and prints the average time
 ///   answer-file PATH [FILTER]         the next file dialog returns this file, as if the filter with this index was chosen.
 ///                                     An existing file is searched in the directory of the script too
+///   answer-box BUTTON                 the next message box is answered with this button instead of the one that changes the least.
+///                                     The text of message boxes is in log.txt
 ///   save PATH                         writes the map
 ///   expect-file PATH COUNT TEXT       fails unless the file has this many lines that contain TEXT
 /// Paths are relative to the directory of the script's output, which is the environment variable RADIANT_SCRIPT_OUTPUT.
@@ -48,6 +50,7 @@
 #include "xywindow.h"
 #include "shell/shell.h"
 #include "viewwidget.h"
+#include "gtkutil/messagebox.h"
 #include "stream/stringstream.h"
 
 
@@ -537,6 +540,11 @@ bool run( const std::string& line ){
 			shell().onFileDialog = {};
 			return answer;
 		};
+		return !in.fail();
+	}
+	if ( word == "answer-box" ) {
+		in >> word;
+		message_box_answer( word.c_str() );
 		return !in.fail();
 	}
 	if ( word == "save" ) {

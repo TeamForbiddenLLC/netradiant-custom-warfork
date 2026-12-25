@@ -22,6 +22,7 @@
 #pragma once
 
 #include "ui/ui.h"
+#include "ipluginui.h"
 
 #include <functional>
 #include <memory>
@@ -116,19 +117,12 @@ struct DialogItem
 	}
 };
 
-/// \brief Lines below each other. Items stay at their address.
-struct SpinnerOptions
-{
-	double min{}, max{};
-	int decimals{};
-	bool wrap{}; ///< steps go on at the other end
-	double step{}; ///< 0: depends on the value
-};
 /// \brief Spin box at the next place of the layout, whose steps depend on the value.
 /// \param label place of its name, which can be dragged to change the value
 /// \return true if \p value was changed
 bool Spinner_build( ui::Ui& ui, const char* name, double& value, const SpinnerOptions& options, const ui::Rect& label );
 
+/// \brief Lines below each other. Items stay at their address.
 class DialogForm
 {
 public:

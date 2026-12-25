@@ -18,6 +18,7 @@
    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "ipluginui.h"
 #include "sunplug.h"
 
 #include "debugging/debugging.h"
@@ -36,13 +37,6 @@
 #include "qerplugin.h"   // declaration to use other interfaces as a plugin
 
 #include "generic/vector.h"
-#include "gtkutil/spinbox.h"
-#include <QDialog>
-#include <QPushButton>
-#include <QDialogButtonBox>
-#include <QFrame>
-#include <QFormLayout>
-#include <QHBoxLayout>
 
 
 
@@ -67,11 +61,9 @@ public:
 //  *************************
 namespace SunPlug
 {
-QWidget* main_window;
 char MenuList[100] = "";
 
 const char* init( void* hApp, void* pMainWidget ){
-	main_window = static_cast<QWidget*>( pMainWidget );
 	return "Initializing SunPlug for GTKRadiant";
 }
 const char* getName(){
@@ -167,7 +159,7 @@ Entity* Scene_FindEntityByClass( const char* name ){
 
 // About dialog
 void about_plugin_window(){
-	GlobalRadiant().m_pfnMessageBox( SunPlug::main_window, "SunPlug v1.0 for NetRadiant 1.5\nby Topsun", "About SunPlug", EMessageBoxType::Info, 0 );
+	GlobalRadiant().m_pfnMessageBox( "SunPlug v1.0 for NetRadiant 1.5\nby Topsun", "About SunPlug", EMessageBoxType::Info, 0 );
 }
 
 
@@ -208,71 +200,44 @@ void MapCoordinator(){
 		globalOutputStream() << "SunPlug: advised mapcoordsmins=" << calc_min.x() << ' ' << calc_max.y() << '\n'; // console info about mapcoordsmins
 		globalOutputStream() << "SunPlug: advised mapcoordsmaxs=" << calc_max.x() << ' ' << calc_min.y() << '\n'; // console info about mapcoordsmaxs
 
-		{
-			QDialog dialog( SunPlug::main_window, Qt::Dialog | Qt::WindowCloseButtonHint );
-			dialog.setWindowTitle( "ET-MapCoordinator" );
-			{
-				auto *form = new QFormLayout( &dialog );
-				form->setSizeConstraint( QLayout::SizeConstraint::SetFixedSize );
-				{
-					auto *spin_minX = new SpinBox( -65536, 65536, min.x() );
-					auto *spin_minY = new SpinBox( -65536, 65536, min.y() );
-					auto *spin_maxX = new SpinBox( -65536, 65536, max.x() );
-					auto *spin_maxY = new SpinBox( -65536, 65536, max.y() );
-					spin_minX->setPrefix( "X: " );
-					spin_minY->setPrefix( "Y: " );
-					spin_maxX->setPrefix( "X: " );
-					spin_maxY->setPrefix( "Y: " );
-					{
-						auto *button = new QPushButton( "Get optimal mapcoords" );
-						form->addWidget( button );
-						QObject::connect( button, &QPushButton::clicked, [&, calc_min = calc_min, calc_max = calc_max](){
-							spin_minX->setValue( calc_min.x() );
-							spin_minY->setValue( calc_max.y() );
-							spin_maxX->setValue( calc_max.x() );
-							spin_maxY->setValue( calc_min.y() );
-						} );
-					}
-					{
-						auto *line = new QFrame;
-						line->setFrameShape( QFrame::Shape::HLine );
-						line->setFrameShadow( QFrame::Shadow::Raised );
-						form->addRow( line );
-					}
-					{
-						auto *hbox = new QHBoxLayout;
-						hbox->addWidget( spin_minX );
-						hbox->addWidget( spin_minY );
-						form->addRow( new QLabel( "MapCoordsMins" ), hbox );
-					}
-					{
-						auto *hbox = new QHBoxLayout;
-						hbox->addWidget( spin_maxX );
-						hbox->addWidget( spin_maxY );
-						form->addRow( new QLabel( "MapCoordsMaxs" ), hbox );
-					}
-					{
-						auto *buttons = new QDialogButtonBox( QDialogButtonBox::StandardButton::Ok | QDialogButtonBox::StandardButton::Cancel );
-						form->addWidget( buttons );
-						QObject::connect( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-						QObject::connect( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-						buttons->button( QDialogButtonBox::StandardButton::Ok )->setText( "Set" );
-					}
-
-					if( dialog.exec() ){
-						UndoableCommand undo( "SunPlug.entitySetMapcoords" );
-						theWorldspawn->setKeyValue( "mapcoordsmins", StringStream<64>( spin_minX->value(), ' ', spin_minY->value() ) );
-						theWorldspawn->setKeyValue( "mapcoordsmaxs", StringStream<64>( spin_maxX->value(), ' ', spin_maxY->value() ) );
-					}
-				}
+		double minX = min.x(), minY = min.y(), maxX = max.x(), maxY = max.y();
+		constexpr const char* buttons[] = { "Set", "Cancel" };
+		const bool accepted = GlobalPluginUi().runDialog( "ET-MapCoordinator", 340, 3, buttons, [&, calc_min = calc_min, calc_max = calc_max]( ui::Ui& ui ){
+			ui::row( ui, { ui.px( 100 ), -1 } );
+			ui::label( ui, "" );
+			if ( ui::button( ui, "Get optimal mapcoords" ) ) {
+				minX = calc_min.x();
+				minY = calc_max.y();
+				maxX = calc_max.x();
+				maxY = calc_min.y();
+				ui.field.id = 0; // a field that is edited would keep its text
 			}
+			const auto line = [&ui]( const char* name, double& x, double& y ){
+				const int label = ui.px( 14 ), width = ui.px( 90 );
+				ui::row( ui, { ui.px( 100 ), label, width, label, width } );
+				ui::label( ui, name );
+				mu_push_id( &ui.mu(), name, int( strlen( name ) ) );
+				for ( const auto& [ axis, value ] : { std::pair<const char*, double*>( "X:", &x ), { "Y:", &y } } )
+				{
+					ui::label( ui, axis );
+					GlobalPluginUi().spinner( ui, axis, *value, { .min = -65536, .max = 65536, .step = 1 }, ui.mu().last_rect );
+				}
+				mu_pop_id( &ui.mu() );
+			};
+			line( "MapCoordsMins", minX, minY );
+			line( "MapCoordsMaxs", maxX, maxY );
+		} ) == 0;
+
+		if ( accepted ) {
+			UndoableCommand undo( "SunPlug.entitySetMapcoords" );
+			theWorldspawn->setKeyValue( "mapcoordsmins", StringStream<64>( int( minX ), ' ', int( minY ) ) );
+			theWorldspawn->setKeyValue( "mapcoordsmaxs", StringStream<64>( int( maxX ), ' ', int( maxY ) ) );
 		}
 	}
 	else {
 		globalErrorStream() << "SunPlug: no worldspawn found!\n"; // output error to console
 
-		GlobalRadiant().m_pfnMessageBox( SunPlug::main_window,
-			"No worldspawn was found in the map!\nIn order to use this tool the map must have at least one brush in the worldspawn.",
+		GlobalRadiant().m_pfnMessageBox( "No worldspawn was found in the map!\nIn order to use this tool the map must have at least one brush in the worldspawn.",
 			"ET-MapCoordinator", EMessageBoxType::Error, 0 );
 	}
 }

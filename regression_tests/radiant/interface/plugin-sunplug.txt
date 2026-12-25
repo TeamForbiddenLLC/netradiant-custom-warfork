@@ -1,0 +1,26 @@
+# modal dialog of a plugin
+window 1200 800
+command sunPlug::ET-MapCoordinator
+expect ET-MapCoordinator
+press Get optimal mapcoords
+grab sunplug main
+press Set
+expect-not ET-MapCoordinator
+save optimal.map
+expect-file optimal.map 1 "mapcoordsmins"
+command sunPlug::ET-MapCoordinator
+press double beside X:
+key Ctrl+A
+type -1234
+press Set
+save typed.map
+expect-file typed.map 1 "mapcoordsmins"
+command sunPlug::ET-MapCoordinator
+key Escape
+expect-not ET-MapCoordinator
+key Ctrl+Z
+key Ctrl+Z
+save undone.map
+expect-file undone.map 0 "mapcoordsmins"
+command sunPlug::About
+expect-file log.txt 1 About SunPlug: SunPlug v1.0

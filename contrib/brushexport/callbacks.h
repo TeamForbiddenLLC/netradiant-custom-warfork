@@ -1,32 +1,26 @@
 
 #pragma once
 
-#include <QWidget>
-#include <QGridLayout>
-#include <QRadioButton>
-#include <QPushButton>
-#include <QLabel>
-#include <QListWidget>
-#include <QLineEdit>
-#include <QCheckBox>
-#include <QAction>
+#include "export.h"
+
+#include <string>
+#include <vector>
 
 struct BrushexportDialog
 {
-	QWidget *window;
-	QPushButton *b_export;
-	QListWidget *t_materialist;
+	std::string exportTooltip; ///< empty until a file was chosen
+	std::vector<std::string> materialist;
+	int selected = -1;
+	bool editing = false; ///< the selected material
 
-	QRadioButton *r_collapse;
-	QRadioButton *r_collapsebymaterial;
-	QRadioButton *r_nocollapse;
+	int mode = COLLAPSE_NONE;
 
-	QCheckBox *t_exportmaterials;
-	QCheckBox *t_limitmatnames;
-	QCheckBox *t_objects;
-	QCheckBox *t_weld;
+	bool exportmaterials = true;
+	bool limitmatnames = false;
+	bool objects = false;
+	bool weld = true;
 
-	QLineEdit *ed_materialname;
+	std::string materialname;
 };
 
 inline BrushexportDialog g_dialog{};

@@ -2,6 +2,7 @@
 
 #include "callbacks.h"
 
+#include <algorithm>
 #include <set>
 
 #include "qerplugin.h"
@@ -34,7 +35,7 @@ void OnExportClicked( bool choose_path ){
 			}
 		}
 
-		const char* cpath = GlobalRadiant().m_pfnFileDialog( g_dialog.window, false, "Save as Obj", buffer, "*.obj", false, false, true );
+		const char* cpath = GlobalRadiant().m_pfnFileDialog( false, "Save as Obj", buffer, "*.obj", false, false, true );
 		if ( !cpath ) {
 			return;
 		}
@@ -42,9 +43,7 @@ void OnExportClicked( bool choose_path ){
 		if( !string_equal_suffix_nocase( s_export_path.c_str(), ".obj" ) )
 			s_export_path += ".obj";
 		// enable button to reexport with the selected name
-		g_dialog.b_export->setEnabled( true );
-		// add tooltip
-		g_dialog.b_export->setToolTip( ( std::string( "ReExport to " ) + s_export_path ).c_str() );
+		g_dialog.exportTooltip = "ReExport to " + s_export_path;
 	}
 	else if( s_export_path.empty() ){
 		return;
@@ -56,56 +55,29 @@ void OnExportClicked( bool choose_path ){
 		return string_less_nocase( lhs.c_str(), rhs.c_str() );
 	} );
 
-	for( int i = 0; i < g_dialog.t_materialist->count(); ++i )
-	{
-		ignore.insert( g_dialog.t_materialist->item( i )->text().toStdString() );
-	}
+	ignore.insert( g_dialog.materialist.begin(), g_dialog.materialist.end() );
 #ifdef _DEBUG
 	for ( const std::string& str : ignore )
 		globalOutputStream() << str.c_str() << '\n';
 #endif
-	// collapse mode
-	collapsemode mode = COLLAPSE_NONE;
-
-	if ( g_dialog.r_collapse->isChecked() ) {
-		mode = COLLAPSE_ALL;
-	}
-	else if ( g_dialog.r_collapsebymaterial->isChecked() ) {
-		mode = COLLAPSE_BY_MATERIAL;
-	}
-	else{
-		ASSERT_NOTNULL( g_dialog.r_nocollapse->isChecked() );
-		mode = COLLAPSE_NONE;
-	}
-
-	// export materials?
-	const bool exportmat = g_dialog.t_exportmaterials->isChecked();
-
-	// limit material names?
-	const bool limitMatNames = g_dialog.t_limitmatnames->isChecked();
-
-	// create objects instead of groups?
-	const bool objects = g_dialog.t_objects->isChecked();
-
-	const bool weld = g_dialog.t_weld->isChecked();
-
 	// export
-	ExportSelection( ignore, mode, exportmat, s_export_path, limitMatNames, objects, weld );
+	ExportSelection( ignore, collapsemode( g_dialog.mode ), g_dialog.exportmaterials, s_export_path, g_dialog.limitmatnames, g_dialog.objects, g_dialog.weld );
 }
 
 void OnAddMaterial(){
-	const auto text = g_dialog.ed_materialname->text().toLatin1();
-
-	const char* name = path_get_filename_start( text.constData() );
+	const char* name = path_get_filename_start( g_dialog.materialname.c_str() );
 	if ( strlen( name ) > 0 ) {
-		auto *item = new QListWidgetItem( name );
-		item->setFlags( Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsEnabled | Qt::ItemNeverHasChildren );
-		g_dialog.t_materialist->addItem( item );
+		g_dialog.materialist.push_back( name );
 	}
 }
 
 void OnRemoveMaterial(){
-	qDeleteAll( g_dialog.t_materialist->selectedItems() );
+	const int selected = g_dialog.selected;
+	if ( selected >= 0 && selected < int( g_dialog.materialist.size() ) ) {
+		g_dialog.materialist.erase( g_dialog.materialist.begin() + selected );
+		g_dialog.selected = std::min( selected, int( g_dialog.materialist.size() ) - 1 );
+	}
+	g_dialog.editing = false;
 }
 
 

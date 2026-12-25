@@ -92,10 +92,12 @@ enum VIEWTYPE
 #define NDIM1NDIM2( viewtype ) const int nDim1 = ( viewtype == YZ ) ? 1 : 0, \
 										nDim2 = ( viewtype == XY ) ? 1 : 2;
 
+struct PluginUi;
+
 // the radiant core API
 struct _QERFuncTable_1
 {
-	INTEGER_CONSTANT( Version, 2 );
+	INTEGER_CONSTANT( Version, 3 );
 	STRING_CONSTANT( Name, "radiant" );
 
 	const char* ( *getEnginePath )( );
@@ -141,6 +143,9 @@ struct _QERFuncTable_1
 	PFN_QERAPP_FILEDIALOG m_pfnFileDialog;
 	PFN_QERAPP_DIRDIALOG m_pfnDirDialog;
 	PFN_QERAPP_COLORDIALOG m_pfnColorDialog;
+
+	// windows of plugins, see ipluginui.h
+	const PluginUi& ( *getPluginUi )();
 };
 
 #include "modulesystem.h"

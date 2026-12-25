@@ -3,7 +3,7 @@
 Work packages, one file each. This directory is deleted when the work is finished.
 
 - Waves 0 to 3 are finished: the editor runs on `libs/shell` and `libs/ui`, without Qt. Everything except the plugins is ported.
-- Wave 4: plugin interface; 4A bobtoolz, 4B meshtex, 4C other plugins
+- Wave 4: 4A bobtoolz, 4B meshtex, 4C other plugins. The plugin interface, SunPlug and brushexport are finished
 - Wave 5: 5A removal of the leftovers, 5B review against the Qt editor
 
 ## Rules
@@ -31,6 +31,8 @@ Work packages, one file each. This directory is deleted when the work is finishe
 - `radiant/browserwidgets.h`: scroll bar and directory tree; `radiant/filebrowser.h`: view of thumbnails; `radiant/nonmodal.h`: fields that show and change the selection.
 - `Ui::postFirst()`: for a field that is left by a click, so that its value belongs to what was selected before.
 - `radiant/viewwidget.h`: base class of drawn views, with their mouse input. `libs/gtkutil/cursor.h`: motion that is handled later, frozen pointer.
+- `include/ipluginui.h`: windows of plugins. `contrib/sunplug/sunplug.cpp` has a small modal dialog, `contrib/brushexport/interface.cpp` a window that stays
+  open. Plugins are linked with `libui` and use the `ui::Ui` of the editor. They can't use anything else of `radiant/` or `libs/shell`.
 - `radiant/dialog.h`: `Dialog` made of `DialogForm`s with import and export functions, used by the preferences. `ui::beginDialog`, `Ui::runModal` for others.
 - `radiant/gtkmisc.h`, `libs/gtkutil/{menu,toolbar}.h`: menus and toolbars are data, connected to commands by name.
 - Files that are not ported are in the repository, but not compiled: `git grep -lP '\bQ[A-Z]\w+'`. The complete Qt editor is in

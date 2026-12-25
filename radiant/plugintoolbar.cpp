@@ -54,22 +54,19 @@ void toolbar_insert( ToolBar *toolbar, const char* icon, const char* text, const
 		toolbar_append_separator( toolbar );
 		return;
 	case IToolbarButton::eButton:
-		{
-			toolbar_append_button( toolbar, tooltip, icon, plugin_construct_command_name( pluginName, text ).c_str() );
-			// Action *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
-			// button->setToolTip( tooltip );
-		}
-		return;
 	case IToolbarButton::eToggleButton:
 		{
 			//. fixme need consistent plugin command names (same in menu and toolbar) for the current command system
 			// now they are defined in 3 places, also must be used in menu to work in toolbar
-			// also no defined toggle menu item support (->setCheckable( true ) is some workaround now)
-			toolbar_append_button( toolbar, tooltip, icon, plugin_construct_command_name( pluginName, text ).c_str() );
-			// toolbar_append_toggle_button( toolbar, tooltip, new_plugin_icon( icon ), plugin_construct_command_name( pluginName, text ).c_str() );
-			// Action *button = toolbar->addAction( new_plugin_icon( icon ), text, [ibutton](){ ibutton->activate(); } );
-			// button->setToolTip( tooltip );
-			// button->setCheckable( true );
+			Action* action = toolbar_append_button( toolbar, tooltip, new_plugin_icon( icon ).c_str(), plugin_construct_command_name( pluginName, text ).c_str() );
+			if ( type == IToolbarButton::eToggleButton ) { // plugins don't tell their state, so it is only right as long as only the button is used
+				const auto on = std::make_shared<bool>();
+				action->checked = [on]{ return *on; };
+				action->triggered = [on, triggered = action->triggered]{
+					*on = !*on;
+					triggered();
+				};
+			}
 		}
 		return;
 	case IToolbarButton::eRadioButton:

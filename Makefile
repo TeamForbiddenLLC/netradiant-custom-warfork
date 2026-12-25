@@ -419,6 +419,7 @@ binaries: \
 .PHONY: binaries-radiant-all
 binaries-radiant: \
 	binaries-radiant-modules \
+	binaries-radiant-plugins \
 	binaries-radiant-core \
 
 .PHONY: binaries-radiant-modules
@@ -437,17 +438,11 @@ binaries-radiant-modules: \
 	$(INSTALLDIR)/modules/shaders.$(DLL) \
 	$(INSTALLDIR)/modules/vfspk3.$(DLL) \
 
-# not a part of binaries-radiant until they are ported from Qt, see docs/qt-removal
+# the missing ones are not ported from Qt yet, see docs/qt-removal
 .PHONY: binaries-radiant-plugins
 binaries-radiant-plugins: \
-	$(INSTALLDIR)/plugins/bobtoolz.$(DLL) \
 	$(INSTALLDIR)/plugins/brushexport.$(DLL) \
-	$(INSTALLDIR)/plugins/prtview.$(DLL) \
-	$(INSTALLDIR)/plugins/shaderplug.$(DLL) \
 	$(INSTALLDIR)/plugins/sunplug.$(DLL) \
-	$(INSTALLDIR)/plugins/ufoaiplug.$(DLL) \
-	$(INSTALLDIR)/plugins/meshtex.$(DLL) \
-	$(INSTALLDIR)/plugins/terrain_generator.$(DLL) \
 
 .PHONY: binaries-radiant
 binaries-radiant-core: \
@@ -1303,13 +1298,14 @@ $(INSTALLDIR)/plugins/bobtoolz.$(DLL): \
 	libcommandlib.$(A) \
 	libmathlib.$(A) \
 
-$(INSTALLDIR)/plugins/brushexport.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/brushexport.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/brushexport.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/brushexport.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/brushexport.$(DLL): \
 	contrib/brushexport/callbacks.o \
 	contrib/brushexport/export.o \
 	contrib/brushexport/interface.o \
 	contrib/brushexport/plugin.o \
+	libui.$(A) \
 
 $(INSTALLDIR)/plugins/prtview.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
 $(INSTALLDIR)/plugins/prtview.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
@@ -1326,10 +1322,11 @@ $(INSTALLDIR)/plugins/shaderplug.$(DLL): \
 	contrib/shaderplug/shaderplug.o \
 	libxmllib.$(A) \
 
-$(INSTALLDIR)/plugins/sunplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
-$(INSTALLDIR)/plugins/sunplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude
+$(INSTALLDIR)/plugins/sunplug.$(DLL): LIBS_EXTRA := $(LIBS_GLIB)
+$(INSTALLDIR)/plugins/sunplug.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_RI) -Ilibs -Iinclude -Wno-missing-field-initializers
 $(INSTALLDIR)/plugins/sunplug.$(DLL): \
 	contrib/sunplug/sunplug.o \
+	libui.$(A) \
 
 $(INSTALLDIR)/plugins/terrain_generator.$(DLL): LIBS_EXTRA := $(LIBS_GLIB) $(LIBS_QTWIDGETS)
 $(INSTALLDIR)/plugins/terrain_generator.$(DLL): CPPFLAGS_EXTRA := $(CPPFLAGS_GLIB) $(CPPFLAGS_QTWIDGETS) -Ilibs -Iinclude

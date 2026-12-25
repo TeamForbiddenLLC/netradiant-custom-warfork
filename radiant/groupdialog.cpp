@@ -25,6 +25,8 @@
 #include "preferencesystem.h"
 #include "stringio.h"
 
+#include <algorithm>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -34,9 +36,18 @@ static std::vector<FloatingWindow*>& floatingWindows(){
 	return windows;
 }
 
+/// \brief Loaded places of windows that don't exist, like those of plugins, which are created later or not at all.
+static std::map<std::string, ui::Rect>& unusedPlaces(){
+	static std::map<std::string, ui::Rect> places;
+	return places;
+}
+
 FloatingWindow* FloatingWindow::s_active;
 
 FloatingWindow::FloatingWindow( const char* name, const ui::Rect& rect ) : m_name( name ), m_rect( rect ){
+	if ( const auto place = unusedPlaces().extract( m_name ) ) {
+		m_rect = place.mapped();
+	}
 	floatingWindows().push_back( this );
 }
 FloatingWindow::~FloatingWindow(){
@@ -55,16 +66,22 @@ void FloatingWindow::registerPreferences(){
 				if ( !( in >> name >> rect.x >> rect.y >> rect.w >> rect.h ) ) {
 					break;
 				}
-				for ( FloatingWindow* window : floatingWindows() )
-					if ( name == window->m_name && rect.w > 0 && rect.h > 0 ) {
-						window->m_rect = rect;
-					}
+				if ( rect.w <= 0 || rect.h <= 0 ) {
+					continue;
+				}
+				const auto window = std::ranges::find( floatingWindows(), name, &FloatingWindow::m_name );
+				( window != floatingWindows().end() ? ( *window )->m_rect : unusedPlaces()[name] ) = rect;
 			}
 		}
 		static void exportString( const StringImportCallback& importer ){
 			std::ostringstream out;
+			const auto write = [&out]( const std::string& name, const ui::Rect& rect ){
+				out << name << ' ' << rect.x << ' ' << rect.y << ' ' << rect.w << ' ' << rect.h << ' ';
+			};
 			for ( const FloatingWindow* window : floatingWindows() )
-				out << window->m_name << ' ' << window->m_rect.x << ' ' << window->m_rect.y << ' ' << window->m_rect.w << ' ' << window->m_rect.h << ' ';
+				write( window->m_name, window->m_rect );
+			for ( const auto& [ name, rect ] : unusedPlaces() )
+				write( name, rect );
 			importer( out.str().c_str() );
 		}
 	};
@@ -73,7 +90,7 @@ void FloatingWindow::registerPreferences(){
 
 bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<void( const ui::Rect& )>& content ){
 	mu_Context& mu = ui.mu();
-	mu_Container& container = *mu_get_container( &mu, m_name );
+	mu_Container& container = *mu_get_container( &mu, m_name.c_str() );
 	// keep it reachable. The place is only changed by the user, so it comes back when the main window grows
 	container.rect = { ui.px( m_rect.x ), ui.px( m_rect.y ), ui.px( m_rect.w ), ui.px( m_rect.h ) };
 	container.rect.w = std::clamp( container.rect.w, std::min( ui.px( 100 ), ui.width() ), ui.width() );
@@ -85,7 +102,7 @@ bool FloatingWindow::build( ui::Ui& ui, const char* title, const std::function<v
 		mu_bring_to_front( &mu, &container );
 	}
 	const ui::Rect rect = container.rect;
-	mu_begin_window_ex( &mu, m_name, rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
+	mu_begin_window_ex( &mu, m_name.c_str(), rect, MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOSCROLL );
 	ui::Rect area = rect;
 	const ui::Rect bar = ui::cutTop( area, ui.rowHeight() );
 	ui::Rect caption = bar;
