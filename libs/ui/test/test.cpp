@@ -70,9 +70,18 @@ static void testTextEdit(){
 	CHECK( edit.text() == "ab" );
 	edit.reset( "one two three" );
 	key( "End" );
-	key( "Ctrl+Left" );
+	key( "Alt+Left" );
 	key( "Shift+Home" );
 	CHECK( edit.selected() == "one two " );
+#if defined( __APPLE__ ) // to the ends of the line
+	key( "End" );
+	key( "Ctrl+Shift+Left" );
+	CHECK( edit.selected() == "one two three" );
+	key( "Ctrl+Right" );
+	key( "Alt+Left" );
+	key( "Ctrl+Shift+Left" );
+	CHECK( edit.selected() == "one two " );
+#endif
 	key( "Ctrl+X" );
 	CHECK( edit.text() == "three" && board == "one two " );
 	key( "End" );
