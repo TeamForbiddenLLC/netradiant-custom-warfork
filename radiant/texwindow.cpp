@@ -1154,6 +1154,7 @@ void TreeView_onRowActivated( std::string dirName ){
 
 static std::unique_ptr<Menu> TextureBrowser_constructViewMenu(){
 	auto view = std::make_unique<Menu>( "View" );
+	view->tearOff = true;
 	Menu* menu = view.get();
 
 	create_check_menu_item_with_mnemonic( menu, "Hide Unused", "ShowInUse" );
@@ -1230,6 +1231,7 @@ static void TextureBrowser_saveTags(){
 
 static std::unique_ptr<Menu> TextureBrowser_constructTagsMenu(){
 	auto tags = std::make_unique<Menu>( "Tags" );
+	tags->tearOff = true;
 	Menu* menu = tags.get();
 
 	create_menu_item_with_mnemonic( menu, "Add tag", "TagAdd" );

@@ -1,0 +1,61 @@
+# menus are detached by the line on their top, and stay open
+window 1200 800
+press Grid
+expect !tearoff
+grab line main
+press !tearoff
+expect-not !tearoff
+expect Grid64
+press Grid64
+expect G:64
+expect Grid64
+# shortcuts still work
+key 4
+expect G:8
+expect Grid64
+press Grid32
+expect G:32
+grab grid main
+# the same menu isn't opened twice
+press #1 Grid
+press !tearoff
+close Grid
+expect-not Grid64
+# several at the same time, with submenus
+press Misc
+press !tearoff
+press #1 Edit
+press !tearoff
+expect Refresh models
+expect Shortcuts...
+grab two main
+press Theming
+expect Viewports Theme
+press GUI Theme
+expect BlenderLight
+press BlenderLight
+expect-not GreyBlue2
+expect Refresh models
+grab light main
+# a submenu on its own
+press Theming
+press GUI Theme
+press !tearoff
+expect-not Viewports Theme
+expect GreyBlue2
+press Dark
+expect GreyBlue2
+grab three main
+# leaving a submenu for the main interface closes it
+press Theming
+expect Viewports Theme
+mouse move 600 700
+expect-not Viewports Theme
+close Misc
+expect-not Refresh models
+expect GreyBlue2
+close GUI Theme
+# Escape closes the one that was used last
+press Copy
+key Escape
+expect-not Shortcuts...

@@ -780,7 +780,7 @@ void Patch_constructMenu( Menu* menu ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Insert/Delete" );
-
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Insert (2) First Columns", "PatchInsertFirstColumn" );
 		create_menu_item_with_mnemonic( submenu, "Insert (2) Last Columns", "PatchInsertLastColumn" );
@@ -797,7 +797,7 @@ void Patch_constructMenu( Menu* menu ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Matrix" );
-
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Invert", "InvertCurve" );
 		create_menu_item_with_mnemonic( submenu, "Transpose", "MatrixTranspose" );
@@ -813,7 +813,7 @@ void Patch_constructMenu( Menu* menu ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Texture" );
-
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Reset Texture", "TextureReset/Cap" );
 		create_menu_item_with_mnemonic( submenu, "Naturalize", "NaturalizePatch" );

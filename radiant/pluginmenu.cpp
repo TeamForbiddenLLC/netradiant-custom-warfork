@@ -42,6 +42,7 @@ void PlugInMenu_Add( Menu* plugin_menu, IPlugIn* pPlugIn ){
 
 	if ( nCount > 1 ) { // create submenu
 		menu = plugin_menu->addMenu( pPlugIn->getMenuName() );
+		menu->tearOff = true;
 
 		while ( nCount > 0 )
 		{
@@ -59,7 +60,7 @@ void PlugInMenu_Add( Menu* plugin_menu, IPlugIn* pPlugIn ){
 					}
 					menuStack.push( menu );
 					menu = menu->addMenu( menuText );
-
+					menu->tearOff = true;
 
 					continue;
 				}
@@ -126,7 +127,7 @@ void PluginsMenu_clear(){
 void create_plugins_menu( MenuBar *menubar ){
 	// Plugins menu
 	Menu *menu = menubar->addMenu( "&Plugins" );
-
+	menu->tearOff = true;
 
 	g_plugins_menu = menu;
 

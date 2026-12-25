@@ -57,7 +57,7 @@ void process_xlink( const char* filename, const char *menu_name, const char *bas
 			globalOutputStream() << "Processing .xlink file " << SingleQuoted( filename ) << '\n';
 			// create sub menu
 			menu = menu->addMenu( menu_name );
-
+			menu->tearOff = true;
 
 			// start walking the nodes, find the 'links' one
 			xmlNodePtr pNode = pDoc->children;

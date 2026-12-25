@@ -1004,6 +1004,7 @@ $(INSTALLDIR)/radiant.$(EXE): \
 	radiant/commands.o \
 	radiant/console.o \
 	radiant/csg.o \
+	radiant/detachedmenu.o \
 	radiant/dialog.o \
 	radiant/eclass_def.o \
 	radiant/eclass_doom3.o \

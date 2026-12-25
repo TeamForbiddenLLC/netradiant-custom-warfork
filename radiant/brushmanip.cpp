@@ -1479,7 +1479,7 @@ void Brush_constructMenu( Menu* menu ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "CSG" );
-
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "CSG &Subtract", "CSGSubtract" );
 		create_menu_item_with_mnemonic( submenu, "CSG &Merge", "CSGMerge" );
@@ -1491,7 +1491,7 @@ void Brush_constructMenu( Menu* menu ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Clipper" );
-
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Clip selection", "ClipperClip" );
 		create_menu_item_with_mnemonic( submenu, "Split selection", "ClipperSplit" );

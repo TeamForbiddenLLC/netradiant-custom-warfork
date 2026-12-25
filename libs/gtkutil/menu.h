@@ -60,6 +60,8 @@ public:
 	std::vector<std::unique_ptr<Action>> actions;
 	/// \brief Runs each time before the menu is shown.
 	std::function<void()> aboutToShow;
+	bool tearOff{}; ///< the menu can be detached
+	const std::shared_ptr<const void> alive = std::make_shared<char>(); ///< tells others when the menu is deleted
 
 	Menu() = default;
 	explicit Menu( const char* mnemonic );
@@ -91,6 +93,17 @@ Action* create_menu_item_with_mnemonic( Menu* menu, const char* mnemonic, const 
 
 /// \brief Builds the items of \p menu into the current popup. Actions are passed to Ui::post().
 void Menu_build( ui::Ui& ui, Menu& menu );
+/// \brief Builds the items of \p menu into the current region of a window that stays open.
+void Menu_buildDetached( ui::Ui& ui, Menu& menu );
+/// \brief Size in pixels of the region for Menu_buildDetached().
+mu_Vec2 Menu_size( ui::Ui& ui, const Menu& menu );
+/// \brief What happens to menus with Menu::tearOff. They have a line on their top if this is enabled.
+struct MenuTearOff
+{
+	bool enabled{ true };
+	std::function<void( Menu& menu, const mu_Rect& place )> detach;
+};
+extern MenuTearOff g_menuTearOff;
 /// \return true if the bar was clicked with the right mouse button
 bool MenuBar_build( ui::Ui& ui, MenuBar& bar, const mu_Rect& rect );
 /// \brief Opens the menu with this mnemonic.

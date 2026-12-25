@@ -99,6 +99,7 @@
 #include "issuebrowser.h"
 
 #include "colors.h"
+#include "detachedmenu.h"
 #include "tools.h"
 #include "toolbars.h"
 #include "filterbar.h"
@@ -833,6 +834,7 @@ LatchedBool g_Layout_builtInGroupDialog( false, "Built-In Group Dialog" );
 void create_file_menu( MenuBar *menubar ){
 	// File menu
 	Menu *menu = menubar->addMenu( "&File" );
+	menu->tearOff = true;
 
 	create_menu_item_with_mnemonic( menu, "&New Map", "NewMap" );
 	menu->addSeparator();
@@ -859,6 +861,7 @@ void create_file_menu( MenuBar *menubar ){
 void create_edit_menu( MenuBar *menubar ){
 	// Edit menu
 	Menu *menu = menubar->addMenu( "&Edit" );
+	menu->tearOff = true;
 
 	create_menu_item_with_mnemonic( menu, "&Undo", "Undo" );
 	create_menu_item_with_mnemonic( menu, "&Redo", "Redo" );
@@ -895,6 +898,7 @@ void create_edit_menu( MenuBar *menubar ){
 void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	// View menu
 	Menu *menu = menubar->addMenu( "Vie&w" );
+	menu->tearOff = true;
 
 	if ( style == MainFrame::eFloating ) {
 		create_check_menu_item_with_mnemonic( menu, "Camera View", "ToggleCamera" );
@@ -919,6 +923,7 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Camera" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Focus on Selected", "CameraFocusOnSelected" );
 		create_menu_item_with_mnemonic( submenu, "&Center", "CenterView" );
@@ -938,6 +943,7 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Orthographic" );
+		submenu->tearOff = true;
 
 		if ( style == MainFrame::eRegular || style == MainFrame::eRegularLeft || style == MainFrame::eFloating ) {
 			create_menu_item_with_mnemonic( submenu, "&Next (XY, XZ, YZ)", "NextView" );
@@ -962,6 +968,7 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 
 	{
 		Menu* submenu = menu->addMenu( "Show" );
+		submenu->tearOff = true;
 
 		create_check_menu_item_with_mnemonic( submenu, "Show Entity &Angles", "ShowAngles" );
 		create_check_menu_item_with_mnemonic( submenu, "Show Entity &Names", "ShowNames" );
@@ -986,6 +993,7 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 
 	{
 		Menu* submenu = menu->addMenu( "Filter" );
+		submenu->tearOff = true;
 
 		Filters_constructMenu( submenu );
 	}
@@ -997,6 +1005,7 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Region" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "&Off", "RegionOff" );
 		create_menu_item_with_mnemonic( submenu, "&Set XY", "RegionSetXY" );
@@ -1010,9 +1019,11 @@ void create_view_menu( MenuBar *menubar, MainFrame::EViewStyle style ){
 void create_selection_menu( MenuBar *menubar ){
 	// Selection menu
 	Menu *menu = menubar->addMenu( "M&odify" );
+	menu->tearOff = true;
 
 	{
 		Menu* submenu = menu->addMenu( "Components" );
+		submenu->tearOff = true;
 
 		create_check_menu_item_with_mnemonic( submenu, "&Edges", "DragEdges" );
 		create_check_menu_item_with_mnemonic( submenu, "&Vertices", "DragVertices" );
@@ -1026,6 +1037,7 @@ void create_selection_menu( MenuBar *menubar ){
 
 	{
 		Menu* submenu = menu->addMenu( "Nudge" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Nudge Left", "SelectNudgeLeft" );
 		create_menu_item_with_mnemonic( submenu, "Nudge Right", "SelectNudgeRight" );
@@ -1037,6 +1049,7 @@ void create_selection_menu( MenuBar *menubar ){
 	}
 	{
 		Menu* submenu = menu->addMenu( "Rotate" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Rotate X", "RotateSelectionX" );
 		create_menu_item_with_mnemonic( submenu, "Rotate Y", "RotateSelectionY" );
@@ -1047,6 +1060,7 @@ void create_selection_menu( MenuBar *menubar ){
 	}
 	{
 		Menu* submenu = menu->addMenu( "Flip" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Flip &X", "MirrorSelectionX" );
 		create_menu_item_with_mnemonic( submenu, "Flip &Y", "MirrorSelectionY" );
@@ -1061,6 +1075,7 @@ void create_selection_menu( MenuBar *menubar ){
 	menu->addSeparator();
 	{
 		Menu* submenu = menu->addMenu( "Repeat" );
+		submenu->tearOff = true;
 
 		create_menu_item_with_mnemonic( submenu, "Repeat Transforms", "RepeatTransforms" );
 
@@ -1081,6 +1096,7 @@ void create_selection_menu( MenuBar *menubar ){
 void create_bsp_menu( MenuBar *menubar ){
 	// BSP menu
 	Menu *menu = menubar->addMenu( "&Build" );
+	menu->tearOff = true;
 
 	create_menu_item_with_mnemonic( menu, "Customize...", "BuildMenuCustomize" );
 	create_menu_item_with_mnemonic( menu, "Run recent build", "Build_runRecentExecutedBuild" );
@@ -1095,6 +1111,7 @@ void create_bsp_menu( MenuBar *menubar ){
 void create_grid_menu( MenuBar *menubar ){
 	// Grid menu
 	Menu *menu = menubar->addMenu( "&Grid" );
+	menu->tearOff = true;
 
 	Grid_constructMenu( menu );
 }
@@ -1102,6 +1119,7 @@ void create_grid_menu( MenuBar *menubar ){
 void create_misc_menu( MenuBar *menubar ){
 	// Misc menu
 	Menu *menu = menubar->addMenu( "M&isc" );
+	menu->tearOff = true;
 
 #if 0
 	create_menu_item_with_mnemonic( menu, "&Benchmark", makeCallbackF( GlobalCamera_Benchmark ) );
@@ -1119,6 +1137,7 @@ void create_misc_menu( MenuBar *menubar ){
 void create_entity_menu( MenuBar *menubar ){
 	// Entity menu
 	Menu *menu = menubar->addMenu( "E&ntity" );
+	menu->tearOff = true;
 
 	Entity_constructMenu( menu );
 }
@@ -1126,6 +1145,7 @@ void create_entity_menu( MenuBar *menubar ){
 void create_brush_menu( MenuBar *menubar ){
 	// Brush menu
 	Menu *menu = menubar->addMenu( "Brush" );
+	menu->tearOff = true;
 
 	Brush_constructMenu( menu );
 }
@@ -1133,6 +1153,7 @@ void create_brush_menu( MenuBar *menubar ){
 void create_patch_menu( MenuBar *menubar ){
 	// Curve menu
 	Menu *menu = menubar->addMenu( "&Curve" );
+	menu->tearOff = true;
 
 	Patch_constructMenu( menu );
 }
@@ -1140,6 +1161,7 @@ void create_patch_menu( MenuBar *menubar ){
 void create_help_menu( MenuBar *menubar ){
 	// Help menu
 	Menu *menu = menubar->addMenu( "&Help" );
+	menu->tearOff = true;
 
 //	create_menu_item_with_mnemonic( menu, "Manual", "OpenManual" );
 
@@ -1470,6 +1492,7 @@ void MainFrame::Create(){
 
 	m_menuBar = std::make_unique<MenuBar>();
 	create_main_menu( m_menuBar.get(), CurrentStyle() );
+	DetachedMenus_construct();
 
 	m_toolbar = std::make_unique<ToolBar>( "Main Toolbar" );
 	create_main_toolbar( m_toolbar.get(), CurrentStyle() );
@@ -1796,6 +1819,7 @@ void Layout_constructPreferences( PreferencesPage& page ){
 		    IntExportCaller( g_Layout_viewStyle.m_latched )
 		);
 	}
+	page.appendCheckBox( "", "Detachable Menus", g_menuTearOff.enabled );
 	page.appendCheckBox(
 	    "", "Built-In Group Dialog",
 	    LatchedImportCaller( g_Layout_builtInGroupDialog ),
@@ -1877,6 +1901,7 @@ void MainFrame_Construct(){
 
 	FloatingWindow::registerPreferences();
 	ToolBars_registerPreferences();
+	DetachedMenus_registerPreferences();
 	shell::globalShell().setPlacement( { .maximized = true } ); // at the first start
 	GlobalPreferenceSystem().registerPreference( "MainWindow", makeCallbackF( MainWindow_importString ), makeCallbackF( MainWindow_exportString ) );
 	for ( const auto& [ name, ratio ] : { std::pair( "SplitColumns", &g_hSplit ), std::pair( "SplitLeft", &g_vSplit ), std::pair( "SplitRight", &g_vSplit2 ), std::pair( "SplitGroupDialog", &g_groupSplit ) } )
