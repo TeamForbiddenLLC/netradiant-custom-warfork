@@ -683,9 +683,9 @@ void Textures_constructPreferences( PreferencesPage& page ){
 	{
 		// the dialog is built when it is shown, which is after the first Textures_Realise()
 		const char* compression_none[] = { "None" };
-		const char* compression_opengl[] = { "None", "OpenGL ARB" };
+		const char* compression_opengl[] = { "None", "Automatic" };
 		const char* compression_s3tc[] = { "None", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
-		const char* compression_opengl_s3tc[] = { "None", "OpenGL ARB", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
+		const char* compression_opengl_s3tc[] = { "None", "Automatic", "S3TC DXT1", "S3TC DXT3", "S3TC DXT5" };
 		const StringArrayRange compression(
 		    ( g_texture_globals.m_bOpenGLCompressionSupported )
 		    ? ( g_texture_globals.m_bS3CompressionSupported )

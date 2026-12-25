@@ -8,7 +8,7 @@ press Textures
 expect Hardware Texture Compression
 expect-not S3TC DXT1
 press #1 None
-expect OpenGL ARB
+expect Automatic
 expect S3TC DXT1
 expect S3TC DXT3
 expect S3TC DXT5
@@ -31,6 +31,6 @@ grab dxt5 main
 command Preferences
 expect S3TC DXT5
 press S3TC DXT5
-press OpenGL ARB
+press Automatic
 press OK
 grab generic main
