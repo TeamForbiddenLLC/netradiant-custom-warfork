@@ -541,7 +541,7 @@ MeshEntity::GeneralFunction(const GeneralFunctionFactors *sFactors,
    // Make sure we have a definite number for the alignment slices, and for the
    // reference slices if any.
    int alignRowInt = InternalSliceDesignation(alignRow, ROW_SLICE_TYPE);
-   int alignColInt = InternalSliceDesignation(alignRow, COL_SLICE_TYPE);
+   int alignColInt = InternalSliceDesignation(alignCol, COL_SLICE_TYPE);
    RefSliceDescriptorInt rowDescriptor;
    RefSliceDescriptorInt *refRowInt = // will be NULL if no row reference
       InternalRefSliceDescriptor(refRow, ROW_SLICE_TYPE, rowDescriptor);

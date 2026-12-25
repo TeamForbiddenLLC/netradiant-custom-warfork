@@ -1,0 +1,38 @@
+# the "Zero" row and column of General Function count from their own number
+window 1400 800
+view XY 0 0 0 1
+drag -200 -200 200 200
+command PatchCylinder
+command meshTex.GeneralFunction
+press Control values
+press beside T =
+key Ctrl+A
+type 0
+press beside * col_dist
+key Ctrl+A
+type 2
+press beside * row_num
+key Ctrl+A
+type .25
+# without them from the first one
+press Apply
+save none.map
+expect-file none.map 1 ( ( -192 -8 -64 0 0 ) ( -192 -8 0 0 2 ) ( -192 -8 64 0 4 ) )
+expect-file none.map 1 ( ( -192 192 -64 43.75 1.75 ) ( -192 192 0 43.75 3.75 ) ( -192 192 64 43.75 5.75 ) )
+# column
+press #1 0
+key Ctrl+A
+type 4
+press Apply
+save column.map
+expect-file column.map 1 ( ( -192 -8 -64 0 -1 ) ( -192 -8 0 0 1 ) ( -192 -8 64 0 3 ) )
+# row
+press 4
+key Ctrl+A
+type 0
+press #3 0
+key Ctrl+A
+type 1
+press Apply
+save row.map
+expect-file row.map 1 ( ( -192 -8 -64 0 -2 ) ( -192 -8 0 0 0 ) ( -192 -8 64 0 2 ) )
