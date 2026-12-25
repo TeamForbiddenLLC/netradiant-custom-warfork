@@ -1,0 +1,70 @@
+# vis viewer of bobToolz: window with a table of 24 leafs. The first ones see few surfaces, the last one sees 34
+window 1200 800
+command bobToolz::VisViewer
+expect-file log.txt 1 Error: BSP file not found
+expect-not BSP leafs
+answer-file basewf/maps/bobtoolz.map
+command OpenMap
+view XY 0 -200 0 1
+camera -230 -350 60 0 0
+command bobToolz::VisViewer
+expect BSP leafs
+camera 0 -900 500 -35 90
+# the leaf with the camera is shown, which is the last row
+expect shaders visible
+expect-not 34
+grab vis main
+# most surfaces first
+key Home
+expect 34
+key Down
+key Down
+grab vis-keys main
+key PgDown
+key PgDown
+expect-not 34
+# sorted by number, not as text
+press leaf #
+key End
+expect 34
+key Home
+expect 19
+expect-not 31
+press leaf #
+key Home
+key End
+expect-not 34
+key Home
+expect 34
+press Color per leaf
+expect Color per surface
+grab vis-colour main
+# the keys of the window are no shortcuts, unlike those of the view
+click 0 0 shift
+key Backspace
+save gone.map
+expect-file gone.map 0 "classname" "info_player_deathmatch"
+key Ctrl+Z
+press BSP leafs
+key Backspace
+save same.map
+expect-file same.map 1 "classname" "info_player_deathmatch"
+command UnSelectSelection
+press BSP leafs
+press From Cam or Selection
+expect-file log.txt 1 Point of interest is in the void
+camera 230 -350 60 0 0
+press From Cam or Selection
+expect 34
+expect-file log.txt 1 Point of interest is in the void
+key Escape
+expect-not BSP leafs
+camera 0 -900 500 -35 90
+grab vis-closed main
+command bobToolz::VisViewer
+expect-file log.txt 2 Point of interest is in the void
+expect BSP leafs
+close BSP leafs
+expect-not BSP leafs
+command bobToolz::VisViewer
+expect BSP leafs

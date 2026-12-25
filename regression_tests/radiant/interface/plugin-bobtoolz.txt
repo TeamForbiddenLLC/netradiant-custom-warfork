@@ -1,0 +1,145 @@
+# dialogs of bobToolz, and what they make of the map
+window 1200 800
+answer-file basewf/maps/bobtoolz.map
+command OpenMap
+view XY 0 0 0 0.8
+wait 100
+click -384 384 shift
+command bobToolz::StairBuilder
+expect Stair Builder
+press Cancel
+save cancel.map
+expect-file cancel.map 18 // brush
+command bobToolz::StairBuilder
+press beside Stair Height
+key Ctrl+A
+type 16
+press East
+# only possible with this style
+press Use Detail Brushes
+expect-not :check
+press Bob's Style
+press Use Detail Brushes
+expect :check
+press beside Riser Texture
+type textures/common/clip
+press OK
+expect-not Stair Builder
+# the wedge below the steps and 4 of them instead of the brush
+save stairs.map
+expect-file stairs.map 22 // brush
+expect-file stairs.map 4 ) common/clip
+key Ctrl+Z
+command UnSelectSelection
+click 160 328 shift
+command bobToolz::DoorBuilder
+# the list of all textures, and suggestions while typing
+press #1 :down
+expect gothic_door/door02_bred2_shiny
+grab door-list main
+press base_door/shinymetaldoor_outside
+expect-not gothic_door/door02_bred2_shiny
+press beside Door Trim Texture
+type plate
+press base_support/plate2_5
+press Scale Main Texture Vertically
+press East - West
+grab door main
+press OK
+save door.map
+expect-file door.map 2 "classname" "func_door"
+expect-file door.map 2 ) base_support/plate2_5 
+key Ctrl+Z
+command UnSelectSelection
+click 352 352 shift
+command bobToolz::ApertureDoor
+press beside Number Of Segments
+key Ctrl+A
+type 6
+expect-not Depth1
+press Segmented
+press beside Depth1
+key Ctrl+A
+type 7
+# the same fields in another tab
+press #1 Sloped
+expect 7.00
+press Sloped segments
+expect Round outline
+expect 16.00
+press Brush
+expect Offset
+press Open speed
+expect 40.00
+grab aperture main
+press OK
+save aperture.map
+expect-file aperture.map 6 "classname" "func_door"
+expect-file aperture.map 6 "speed" "46.188"
+key Ctrl+Z
+# tabs and values are remembered
+command bobToolz::ApertureDoor
+expect Round outline
+press Normal segments
+expect 7.00
+grab aperture-again main
+press Cancel
+command UnSelectSelection
+click 32 328 shift
+command bobToolz::PolygonBuilder
+# one excludes the other
+press Use Border
+press Inverse Polygon
+press Inverse Polygon
+expect-not :check
+press Inverse Polygon
+expect :check
+grab polygon main
+key Return
+save polygon.map
+# 6 around the hole instead of 1
+expect-file polygon.map 23 // brush
+key Ctrl+Z
+command UnSelectSelection
+command bobToolz::PolygonBuilder
+expect-not Polygon Builder
+expect-file log.txt 1 bobToolz Polygons: Invalid number of brushes selected
+command bobToolz::Intersect
+press Select Duplicate Brushes Only
+press OK
+expect-file log.txt 1 bobToolz Intersect: 2 intersecting brushes found.
+command UnSelectSelection
+command bobToolz::MakeChain
+press beside Number of elements
+key Ctrl+A
+type 3
+press beside Basename
+type rail
+press OK
+save chain.map
+expect-file chain.map 1 "targetname" "rail_pt2"
+key Ctrl+Z
+command bobToolz::ResetTextures
+# nothing can be changed before its box is checked
+press beside Old Name:
+type no
+expect-not no
+press Reset Texture Names
+press beside Old Name:
+type textures/blx_grey/blx_grey_wall_2b
+press beside New Name:
+type textures/common/clip
+press New Horizontal Shift
+press #1 0.00
+key Ctrl+A
+type 24
+grab reset main
+press Use All Brushes
+save reset.map
+expect-file reset.map 0 ) blx_grey/blx_grey_wall_2b
+expect-file reset.map 72 ) common/clip 24 0 0 
+command bobToolz::PathPlotter
+press Disable
+command bobToolz::About
+expect-file log.txt 1 by digibob (digibob@splashdamage.com)
+expect-file log.txt 0 <br>
