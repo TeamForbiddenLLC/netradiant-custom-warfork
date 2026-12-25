@@ -1,5 +1,9 @@
 # layers browser: new, renamed, coloured and deleted layers; the current one is for new objects. See layers.txt for the places
 window 1200 800
+# the places are those without the toolbar of the plugins
+press right select_mousescale.png
+press Plugin Toolbar
+key Escape
 view XY 0 0 0 1
 answer-file basewf/maps/layers.map
 command OpenMap
