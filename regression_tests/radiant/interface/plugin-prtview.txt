@@ -1,0 +1,63 @@
+# portals from basewf/maps/reference.prt, shown by the plugin
+window 1200 800
+camera -300 -420 260 -25 50
+view XY 0 0 0 1.2
+command prtview::Load.prtFile
+expect Load .prt
+key Escape
+expect-file log.txt 1 Portal file load aborted.
+command prtview::Load.prtFile
+press Show 2D
+grab load main
+press OK
+expect-file log.txt 1 8 portals read in.
+grab loaded main
+command prtview::ConfigurePortalViewer
+expect Portal Viewer Configuration
+expect Width = 3
+expect Opacity = 50%
+expect Clip range = 1024
+# a disabled group ignores the mouse
+press beside Clip range = 1024
+expect Clip range = 1024
+press Cubic clipper
+press beside Clip range = 1024
+expect-not Clip range = 1024
+press Cubic clipper
+press beside Opacity = 50%
+expect-not Opacity = 50%
+press beside #1 Width = 3
+expect Width = 2
+press Z-Buffer Test Only (recommended for transparent polygons)
+press Z-Buffer Off
+expect Z-Buffer Off
+press #1 Color
+expect Choose Color
+press OK
+expect-not Choose Color
+press 3D View
+press Lines
+press #1 Color
+expect-not Choose Color
+grab off main
+press 3D View
+press #1 Color
+expect Choose Color
+key Escape
+key Escape
+expect-not Portal Viewer Configuration
+command prtview::TogglePortals(2D)
+expect-file log.txt 1 Portals will NOT be rendered in 2D view.
+command prtview::TogglePortals(3D)
+expect-file log.txt 1 Portals will NOT be rendered in 3D view.
+command prtview::Unload.prtFile
+expect-file log.txt 1 Portals unloaded.
+# another file
+command prtview::Load.prtFile
+answer-file missing.prt
+press file_open.png
+expect missing.prt
+press OK
+expect-file log.txt 1 ERROR - could not open file.
+command prtview::AboutPortalViewer
+expect-file log.txt 1 gdewan@prairienet.org

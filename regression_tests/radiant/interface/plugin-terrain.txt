@@ -1,0 +1,90 @@
+# window of the terrain generator, which stays open while the views are used
+window 1200 800
+view XY 0 0 0 1.2
+command UnSelectSelection
+command terrainGenerator::GenerateTerrain
+expect Terrain Generator
+expect 0.0050
+expect-not Axis:
+expect —
+press Generate
+expect-file log.txt 1 No brush is selected.
+# sizes of the selection
+click -32 -32 left shift
+expect-not —
+press beside Base Shape:
+press Hill
+press beside Peak Height:
+key Ctrl+A
+type 40
+press beside Sub-square Size:
+press 16
+press Irregular Grid
+grab terrain main
+press Generate
+save hill.map
+expect-file hill.map 1 "_terraingen_size" "64 64 64"
+expect-file hill.map 35 // brush
+command Undo
+save undone.map
+expect-file undone.map 0 _terraingen_size
+# the rows depend on the shape
+press beside Base Shape:
+press Slope Tunnel
+expect Axis:
+expect Slope Height:
+expect Tunnel Height:
+expect Terrace Step:
+expect-not Irregular Grid
+press beside Base Shape:
+press Tunnel
+expect-not Terrace Step:
+expect-not Slope Height:
+press beside Base Shape:
+press Slope
+expect 40.00
+# the height comes from the selection when the target is switched to it
+command UnSelectSelection
+click -32 -32 left shift
+press beside Target:
+press Manual Size
+expect 1024
+press beside Target:
+press Use Selection
+expect 64.00
+expect-not 40.00
+# a value out of range that is still edited is limited
+press beside Target:
+press Manual Size
+press beside Width (X):
+key Ctrl+A
+type 1
+press Advanced
+expect Step X:
+press Generate
+expect-file log.txt 1 bounds (64 x 1024 x 64), step (64 x 64)
+# an empty texture is refused
+press beside Texture:
+key Ctrl+A
+key Delete
+press Generate
+expect-file log.txt 1 No texture specified.
+# the settings are kept while the window is closed
+press Close
+expect-not Terrain Generator
+command terrainGenerator::GenerateTerrain
+expect Manual Size
+expect Step X:
+expect Slope Height:
+press Reset to Default
+expect Manual Size
+expect-not Step X:
+expect Flat (None)
+expect 1024
+press beside Texture:
+# a texture that is chosen in the browser replaces the one that is typed
+press blx_grey_wall_2b
+expect textures/blx_grey/blx_grey_wall_2b
+key Escape
+command terrainGenerator::About
+expect-file log.txt 1 Developed by vallz and vld
