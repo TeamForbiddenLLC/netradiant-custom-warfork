@@ -22,9 +22,9 @@
 ///       expect-idle MILLISECONDS      fails if anything asks for a frame meanwhile
 ///   in VIEW ACTION                    the same in another view, by its name in the program. BUTTON may be followed by 'double'
 ///   key KEYS                          to the main window, e.g. Ctrl+Z
-///   press [double] [beside] [left|middle|right] [ctrl] [shift] [alt] [#N] TEXT
+///   press [double] [beside|above] [left|middle|right] [ctrl] [shift] [alt] [#N] TEXT
 ///                                     mouse button on the last shown text or icon that is TEXT, or contains it. #N: on the Nth that is TEXT;
-///                                     'beside' is right of it, for example the field of a label
+///                                     'beside' is right of it, for example the field of a label; 'above' is for fields without one
 ///   type TEXT
 ///   expect TEXT                       fails unless this is shown
 ///   expect-not TEXT
@@ -387,12 +387,13 @@ bool run( const std::string& line ){
 	if ( word == "press" ) {
 		int button = ui::MouseLeft, clicks = 1;
 		uint8_t modifiers = 0;
-		bool beside = false;
+		bool beside = false, above = false;
 		std::string text;
 		while ( std::getline( in >> std::ws, text ) ) {
 			const std::string first = text.substr( 0, text.find( ' ' ) );
 			if ( first == "double" ) clicks = 2;
 			else if ( first == "beside" ) beside = true;
+			else if ( first == "above" ) above = true;
 			else if ( first == "right" ) button = ui::MouseRight;
 			else if ( first == "middle" ) button = ui::MouseMiddle;
 			else if ( first == "shift" ) modifiers |= ui::ModShift;
@@ -413,7 +414,7 @@ bool run( const std::string& line ){
 		}
 		ui::Event event;
 		event.x = shown->rect.x + ( beside ? shown->rect.w + shell().ui().px( 20 ) : shown->rect.w / 2 );
-		event.y = shown->rect.y + shown->rect.h / 2;
+		event.y = above ? shown->rect.y - shell().ui().px( 14 ) : shown->rect.y + shown->rect.h / 2;
 		event.key.mods = modifiers;
 		event.type = ui::Event::MouseMove;
 		shell().ui().push( event );

@@ -21,6 +21,17 @@ press Collapse mesh
 press Create (o)bjects
 press Save
 expect-file own.obj 1 o 
-press beside Ignored materials
+# ignored materials
+expect-file own.mtl 1 newmtl
+press above Add
+type textures/zzignored
+key Return
+press above Add
+key Ctrl+A
+type other
+expect zzignored
+press zzignored
+key Delete
+expect-not zzignored
 close BrushExport
 expect-not BrushExport-Plugin 3.0
