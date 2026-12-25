@@ -2,8 +2,7 @@
 
 Work packages, one file each. This directory is deleted when the work is finished.
 
-- Waves 0 to 3 are finished: the editor runs on `libs/shell` and `libs/ui`, without Qt. Everything except the plugins is ported.
-- Wave 4: 4A bobtoolz, 4B meshtex, 4C other plugins. The plugin interface, SunPlug and brushexport are finished
+- Waves 0 to 4 are finished: the editor and its plugins run on `libs/shell` and `libs/ui`, without Qt.
 - Wave 5: 5A removal of the leftovers, 5B review against the Qt editor
 
 ## Rules
@@ -35,7 +34,7 @@ Work packages, one file each. This directory is deleted when the work is finishe
   open. Plugins are linked with `libui` and use the `ui::Ui` of the editor. They can't use anything else of `radiant/` or `libs/shell`.
 - `radiant/dialog.h`: `Dialog` made of `DialogForm`s with import and export functions, used by the preferences. `ui::beginDialog`, `Ui::runModal` for others.
 - `radiant/gtkmisc.h`, `libs/gtkutil/{menu,toolbar}.h`: menus and toolbars are data, connected to commands by name.
-- Files that are not ported are in the repository, but not compiled: `git grep -lP '\bQ[A-Z]\w+'`. The complete Qt editor is in
+- Leftovers of Qt are in the repository, but not compiled: `git grep -lP '\bQ[A-Z]\w+'`. The complete Qt editor is in
   `../netradiant-qt-reference`, for reading and running. Never change anything there.
 
 ## Tests

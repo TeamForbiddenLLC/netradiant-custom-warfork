@@ -438,7 +438,7 @@ binaries-radiant-modules: \
 	$(INSTALLDIR)/modules/shaders.$(DLL) \
 	$(INSTALLDIR)/modules/vfspk3.$(DLL) \
 
-# the missing ones are not ported from Qt yet, see docs/qt-removal
+
 .PHONY: binaries-radiant-plugins
 binaries-radiant-plugins: \
 	$(INSTALLDIR)/plugins/bobtoolz.$(DLL) \
