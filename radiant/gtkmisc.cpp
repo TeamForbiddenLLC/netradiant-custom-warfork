@@ -327,6 +327,102 @@ void toolbar_append_separator( QToolBar* toolbar ){
 	s_toolbarItems.push_back( { toolbar, toolbar->addSeparator(), "", true } );
 }
 
+#include <QToolButton>
+#include <QGridLayout>
+#include <QWheelEvent>
+#include <QContextMenuEvent>
+#include <QStyle>
+
+namespace
+{
+// Overlay of tool buttons on a view (camera or 2D window): "Select" sits in the top-left
+// corner, the tool column runs down from it and the component selection modes (Face, Edge,
+// Vertex) run to its right. Buttons reuse the main toolbar's QActions (icon, tooltip,
+// shortcut, checked state come for free) and never take focus or pass mouse/wheel events
+// through to the view underneath.
+class ViewOverlayToolbar : public QWidget
+{
+public:
+	ViewOverlayToolbar( QWidget* view, bool opaque ) : QWidget( view ){
+		setFocusPolicy( Qt::NoFocus );
+		setAttribute( Qt::WA_NoMousePropagation, true );
+		// same icon size as the main toolbar; Qt logical pixels follow the system/display scaling
+		const int iconSize = style()->pixelMetric( QStyle::PM_ToolBarIconSize );
+		auto* layout = new QGridLayout( this );
+		layout->setContentsMargins( 4, 4, 4, 4 );
+		layout->setHorizontalSpacing( 3 );
+		layout->setVerticalSpacing( 3 );
+
+		// corner + column
+		addButton( layout, 0, 0, iconSize, "select.svg", "MouseSelect", "Select (default tool)" );
+		addButton( layout, 1, 0, iconSize, "select_mousetranslate.png", "MouseTranslate", "Translate" );
+		addButton( layout, 2, 0, iconSize, "select_mouserotate.png", "MouseRotate", "Rotate" );
+		addButton( layout, 3, 0, iconSize, "select_mousescale.png", "MouseScale", "Scale" );
+		addButton( layout, 4, 0, iconSize, "select_mouseuv.png", "MouseUV", "UV Tool" );
+		// row to the right of Select: Face, Edge, Vertex
+		addButton( layout, 0, 1, iconSize, "modify_faces.png", "DragFaces", "Select Faces" );
+		addButton( layout, 0, 2, iconSize, "modify_edges.png", "DragEdges", "Select Edges" );
+		addButton( layout, 0, 3, iconSize, "modify_vertices.png", "DragVertices", "Select Vertices" );
+
+		setStyleSheet( opaque
+			? "QToolButton{background:rgb(30,30,30);border:1px solid #666666;border-radius:3px;padding:3px;}"
+			  "QToolButton:hover{background:rgb(70,70,70);}"
+			  "QToolButton:checked{background:rgb(140,105,0);border:1px solid #8a6a00;}"
+			: "QToolButton{background:rgba(30,30,30,210);border:1px solid #666666;border-radius:3px;padding:3px;}"
+			  "QToolButton:hover{background:rgba(70,70,70,230);}"
+			  "QToolButton:checked{background:rgba(140,105,0,230);border:1px solid #8a6a00;}" );
+		setFixedSize( sizeHint() );
+		view->installEventFilter( this );
+		reposition();
+		show();
+	}
+protected:
+	bool eventFilter( QObject* watched, QEvent* event ) override {
+		if ( watched == parent() && ( event->type() == QEvent::Resize || event->type() == QEvent::Show ) ) {
+			reposition();
+		}
+		return QWidget::eventFilter( watched, event );
+	}
+	void wheelEvent( QWheelEvent* event ) override {
+		event->accept(); // don't zoom the view when scrolling over the overlay
+	}
+	void mousePressEvent( QMouseEvent* event ) override { event->accept(); }
+	void mouseReleaseEvent( QMouseEvent* event ) override { event->accept(); }
+	void mouseDoubleClickEvent( QMouseEvent* event ) override { event->accept(); }
+	void contextMenuEvent( QContextMenuEvent* event ) override { event->accept(); }
+private:
+	void reposition(){
+		move( 8, 8 );
+		raise();
+	}
+	void addButton( QGridLayout* layout, int row, int column, int iconSize, const char* icon, const char* commandName, const char* description ){
+		QAction* action = toggle_add_accelerator_( commandName );
+		if ( action->icon().isNull() ) {
+			action->setIcon( new_local_icon( icon ) );
+		}
+		if ( action->toolTip().isEmpty() ) {
+			if ( QKeySequence_valid( action->shortcut() ) ) {
+				action->setToolTip( QString( description ) + " (" + action->shortcut().toString() + ")" );
+			}
+			else {
+				action->setToolTip( description );
+			}
+		}
+		auto* button = new QToolButton( this );
+		button->setFocusPolicy( Qt::NoFocus );
+		button->setDefaultAction( action );
+		button->setIconSize( QSize( iconSize, iconSize ) );
+		button->setFixedSize( iconSize + 8, iconSize + 8 ); // icon + 3px padding + 1px border per side
+		button->setToolButtonStyle( Qt::ToolButtonIconOnly );
+		layout->addWidget( button, row, column );
+	}
+};
+}
+
+void ViewOverlayToolbar_attach( QWidget* view, bool opaque ){
+	new ViewOverlayToolbar( view, opaque );
+}
+
 #include <QColorDialog>
 bool color_dialog( QWidget *parent, Vector3& color, const char* title ){
 	const QColor clr = QColorDialog::getColor( QColor::fromRgbF( color[0], color[1], color[2] ), parent, title );

@@ -1630,6 +1630,7 @@ class CamGLWidget : public QOpenGLWidget
 public:
 	CamGLWidget( CamWnd& camwnd ) : QOpenGLWidget(), m_camwnd( camwnd ) {
 		setMouseTracking( true );
+		ViewOverlayToolbar_attach( this );
 	}
 
 	~CamGLWidget() override {
