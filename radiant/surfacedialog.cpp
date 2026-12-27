@@ -47,6 +47,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QOpenGLWidget>
+#include <QScrollArea>
+#include <QTimer>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -80,7 +82,7 @@
 #include "brush_primit.h"
 #include "xywindow.h"
 #include "mainframe.h"
-#include "dialog.h"
+#include "groupdialog.h"
 #include "brush.h"
 #include "patch.h"
 #include "selection_.h"
@@ -1876,22 +1878,46 @@ protected:
 	}
 };
 
-class SurfaceInspector : public Dialog
+// Event filter on the page content widget: pages receive Show each time their tab
+// becomes current (and when the window is shown with this tab current), which is
+// when the fields and the preview need to catch up with the current selection.
+class SurfacePageEvents : public QObject
 {
-	void BuildDialog() override;
+	Callback<void()> m_onShow;
+public:
+	explicit SurfacePageEvents( const Callback<void()>& onShow ) : m_onShow( onShow ){
+	}
+protected:
+	bool eventFilter( QObject *obj, QEvent *event ) override {
+		if ( event->type() == QEvent::Show ) {
+			m_onShow();
+			// clear focus widget while showing to keep global shortcuts working
+			QTimer::singleShot( 0, [obj](){
+				auto *widget = static_cast<QWidget*>( obj );
+				if ( widget->focusWidget() != nullptr )
+					widget->focusWidget()->clearFocus();
+			} );
+		}
+		return QObject::eventFilter( obj, event );
+	}
+};
+
+class SurfaceInspector
+{
+	void BuildPage( QWidget* content );
 
 	SurfaceTextureView* m_textureView = nullptr;
-	NonModalEntry *m_textureEntry;
+	QWidget* m_page = nullptr;     // scroll area tab page in GroupDlg
+	NonModalEntry *m_textureEntry = nullptr;
 
 	IdleDraw m_idleDraw;
 
 	QCheckBox* m_surfaceFlags[32];
 	QCheckBox* m_contentFlags[32];
 
-	NonModalEntry *m_valueEntry;
+	NonModalEntry *m_valueEntry = nullptr;
 public:
 
-// Dialog Data
 	float m_fitHorizontal;
 	float m_fitVertical;
 
@@ -1911,16 +1937,50 @@ public:
 		m_fitVertical = 1;
 		m_fitHorizontal = 1;
 	}
+	~SurfaceInspector(){
+		destroyWindow();
+	}
 
-	void constructWindow( QWidget* main_window ){
-		Create( main_window );
+	QWidget* constructWindow( QWidget* main_window ){
+		auto *scroll = new QScrollArea( main_window );
+		scroll->setFrameShape( QFrame::NoFrame );
+		scroll->setWidgetResizable( true );
+		// vertical scrolling only: the panel width is the window width (minus the
+		// scrollbar) and that width decides whether scrolling is needed
+		scroll->setHorizontalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOff );
+		// always reserve the vertical scrollbar (Qt shows it disabled when content fits)
+		// so the content width never jumps when scrolling toggles on/off
+		scroll->setVerticalScrollBarPolicy( Qt::ScrollBarPolicy::ScrollBarAlwaysOn );
+		m_page = scroll;
+
+		auto *content = new QWidget;
+		auto *events = new SurfacePageEvents( UpdateCaller( *this ) );
+		events->setParent( content );
+		content->installEventFilter( events );
+		BuildPage( content ); // widget's layout must be set before setWidget
+		scroll->setWidget( content );
+
+		QObject::connect( scroll, &QObject::destroyed, [this](){
+			m_page = nullptr;
+			m_textureView = nullptr;
+		} );
 		AddGridChangeCallback( FreeCaller<void(), SurfaceInspector_GridChange>() );
+		return scroll;
 	}
 	void destroyWindow(){
-		Destroy();
+		if ( m_page != nullptr ) {
+			m_idleDraw.flush(); // stop a pending refresh that reads the page widgets
+			QWidget* page = m_page;
+			m_page = nullptr;
+			m_textureView = nullptr;
+			delete page;
+		}
+	}
+	QWidget* page() const {
+		return m_page;
 	}
 	bool visible() const {
-		return GetWidget()->isVisible();
+		return m_page != nullptr && m_page->isVisible();
 	}
 	void queueDraw(){
 		if ( visible() ) {
@@ -1960,8 +2020,8 @@ inline SurfaceInspector& getSurfaceInspector(){
 }
 }
 
-void SurfaceInspector_constructWindow( QWidget* main_window ){
-	getSurfaceInspector().constructWindow( main_window );
+QWidget* SurfaceInspector_constructWindow( QWidget* main_window ){
+	return getSurfaceInspector().constructWindow( main_window );
 }
 void SurfaceInspector_destroyWindow(){
 	getSurfaceInspector().destroyWindow();
@@ -2115,22 +2175,12 @@ static void OnBtnMatchGrid(){
 	DoSnapTToGrid( hscale, vscale );
 }
 
-// DoSurface will always try to show the surface inspector
-// or update it because something new has been selected
-// Shamus: It does get called when the SI is hidden, but not when you select something new. ;-)
-void DoSurface(){
-	getSurfaceInspector().Update();
-	//getSurfaceInspector().importData(); //happens in .ShowDlg() anyway
-	getSurfaceInspector().ShowDlg();
-}
-
+// Surface Inspector lives in a GroupDlg tab: refresh fields and preview, then bring
+// up its page (same toggle semantics as the other GroupDlg pages)
 void SurfaceInspector_toggleShown(){
-	if ( getSurfaceInspector().visible() ) {
-		getSurfaceInspector().HideDlg();
-	}
-	else
-	{
-		DoSurface();
+	getSurfaceInspector().Update();
+	if ( QWidget* page = getSurfaceInspector().page() ) {
+		GroupDialog_showPage( page );
 	}
 }
 
@@ -2149,7 +2199,6 @@ void SurfaceInspector_ProjectTexture( EProjectTexture type, bool isGuiClick ){
 
 	texdef_t texdef;
 	if( isGuiClick ){ //gui buttons
-		getSurfaceInspector().exportData();
 		texdef.shift[0] = getSurfaceInspector().m_hshiftIncrement.m_spin->value();
 		texdef.shift[1] = getSurfaceInspector().m_vshiftIncrement.m_spin->value();
 		texdef.scale[0] = getSurfaceInspector().m_hscaleIncrement.m_spin->value();
@@ -2218,31 +2267,26 @@ void SurfaceInspector_InvertTextureVertically(){
 
 void SurfaceInspector_FitTexture(){
 	UndoableCommand undo( "textureAutoFit" );
-	getSurfaceInspector().exportData();
 	Select_FitTexture( getSurfaceInspector().m_fitHorizontal, getSurfaceInspector().m_fitVertical );
 }
 
 void SurfaceInspector_FaceFitWidth(){
 	UndoableCommand undo( "textureAutoFitWidth" );
-	getSurfaceInspector().exportData();
 	Select_FitTexture( getSurfaceInspector().m_fitHorizontal, 0 );
 }
 
 void SurfaceInspector_FaceFitHeight(){
 	UndoableCommand undo( "textureAutoFitHeight" );
-	getSurfaceInspector().exportData();
 	Select_FitTexture( 0, getSurfaceInspector().m_fitVertical );
 }
 
 void SurfaceInspector_FaceFitWidthOnly(){
 	UndoableCommand undo( "textureAutoFitWidthOnly" );
-	getSurfaceInspector().exportData();
 	Select_FitTexture( getSurfaceInspector().m_fitHorizontal, 0, true );
 }
 
 void SurfaceInspector_FaceFitHeightOnly(){
 	UndoableCommand undo( "textureAutoFitHeightOnly" );
-	getSurfaceInspector().exportData();
 	Select_FitTexture( 0, getSurfaceInspector().m_fitVertical, true );
 }
 
@@ -2372,63 +2416,23 @@ const char* getContentFlagName( std::size_t bit ){
 	return value;
 }
 
-class : public QObject
-{
-protected:
-	bool eventFilter( QObject *obj, QEvent *event ) override {
-		// QEvent::KeyPress & return true: override QDialog keyPressEvent also
-		if( event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress ) {
-			auto *keyEvent = static_cast<QKeyEvent *>( event );
-			if( keyEvent->key() == Qt::Key_Return
-			 || keyEvent->key() == Qt::Key_Enter
-			 || keyEvent->key() == Qt::Key_Escape
-			 || keyEvent->key() == Qt::Key_Tab
-			 || ( ( keyEvent->modifiers() == Qt::KeyboardModifier::NoModifier
-			     || keyEvent->modifiers() == Qt::KeyboardModifier::KeypadModifier ) // do not filter editor's shortcuts with modifiers
-			  && ( keyEvent->key() == Qt::Key_Up
-			    || keyEvent->key() == Qt::Key_Down
-			    || keyEvent->key() == Qt::Key_PageUp
-			    || keyEvent->key() == Qt::Key_PageDown ) )
-			){
-				event->accept();
-				return true;
-			}
-		}
-		// clear focus widget while showing to keep global shortcuts working
-#ifdef WIN32
-		else if( event->type() == QEvent::Show ) {
-#else
-		else if( event->type() == QEvent::WindowActivate ) { // fixme hack hack: events order varies in OSes, QEvent::Show doesn't work in Linux
-		// QEvent::WindowActivate seems preferable for usability, but allows QLineEdit content selection w/o focusing it in WIN32
-#endif
-			QTimer::singleShot( 0, [obj](){
-				if( static_cast<QWidget*>( obj )->focusWidget() != nullptr )
-					static_cast<QWidget*>( obj )->focusWidget()->clearFocus();
-			} );
-		}
-		return QObject::eventFilter( obj, event ); // standard event processing
-	}
-}
-g_pressedKeysFilter;
-
 // =============================================================================
 // SurfaceInspector class
 
-void SurfaceInspector::BuildDialog(){
-	GetWidget()->setWindowTitle( "Surface Inspector" );
-
-	g_guiSettings.addWindow( GetWidget(), "SurfaceInspector/geometry", 99, 99 );
-
-	GetWidget()->installEventFilter( &g_pressedKeysFilter );
-
-//.	window_connect_focus_in_clear_focus_widget( window );
-
+void SurfaceInspector::BuildPage( QWidget* content ){
+	// margins are 0 here so the preview spans the full content width edge to edge;
+	// the controls below get the usual dialog margins in their own layout
+	auto *pageBox = new QVBoxLayout( content );
+	pageBox->setContentsMargins( 0, 0, 0, 0 );
 	{
-		auto *vbox = new QVBoxLayout( GetWidget() );
-		{
-			m_textureView = new SurfaceTextureView;
-			vbox->addWidget( m_textureView );
-		}
+		m_textureView = new SurfaceTextureView;
+		pageBox->addWidget( m_textureView );
+	}
+	auto *controls = new QWidget;
+	pageBox->addWidget( controls );
+	{
+		auto *vbox = new QVBoxLayout( controls );
+		vbox->setContentsMargins( 6, 6, 6, 6 );
 		{
 			auto *form = new QFormLayout;
 			vbox->addLayout( form );
@@ -2574,12 +2578,16 @@ void SurfaceInspector::BuildDialog(){
 			{
 				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
 				grid->addWidget( spin, 1, 2 );
-				AddDialogData( *spin, m_fitHorizontal );
+				spin->setValue( m_fitHorizontal );
+				QObject::connect( spin, static_cast<void (QDoubleSpinBox::*)( double )>( &QDoubleSpinBox::valueChanged ),
+				                  [this]( double value ){ m_fitHorizontal = static_cast<float>( value ); } );
 			}
 			{
 				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
 				grid->addWidget( spin, 1, 3 );
-				AddDialogData( *spin, m_fitVertical );
+				spin->setValue( m_fitVertical );
+				QObject::connect( spin, static_cast<void (QDoubleSpinBox::*)( double )>( &QDoubleSpinBox::valueChanged ),
+				                  [this]( double value ){ m_fitVertical = static_cast<float>( value ); } );
 			}
 			{
 				grid->addWidget( new QLabel( "Project:" ), 2, 0 );
@@ -2633,10 +2641,7 @@ void SurfaceInspector::BuildDialog(){
 				auto *grid = new QGridLayout( container );
 
 				// QObject::connect( frame, &QGroupBox::clicked, container, &QWidget::setVisible );
-				QObject::connect( frame, &QGroupBox::clicked, [container, wnd = GetWidget()]( bool checked ){
-					container->setVisible( checked );
-					QTimer::singleShot( 0, [wnd](){ wnd->adjustSize(); wnd->resize( 99, 99 ); } );
-				} );
+				QObject::connect( frame, &QGroupBox::clicked, container, &QWidget::setVisible );
 				container->setVisible( false );
 				{
 					QCheckBox** p = m_surfaceFlags;
@@ -2665,10 +2670,7 @@ void SurfaceInspector::BuildDialog(){
 				box->addWidget( container );
 				auto *grid = new QGridLayout( container );
 
-				QObject::connect( frame, &QGroupBox::clicked, [container, wnd = GetWidget()]( bool checked ){
-					container->setVisible( checked );
-					QTimer::singleShot( 0, [wnd](){ wnd->adjustSize(); wnd->resize( 99, 99 ); } );
-				} );
+				QObject::connect( frame, &QGroupBox::clicked, container, &QWidget::setVisible );
 				container->setVisible( false );
 				{
 					QCheckBox** p = m_contentFlags;

@@ -714,6 +714,8 @@ void EntityInspector_ToggleShow(){
 	GroupDialog_showPage( g_page_entity );
 }
 
+QWidget* g_page_surface;
+
 QWidget* g_page_models;
 
 void ModelBrowser_ToggleShow(){
@@ -1722,6 +1724,7 @@ void MainFrame::Create(){
 	GroupDialog_constructWindow( window );
 
 	g_page_entity = GroupDialog_addPage( "Entities", EntityInspector_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Entities" ) );
+	g_page_surface = GroupDialog_addPage( "Surface", SurfaceInspector_constructWindow( GroupDialog_getWindow() ), RawStringExportCaller( "Surface" ) );
 
 	if ( FloatingGroupDialog() ) {
 		g_page_console = GroupDialog_addPage( "Console", Console_constructWindow(), RawStringExportCaller( "Console" ) );
@@ -1889,7 +1892,6 @@ void MainFrame::Create(){
 	EntityList_constructWindow( window );
 	PreferencesDialog_constructWindow( window );
 	FindTextureDialog_constructWindow( window );
-	SurfaceInspector_constructWindow( window );
 
 	SetActiveXY( m_pXYWnd );
 
