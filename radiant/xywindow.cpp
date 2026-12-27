@@ -458,6 +458,7 @@ public:
 			} )
 	{
 		setMouseTracking( true );
+		ViewOverlayToolbar_attach( this, true ); // opaque: the 2D coordinate ruler shows through otherwise
 	}
 
 	~XYGLWidget() override {

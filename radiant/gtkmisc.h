@@ -57,6 +57,11 @@ QAction* toolbar_append_toggle_button( QToolBar* toolbar, const char* descriptio
 
 void toolbar_append_separator( QToolBar* toolbar );
 
+// overlay column of tool buttons (Select, Translate, Rotate, Scale, UV Tool) placed at the
+// top-left of a 3D or 2D view widget; buttons share the main toolbar's commands/icons/state.
+// opaque: solid background (2D views, where the coordinate ruler would show through)
+void ViewOverlayToolbar_attach( QWidget* view, bool opaque = false );
+
 void toolbar_construct_control_menu( QMenu *menu );
 void toolbar_importState( const char *commandNames );
 

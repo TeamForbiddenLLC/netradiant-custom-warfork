@@ -207,6 +207,16 @@ void UVToolExport( const BoolImportCallback& importCallback ){
 	importCallback( GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eUV );
 }
 
+// "Select" is the neutral state of the in-view toolbar: no explicit tool from that toolbar is active,
+// the default tool (select & drag/resize) is in effect.
+bool SelectToolActive(){
+	return g_currentToolMode == g_defaultToolMode;
+}
+
+void SelectToolExport( const BoolImportCallback& importCallback ){
+	importCallback( SelectToolActive() );
+}
+
 FreeCaller<void(const BoolImportCallback&), TranslateToolExport> g_translatemode_button_caller;
 BoolExportCallback g_translatemode_button_callback( g_translatemode_button_caller );
 ToggleItem g_translatemode_button( g_translatemode_button_callback );
@@ -239,7 +249,12 @@ FreeCaller<void(const BoolImportCallback&), UVToolExport> g_uv_button_caller;
 BoolExportCallback g_uv_button_callback( g_uv_button_caller );
 ToggleItem g_uv_button( g_uv_button_callback );
 
+FreeCaller<void(const BoolImportCallback&), SelectToolExport> g_selectmode_button_caller;
+BoolExportCallback g_selectmode_button_callback( g_selectmode_button_caller );
+ToggleItem g_selectmode_button( g_selectmode_button_callback );
+
 void ToolChanged(){
+	g_selectmode_button.update();
 	g_translatemode_button.update();
 	g_rotatemode_button.update();
 	g_scalemode_button.update();
@@ -408,6 +423,15 @@ void UVMode(){
 }
 
 
+// in-view toolbar "Select": leaves whatever tool is active and returns to the default tool
+void SelectMode(){
+	if ( g_defaultToolMode != nullptr && g_currentToolMode != g_defaultToolMode ) {
+		g_defaultToolMode();
+	}
+	ToolChanged();
+}
+
+
 void ToggleRotateScaleModes(){
 	return g_currentToolMode == RotateMode? ScaleMode() : RotateMode();
 }
@@ -425,6 +449,7 @@ void Tools_registerCommands(){
 
 	GlobalToggles_insert( "ToggleClipper", makeCallbackF( ClipperMode ), ToggleItem::AddCallbackCaller( g_clipper_button ), QKeySequence( "X" ) );
 
+	GlobalToggles_insert( "MouseSelect", makeCallbackF( SelectMode ), ToggleItem::AddCallbackCaller( g_selectmode_button ) );
 	GlobalToggles_insert( "MouseTranslate", makeCallbackF( TranslateMode ), ToggleItem::AddCallbackCaller( g_translatemode_button ), QKeySequence( "W" ) );
 	GlobalToggles_insert( "MouseRotate", makeCallbackF( RotateMode ), ToggleItem::AddCallbackCaller( g_rotatemode_button ), QKeySequence( "R" ) );
 	GlobalToggles_insert( "MouseScale", makeCallbackF( ScaleMode ), ToggleItem::AddCallbackCaller( g_scalemode_button ) );
