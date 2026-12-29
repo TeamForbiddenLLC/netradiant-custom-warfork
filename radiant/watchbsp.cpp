@@ -42,7 +42,10 @@
 #include "stream/stringstream.h"
 
 #include "gtkutil/messagebox.h"
+#include "gtkutil/widget.h"
 #include "xmlstuff.h"
+#include "commands.h"
+#include "dialog.h"
 #include "console.h"
 #include "preferences.h"
 #include "points.h"
@@ -128,6 +131,13 @@ bool g_WatchBSP_Enabled = true;
 bool g_WatchBSP_LeakStop = true;
 bool g_WatchBSP_RunQuake = false;
 bool g_WatchBSP0_DumpLog = false;
+// checkable Build-menu toggle for "Run Engine After Compile" (same bool as the
+// BuildRunGame preference / Preferences checkbox, so all views stay in sync)
+ToggleItem g_runengine_item{ BoolExportCaller( g_WatchBSP_RunQuake ) };
+void BuildToggleRunEngine(){
+	g_WatchBSP_RunQuake ^= 1;
+	g_runengine_item.update();
+}
 // timeout when beginning a step (in seconds)
 // if we don't get a connection quick enough we assume something failed and go back to idling
 const int g_WatchBSP_Timeout = 5;
@@ -259,6 +269,7 @@ void BuildMonitor_Construct(){
 
 	GlobalPreferenceSystem().registerPreference( "BuildMonitor", BoolImportStringCaller( g_WatchBSP_Enabled ), BoolExportStringCaller( g_WatchBSP_Enabled ) );
 	GlobalPreferenceSystem().registerPreference( "BuildRunGame", BoolImportStringCaller( g_WatchBSP_RunQuake ), BoolExportStringCaller( g_WatchBSP_RunQuake ) );
+	GlobalToggles_insert( "ToggleRunEngine", makeCallbackF( BuildToggleRunEngine ), ToggleItem::AddCallbackCaller( g_runengine_item ) );
 	GlobalPreferenceSystem().registerPreference( "BuildLeakStop", BoolImportStringCaller( g_WatchBSP_LeakStop ), BoolExportStringCaller( g_WatchBSP_LeakStop ) );
 	GlobalPreferenceSystem().registerPreference( "BuildEngineExecutable", g_engineExecutable.getImportCaller(), g_engineExecutable.getExportCaller() );
 	GlobalPreferenceSystem().registerPreference( "BuildEngineExecutableMP", g_engineExecutableMP.getImportCaller(), g_engineExecutableMP.getExportCaller() );
