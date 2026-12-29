@@ -45,6 +45,7 @@ void BuildMonitor_Run( std::vector<CopiedString>& commands, const char* mapName,
 CopiedString BuildMonitor_RunEngineCommand( const char* bspName );
 
 extern bool g_WatchBSP_Enabled;
+extern bool g_WatchBSP_RunQuake;
 extern bool g_WatchBSP_LeakStop;
 extern bool g_WatchBSP0_DumpLog;
 

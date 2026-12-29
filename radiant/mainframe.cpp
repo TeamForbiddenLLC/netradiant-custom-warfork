@@ -74,6 +74,7 @@
 
 #include "autosave.h"
 #include "build.h"
+#include "watchbsp.h"
 #include "brushmanip.h"
 #include "camwindow.h"
 #include "csg.h"
@@ -1164,6 +1165,10 @@ void create_bsp_menu( QMenuBar *menubar ){
 
 	create_menu_item_with_mnemonic( menu, "Customize...", "BuildMenuCustomize" );
 	create_menu_item_with_mnemonic( menu, "Run recent build", "Build_runRecentExecutedBuild" );
+	auto *runEngineAction = create_check_menu_item_with_mnemonic( menu, "Run Engine After Compile", "ToggleRunEngine" );
+	// the preference checkbox changes the same bool without notifying the toggle,
+	// so re-sync the checkmark from the bool whenever the menu opens
+	QObject::connect( menu, &QMenu::aboutToShow, [runEngineAction](){ runEngineAction->setChecked( g_WatchBSP_RunQuake ); } );
 
 	menu->addSeparator();
 
