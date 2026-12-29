@@ -1,0 +1,32 @@
+{
+	"version": 6,
+	"configurePresets": [
+		{
+			"name": "base",
+			"hidden": true,
+			"generator": "Ninja",
+			"binaryDir": "${sourceDir}/build/${presetName}"
+		},
+		{
+			"name": "msys2",
+			"hidden": true,
+			"inherits": "base",
+			"condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+			"cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++" }
+		},
+		{ "name": "debug", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+		{ "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+		{ "name": "msys2-debug", "inherits": "msys2", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+		{ "name": "msys2-release", "inherits": "msys2", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } }
+	],
+	"buildPresets": [
+		{ "name": "debug", "configurePreset": "debug" },
+		{ "name": "release", "configurePreset": "release" },
+		{ "name": "msys2-debug", "configurePreset": "msys2-debug" },
+		{ "name": "msys2-release", "configurePreset": "msys2-release" }
+	],
+	"testPresets": [
+		{ "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
+		{ "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } }
+	]
+}

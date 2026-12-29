@@ -1,0 +1,12 @@
+[submodule "libs/extern/SDL"]
+	path = libs/extern/SDL
+	url = https://github.com/libsdl-org/SDL.git
+	shallow = true
+[submodule "libs/extern/libpng"]
+	path = libs/extern/libpng
+	url = https://github.com/pnggroup/libpng.git
+	shallow = true
+[submodule "libs/extern/libjpeg-turbo"]
+	path = libs/extern/libjpeg-turbo
+	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+	shallow = true

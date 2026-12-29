@@ -22,6 +22,45 @@ The editor only works on macOS at the moment: on Linux and Windows it needs the
 Vulkan backend of libs/ri, which is not finished.
 
 
+CMake
+=====
+
+An alternative to the Makefile, with separate directories for debug and release. The result is a
+complete editor in build/debug/install or build/release/install; install/ is not touched.
+
+environment: cmake >= 3.25, ninja, a compiler, pkg-config, glib, libxml2 and zlib. macOS has the last two:
+  brew install cmake ninja pkgconf glib
+On Linux also the development packages of X11 and Wayland that SDL asks for (see .github/workflows/cmake.yml).
+
+The rest is part of the project:
+- the Slang compiler is downloaded, version and checksums are in cmake/Slang.cmake;
+- SDL3, libpng and libjpeg-turbo are git submodules in libs/extern, assimp is in libs/assimp. They are
+  built once, for all presets, by the first command, which takes some minutes.
+Both end up in build/_deps.
+
+build:
+git submodule update --init
+cmake --preset debug
+cmake --build --preset debug
+cmake --build --preset debug --target gamepacks (once, and after changes of setup/data/gamepack-overlays)
+
+run:
+build/debug/install/radiant
+
+test:
+ctest --preset debug
+
+- Use 'release' in place of 'debug' for an optimized build. With MSYS2 the names are msys2-debug and
+  msys2-release, and the target install-dlls copies the libraries beside the editor.
+- Options for the first cmake command: -DDOWNLOAD_GAMEPACKS=allinone (or yes, all) makes the target
+  gamepacks download the stock game packs (needs wget), -DBUILD_TOOLS=ON builds the map compilers,
+  -DSLANGC=/path/to/slangc uses your own Slang, -DNR_VENDORED=OFF the libraries of the system.
+- The Makefile can use the downloaded Slang: make SLANGC=$(echo $PWD/build/_deps/slang-*/bin/slangc) ...
+- New source files must be added to the Makefile and to the lists in cmake/. After a merge from
+  upstream, cmake/check-sources.py shows the differences.
+- 'make clean' deletes install/ with everything in it, and also the objects and libraries in build/.
+
+
 Linux
 =====
 
@@ -32,7 +71,8 @@ environment:
 
 dependencies:
 - SDL3
-- slangc (https://shader-slang.org), in PATH or given as SLANGC=path
+- slangc 2026.24.2 (https://github.com/shader-slang/slang/releases), in PATH or given as SLANGC=path;
+  2024.13, which is in the Vulkan SDK 1.3.296, is too old
 - glib
 - libxml2 >= 2.0.0
 - zlib >= 1.2.0 (for archivezip module)
@@ -52,7 +92,8 @@ macOS
 environment:
 - Xcode command line tools
 - homebrew with: pkgconf sdl3 glib libxml2 libpng jpeg-turbo assimp wget
-- slangc (https://shader-slang.org), in PATH or given as SLANGC=path
+- slangc 2026.24.2 (https://github.com/shader-slang/slang/releases), in PATH or given as SLANGC=path;
+  2024.13, which is in the Vulkan SDK 1.3.296, is too old
 
 build:
 make dependencies-check install-data BUILD=release SLANGC=/path/to/slangc -j$(sysctl -n hw.ncpu)

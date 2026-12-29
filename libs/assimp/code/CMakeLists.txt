@@ -366,6 +366,12 @@ ADD_ASSIMP_IMPORTER( HMP
   AssetLib/HMP/HalfLifeFileData.h
 )
 
+ADD_ASSIMP_IMPORTER( IQM
+  AssetLib/IQM/IQMImporter.cpp
+  AssetLib/IQM/IQMImporter.h
+  AssetLib/IQM/iqm.h
+)
+
 ADD_ASSIMP_IMPORTER( IRRMESH
   AssetLib/Irr/IRRMeshLoader.cpp
   AssetLib/Irr/IRRMeshLoader.h
@@ -1042,7 +1048,7 @@ ENDIF()
 # RT-extensions is used in "contrib/Open3DGC/o3dgcTimer.h" for collecting statistics. Pointed file
 # has implementation for different platforms: WIN32, __MACH__ and other ("else" block).
 FIND_PACKAGE(RT QUIET)
-IF (NOT ASSIMP_HUNTER_ENABLED AND (RT_FOUND OR WIN32))
+IF (NOT ASSIMP_HUNTER_ENABLED AND (RT_FOUND OR WIN32 OR APPLE))
   SET( ASSIMP_IMPORTER_GLTF_USE_OPEN3DGC 1 )
   ADD_DEFINITIONS( -DASSIMP_IMPORTER_GLTF_USE_OPEN3DGC=1 )
 ELSE ()

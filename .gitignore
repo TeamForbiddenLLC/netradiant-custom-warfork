@@ -1,6 +1,7 @@
 *.[oda]
 /.settings/
 /games/
+/build/
 /install/
 /.vscode/
 /.idea/

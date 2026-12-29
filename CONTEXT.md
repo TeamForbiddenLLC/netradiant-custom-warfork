@@ -30,6 +30,7 @@ This fork focuses on **makebsp/makelight workflows** and a customized **Warfork*
 
 ## Build System
 
+- CMake + Ninja (`CMakePresets.json`, `cmake/`) builds into `build/<preset>/install/`; see `COMPILING`. It exists next to the Makefile, which upstream uses: add new sources to both and run `cmake/check-sources.py`.
 - GNU Make based. The active local Windows build uses MSYS2 with `msys2-Makefile.conf` and `BUILD=release`.
 - Main target: `install/radiant.exe` for editor code-only changes; `binaries-radiant` rebuilds/relinks editor and plugin/module DLLs into `install/`.
 - Typical build (PowerShell + MSYS2 bash, from repo root):
