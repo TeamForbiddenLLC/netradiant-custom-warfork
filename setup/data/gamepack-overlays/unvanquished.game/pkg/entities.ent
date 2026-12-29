@@ -265,6 +265,7 @@ Properties for dynamic realtime lights marked as [dynamic]. Any property marked 
 <real key="cutoff" name="Cutoff">Auto-scaled cutoff anchor for culling.</real>
 <real key="fadeout" name="Fade Out">Fraction of light reach used for a soft fade.</real>
 <real key="prestep" name="Singularity Offset">Offset of the light singularity (default 16). Aliases: rampoffset, extradist.</real>
+<real key="softbias" name="Soft Bias">Lets this light wrap around corners onto surfaces facing away from it, softening the hard edge. 0 = only surfaces facing the light (90° cutoff); higher values wrap further around (0.5 wraps all the way; defaults 0.15, sun 0.15). Independent from softness.</real>
 <real key="grid_ambientscale" name="Grid Ambient Scale">Multiplier for ambient contribution to the lightgrid.</real>
 <real key="grid_directscale" name="Grid Direct Scale">Multiplier for direct contribution to the lightgrid.</real>
 <real key="grid_maxambient" name="Grid Max Ambient">Ambient grid luma cap (0 = uncapped).</real>
@@ -1963,6 +1964,7 @@ Compiler-only entity whose brush faces emit point, spot or surface lights. The e
 <lightFalloffModel key="attenuation" name="Falloff Model" value="standard">Distance falloff model. Valid values: standard (default), soft, linear, unreal, smoothstep.</lightFalloffModel>
 <real key="cutoff" name="Cutoff">Auto-scaled cutoff anchor.</real>
 <real key="fadeout" name="Fade Out">Soft fade fraction.</real>
+<real key="softbias" name="Soft Bias">Lets the generated lights wrap around corners onto surfaces facing away from them, softening the hard edge. 0 = only surfaces facing the light (90° cutoff); higher values wrap further around (0.5 wraps all the way; default 0.15). Ignored for surface type.</real>
 <boolean key="nodeluxe" name="No Deluxe">Exclude from deluxe direction maps.</boolean>
 <boolean key="backsplash_nodeluxe" name="No Backsplash Deluxe">Exclude backsplash from deluxe maps.</boolean>
 <real key="grid_ambientscale" name="Grid Ambient Scale">Grid ambient contribution multiplier (default 1).</real>
