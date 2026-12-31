@@ -529,6 +529,100 @@ void TriSoup_MergeVertices(){
 	GlobalSceneGraph().traverse( TriSoupMergeVerticesWalker() );
 }
 
+class TriSoupSliceByPlaneWalker final : public scene::Graph::Walker
+{
+	const Plane3& m_plane;
+	bool m_split;
+	bool& m_changed;
+	mutable bool m_removePrimitive;
+public:
+	TriSoupSliceByPlaneWalker( const Plane3& plane, bool split, bool& changed ) :
+		m_plane( plane ), m_split( split ), m_changed( changed ), m_removePrimitive( false ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		m_removePrimitive = false;
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		// Geometry is stored untransformed; the clipper plane is world-space.
+		Plane3 localPlane;
+		if ( !TriSoup_worldPlaneToLocal( m_plane, instance.localToWorld(), localPlane ) ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		TriSoupPlaneSliceResult result;
+		if ( !triSoup->sliceByPlane( localPlane, m_split, result ) || !result.changed() ) {
+			return true;
+		}
+		m_changed = true;
+
+		if ( triSoup->polygonCount() == 0
+		  && path.size() > 1
+		  && !path.top().get().isRoot() ) {
+			m_removePrimitive = true;
+			return true;
+		}
+
+		// Cut faces map to their surviving children; in clip mode wholly
+		// removed faces map to no children so their selection is dropped.
+		TriSoupCreatedFaces faceRemap;
+		for ( const auto& entry : result.m_createdFaces )
+		{
+			std::vector<TriSoupId> kept;
+			for ( const TriSoupId child : entry.second )
+			{
+				if ( result.m_removedFaces.find( child ) == result.m_removedFaces.end() ) {
+					kept.push_back( child );
+				}
+			}
+			faceRemap.emplace( entry.first, std::move( kept ) );
+		}
+		for ( const TriSoupId removed : result.m_removedFaces )
+		{
+			if ( result.m_createdFaces.find( removed ) == result.m_createdFaces.end() ) {
+				faceRemap.emplace( removed, std::vector<TriSoupId>() );
+			}
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( TriSoup_remapFaceChildrenSelectionImpl( *triSoup, selection, faceRemap ) );
+		return true;
+	}
+	void post( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( m_removePrimitive ) {
+			m_removePrimitive = false;
+			Path_deleteTop( path );
+		}
+	}
+};
+
+class TriSoupSetClipPlaneWalker final : public scene::Graph::Walker
+{
+	const Plane3& m_plane;
+public:
+	explicit TriSoupSetClipPlaneWalker( const Plane3& plane ) : m_plane( plane ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance != 0 && path.top().get().visible() && triSoupInstance->isSelected() ) {
+			triSoupInstance->setClipPlane( m_plane );
+		}
+		return true;
+	}
+};
+
 class TriSoupCutFaceWalker final : public scene::Graph::Walker
 {
 public:
@@ -684,6 +778,18 @@ bool TriSoup_DeleteSelectedFaces(){
 	bool deleted = false;
 	GlobalSceneGraph().traverse( TriSoupDeleteFacesWalker( deleted ) );
 	return deleted;
+}
+
+void TriSoup_SliceSelectedByPlane( scene::Graph& graph, const Plane3& plane, bool split ){
+	if ( !plane3_valid( plane ) ) {
+		return;
+	}
+	bool changed = false;
+	graph.traverse( TriSoupSliceByPlaneWalker( plane, split, changed ) );
+}
+
+void TriSoup_SetClipPlane( scene::Graph& graph, const Plane3& plane ){
+	graph.traverse( TriSoupSetClipPlaneWalker( plane ) );
 }
 
 class TriSoupComponentModeChangedWalker final : public scene::Graph::Walker

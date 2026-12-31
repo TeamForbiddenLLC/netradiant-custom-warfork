@@ -1869,6 +1869,14 @@ void OpenGLShader::construct( const char* name ){
 			state.m_sort = OpenGLState::eSortGUI1 + 1;
 			state.m_linewidth = 2;
 		}
+		else if ( string_equal( name + 1, "CLIP_DISCARD" ) ) {
+			// Translucent red cover over the trisoup surface the Clipper's trim
+			// will discard (per-vertex RGBA). Polygon offset keeps it in front
+			// of the coplanar solid faces without touching the depth buffer.
+			state.m_state = RENDER_COLOURARRAY | RENDER_FILL | RENDER_DEPTHTEST | RENDER_BLEND | RENDER_COLOURWRITE | RENDER_OFFSETFILL;
+			state.m_sort = OpenGLState::eSortHighlight;
+			state.m_depthfunc = GL_LEQUAL;
+		}
 		else if ( string_equal( name + 1, "WIREFRAME" ) ) {
 			state.m_state = RENDER_DEPTHTEST | RENDER_COLOURWRITE | RENDER_DEPTHWRITE;
 			state.m_sort = OpenGLState::eSortFullbright;

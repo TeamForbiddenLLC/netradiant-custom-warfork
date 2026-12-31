@@ -177,6 +177,133 @@ std::map<std::uint64_t, std::size_t> TriSoup_polygonEdgeCounts( const FaceRange&
 	}
 	return counts;
 }
+
+// Same on-plane tolerance as the brush clipper (Winding_ClassifyPlane).
+constexpr double TriSoup_planeEpsilon = 1.0 / 256.0;
+// Interior edge points closer than this to a vertex are snapped to that
+// vertex so splitFaces never receives a degenerate near-endpoint parameter.
+constexpr double TriSoup_planeEndSnap = 1e-6;
+
+struct TriSoupPlaneCrossing
+{
+	TriSoupCutEndpoint m_endpoint;
+	Vector3 m_position;
+};
+
+// Classifies one convex face against a plane. `hasFront`/`hasBack` report
+// vertices strictly on either side; vertices within the epsilon count as
+// on-plane. A face with vertices strictly on both sides must meet the plane in
+// exactly two clean boundary crossings; they are returned as cut endpoints
+// (existing vertex for on-plane vertices, edge point otherwise) plus their
+// positions. Returns false when a straddling face does not produce exactly
+// two crossings; non-straddling faces always succeed.
+template<typename PositionLookup>
+bool TriSoup_planeFaceCrossings( const std::vector<TriSoupId>& loop, PositionLookup&& position,
+                                 const Plane3& plane, std::array<TriSoupCutEndpoint, 2>& endpoints,
+                                 std::array<Vector3, 2>& points, bool& hasFront, bool& hasBack ){
+	hasFront = false;
+	hasBack = false;
+	const std::size_t count = loop.size();
+	if ( count < 3 ) {
+		return false;
+	}
+
+	std::vector<double> distance( count );
+	std::vector<int> sign( count );
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		distance[i] = plane3_distance_to_point( plane, position( loop[i] ) );
+		sign[i] = distance[i] > TriSoup_planeEpsilon ? 1 : ( distance[i] < -TriSoup_planeEpsilon ? -1 : 0 );
+		hasFront = hasFront || sign[i] > 0;
+		hasBack = hasBack || sign[i] < 0;
+	}
+	if ( !( hasFront && hasBack ) ) {
+		return true;
+	}
+
+	std::vector<TriSoupPlaneCrossing> crossings;
+	// An on-plane vertex is a crossing when its nearest strict neighbours lie
+	// on opposite sides. Two opposite on-plane corners of a quad are therefore
+	// cut corner to corner; a vertex the plane only touches is not a crossing.
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		if ( sign[i] != 0 ) {
+			continue;
+		}
+		std::size_t previous = ( i + count - 1 ) % count;
+		while ( previous != i && sign[previous] == 0 ) {
+			previous = ( previous + count - 1 ) % count;
+		}
+		std::size_t next = ( i + 1 ) % count;
+		while ( next != i && sign[next] == 0 ) {
+			next = ( next + 1 ) % count;
+		}
+		if ( previous != i && next != i && sign[previous] != sign[next] ) {
+			crossings.push_back( TriSoupPlaneCrossing{ TriSoupCutEndpoint( loop[i] ), position( loop[i] ) } );
+		}
+	}
+
+	// A strict sign change across an edge puts a new point on that edge.
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const std::size_t j = ( i + 1 ) % count;
+		if ( sign[i] * sign[j] >= 0 ) {
+			continue;
+		}
+		const TriSoupId first = loop[i];
+		const TriSoupId second = loop[j];
+		const double u = distance[i] / ( distance[i] - distance[j] );
+		if ( u <= TriSoup_planeEndSnap || u >= 1.0 - TriSoup_planeEndSnap )
+		{
+			const TriSoupId vertex = u <= TriSoup_planeEndSnap ? first : second;
+			crossings.push_back( TriSoupPlaneCrossing{ TriSoupCutEndpoint( vertex ), position( vertex ) } );
+			continue;
+		}
+		TriSoupId low = first;
+		TriSoupId high = second;
+		double t = u;
+		if ( second < first ) {
+			std::swap( low, high );
+			t = 1.0 - u;
+		}
+		crossings.push_back( TriSoupPlaneCrossing{
+			TriSoupCutEndpoint( TriSoup_edgeKey( low, high ), t ),
+			TriSoup_edgePointPosition( position( first ), position( second ), u )
+		} );
+	}
+
+	if ( crossings.size() != 2 ) {
+		return false;
+	}
+	endpoints = { crossings[0].m_endpoint, crossings[1].m_endpoint };
+	points = { crossings[0].m_position, crossings[1].m_position };
+	return true;
+}
+}
+
+bool TriSoup_worldPlaneToLocal( const Plane3& worldPlane, const Matrix4& localToWorld, Plane3& localPlane ){
+	if ( !plane3_valid( worldPlane ) ) {
+		return false;
+	}
+	const Matrix4 inverse = matrix4_full_inverse( localToWorld );
+	const Vector3 normal = worldPlane.normal();
+	// Anchor point on the world plane plus two in-plane directions chosen so
+	// that plane3_for_points( origin, origin + tangent, origin + bitangent )
+	// has the same normal as worldPlane.
+	const Vector3 origin = vector3_scaled( normal, worldPlane.dist() );
+	const Vector3 helper = std::fabs( normal.x() ) < 0.9 ? Vector3( 1, 0, 0 ) : Vector3( 0, 1, 0 );
+	const Vector3 tangent = vector3_normalised( vector3_cross( normal, helper ) );
+	const Vector3 bitangent = vector3_cross( tangent, normal );
+	const Vector3 localOrigin = matrix4_transformed_point( inverse, origin );
+	Vector3 localTangent = matrix4_transformed_point( inverse, vector3_added( origin, tangent ) );
+	Vector3 localBitangent = matrix4_transformed_point( inverse, vector3_added( origin, bitangent ) );
+	// A mirroring instance flips the cross product; swap the two in-plane
+	// points so front/back stays consistent with world space.
+	if ( matrix4_handedness( localToWorld ) == MATRIX4_LEFTHANDED ) {
+		std::swap( localTangent, localBitangent );
+	}
+	localPlane = plane3_for_points( localOrigin, localTangent, localBitangent );
+	return plane3_valid( localPlane );
 }
 
 Shader* TriSoup::m_state_fill = 0;
@@ -185,6 +312,7 @@ Shader* TriSoup::m_state_point = 0;
 Shader* TriSoup::m_state_bigpoint = 0;
 Shader* TriSoup::m_state_facewire = 0;
 Shader* TriSoup::m_state_cutline = 0;
+Shader* TriSoup::m_state_clip_discard = 0;
 Shader* TriSoup::m_state_highlight = 0;
 
 void TriSoup_Construct(){
@@ -194,11 +322,13 @@ void TriSoup_Construct(){
 	TriSoup::m_state_bigpoint = GlobalShaderCache().capture( "$BIGPOINT" );
 	TriSoup::m_state_facewire = GlobalShaderCache().capture( "$LATTICE" );
 	TriSoup::m_state_cutline = GlobalShaderCache().capture( "$CUTLINE" );
+	TriSoup::m_state_clip_discard = GlobalShaderCache().capture( "$CLIP_DISCARD" );
 	TriSoup::m_state_highlight = GlobalShaderCache().capture( "$CAM_HIGHLIGHT" );
 }
 
 void TriSoup_Destroy(){
 	GlobalShaderCache().release( "$CAM_HIGHLIGHT" );
+	GlobalShaderCache().release( "$CLIP_DISCARD" );
 	GlobalShaderCache().release( "$CUTLINE" );
 	GlobalShaderCache().release( "$LATTICE" );
 	GlobalShaderCache().release( "$BIGPOINT" );
@@ -206,6 +336,7 @@ void TriSoup_Destroy(){
 	GlobalShaderCache().release( "<1 1 1>" );
 	GlobalShaderCache().release( g_triSoupColour );
 	TriSoup::m_state_highlight = 0;
+	TriSoup::m_state_clip_discard = 0;
 	TriSoup::m_state_cutline = 0;
 	TriSoup::m_state_facewire = 0;
 	TriSoup::m_state_bigpoint = 0;
@@ -1553,7 +1684,7 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	return vertexIds.size() - 1;
 }
 
-std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges ){
+std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun, bool allowPolygonChildren ){
 	createdFaces.clear();
 	createdEdges.clear();
 	if ( segments.empty() ) {
@@ -1910,9 +2041,12 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			// Children may be pentagons that only exist because a collinear
 			// T-junction vertex was inserted into one of the edges. Measure the
 			// real corner count instead of the vertex count so those cuts stay
-			// usable while genuine n-gons are still refused.
+			// usable while genuine n-gons are still refused for path cuts.
+			// Plane trimming allows convex n-gon children: cutting a quad
+			// across two adjacent edges necessarily leaves a pentagon on one
+			// side, and the fan tessellator renders convex polygons anyway.
 			const std::size_t corners = TriSoup_effectiveCornerCount( loop, plannedPosition );
-			if ( corners < 3 || corners > 4 ) {
+			if ( corners < 3 || ( !allowPolygonChildren && corners > 4 ) ) {
 				return 0;
 			}
 
@@ -1991,6 +2125,12 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		}
 	}
 
+	// Dry runs stop here: the whole plan is known to be valid, nothing has
+	// been modified yet.
+	if ( dryRun ) {
+		return segmentPlans.size();
+	}
+
 	// Apply only after the whole command has validated. createEdgePoint allocates
 	// the same IDs in the same order as the plan.
 	std::map<std::uint64_t, TriSoupId> allocatedPoints;
@@ -2021,6 +2161,248 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		createdEdges.insert( plan.m_cutEdge );
 	}
 	return segmentPlans.size();
+}
+
+void TriSoup::planeIntersectionSegments( const Plane3& plane, std::vector<std::pair<Vector3, Vector3>>& segments ) const {
+	segments.clear();
+	if ( !plane3_valid( plane ) ) {
+		return;
+	}
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+	for ( const TriSoupFace& face : m_faces )
+	{
+		bool verticesExist = face.m_vertices.size() >= 3;
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				verticesExist = false;
+				break;
+			}
+		}
+		if ( !verticesExist ) {
+			continue;
+		}
+		std::array<TriSoupCutEndpoint, 2> endpoints;
+		std::array<Vector3, 2> points;
+		bool hasFront = false;
+		bool hasBack = false;
+		if ( !TriSoup_planeFaceCrossings( face.m_vertices, vertexPosition, plane, endpoints, points, hasFront, hasBack ) ) {
+			continue;
+		}
+		if ( hasFront && hasBack ) {
+			segments.emplace_back( points[0], points[1] );
+		}
+	}
+}
+
+void TriSoup::planeTrimPreview( const Plane3& plane, std::vector<Vector3>& discardTriangles, std::vector<std::pair<Vector3, Vector3>>& discardOutline ) const {
+	discardTriangles.clear();
+	discardOutline.clear();
+	if ( !plane3_valid( plane ) ) {
+		return;
+	}
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+	for ( const TriSoupFace& face : m_faces )
+	{
+		const auto& loop = face.m_vertices;
+		if ( loop.size() < 3 ) {
+			continue;
+		}
+		bool verticesExist = true;
+		for ( const TriSoupId id : loop )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				verticesExist = false;
+				break;
+			}
+		}
+		if ( !verticesExist ) {
+			continue;
+		}
+		// Clip the face loop to the front half-space (the side the clip
+		// discards). On-plane points count as inside so the preview covers the
+		// whole removed region up to the cut line.
+		std::vector<Vector3> clipped;
+		clipped.reserve( loop.size() + 1 );
+		for ( std::size_t i = 0; i != loop.size(); ++i )
+		{
+			const Vector3& current = vertexPosition( loop[i] );
+			const Vector3& next = vertexPosition( loop[( i + 1 ) % loop.size()] );
+			const double currentDistance = plane3_distance_to_point( plane, current );
+			const double nextDistance = plane3_distance_to_point( plane, next );
+			const bool currentInside = currentDistance >= 0.0;
+			const bool nextInside = nextDistance >= 0.0;
+			if ( currentInside ) {
+				clipped.push_back( current );
+			}
+			if ( currentInside != nextInside ) {
+				const double t = currentDistance / ( currentDistance - nextDistance );
+				if ( t > 0.0 && t < 1.0 ) {
+					clipped.push_back( TriSoup_edgePointPosition( current, next, t ) );
+				}
+			}
+		}
+		if ( clipped.size() < 3 ) {
+			continue;
+		}
+		for ( std::size_t i = 1; i + 1 < clipped.size(); ++i )
+		{
+			discardTriangles.push_back( clipped[0] );
+			discardTriangles.push_back( clipped[i] );
+			discardTriangles.push_back( clipped[i + 1] );
+		}
+		for ( std::size_t i = 0; i != clipped.size(); ++i )
+		{
+			discardOutline.emplace_back( clipped[i], clipped[( i + 1 ) % clipped.size()] );
+		}
+	}
+}
+
+bool TriSoup::sliceByPlane( const Plane3& plane, bool split, TriSoupPlaneSliceResult& result ){
+	result = TriSoupPlaneSliceResult();
+	if ( !plane3_valid( plane ) ) {
+		return false;
+	}
+
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
+
+	// Plan every face against the plane before changing anything. Mixed faces
+	// become cut segments for the atomic splitter; in clip mode faces lying
+	// wholly on the discarded front side are removed outright. Back/on and
+	// coplanar faces stay untouched in both modes.
+	std::vector<TriSoupCutSegment> segments;
+	std::set<TriSoupId> removedFaces;
+	segments.reserve( m_faces.size() );
+	for ( const TriSoupFace& face : m_faces )
+	{
+		bool verticesExist = face.m_vertices.size() >= 3 && !TriSoup_hasRepeatedVertices( face.m_vertices );
+		for ( const TriSoupId id : face.m_vertices )
+		{
+			if ( m_vertexIndices.find( id ) == m_vertexIndices.end() ) {
+				verticesExist = false;
+				break;
+			}
+		}
+		if ( !verticesExist ) {
+			return false;
+		}
+
+		std::array<TriSoupCutEndpoint, 2> endpoints;
+		std::array<Vector3, 2> points;
+		bool hasFront = false;
+		bool hasBack = false;
+		if ( !TriSoup_planeFaceCrossings( face.m_vertices, vertexPosition, plane, endpoints, points, hasFront, hasBack ) ) {
+			return false;
+		}
+		if ( hasFront && hasBack ) {
+			segments.emplace_back( face.m_id, endpoints[0], endpoints[1] );
+		}
+		else if ( !split && hasFront && !hasBack ) {
+			removedFaces.insert( face.m_id );
+		}
+	}
+
+	if ( segments.empty() && removedFaces.empty() ) {
+		return true;
+	}
+
+	// Validate the whole split before touching the undo system so a refused
+	// slice leaves neither geometry nor an empty undo step behind.
+	if ( !segments.empty() )
+	{
+		TriSoupCreatedFaces dryCreated;
+		TriSoupCreatedEdges dryEdges;
+		if ( splitFaces( segments, dryCreated, dryEdges, true, true ) == 0 ) {
+			return false;
+		}
+	}
+
+	undoSave();
+
+	std::set<TriSoupId> removed = removedFaces;
+	TriSoupCreatedFaces createdFaces;
+	if ( !segments.empty() )
+	{
+		TriSoupCreatedEdges createdEdges;
+		if ( splitFaces( segments, createdFaces, createdEdges, false, true ) == 0 ) {
+			return false;
+		}
+		result.m_cutFaces = createdFaces.size();
+		result.m_createdFaces = createdFaces;
+
+		if ( !split )
+		{
+			// A cut face has one child per side. The front child (discarded by
+			// clip) is the one holding a vertex strictly in front of the plane;
+			// on-plane vertices may sit within the epsilon on either side, so
+			// signed distances are not summed.
+			auto childIsFront = [&]( TriSoupId child ) -> bool {
+				const auto found = m_faceIndices.find( child );
+				if ( found == m_faceIndices.end() ) {
+					return false;
+				}
+				for ( const TriSoupId id : m_faces[found->second].m_vertices )
+				{
+					if ( plane3_distance_to_point( plane, vertexPosition( id ) ) > TriSoup_planeEpsilon ) {
+						return true;
+					}
+				}
+				return false;
+			};
+			for ( const auto& entry : createdFaces )
+			{
+				for ( const TriSoupId child : entry.second )
+				{
+					if ( childIsFront( child ) ) {
+						removed.insert( child );
+					}
+				}
+			}
+		}
+	}
+
+	if ( !split && !removed.empty() )
+	{
+		result.m_removedFaces = removed;
+		result.m_removedFaceCount = removed.size();
+		deleteFaces( removed );
+
+		// Clip may leave vertices only the discarded front faces referenced.
+		// Prune them so they cannot linger as selectable points or inflate the
+		// primitive's bounds.
+		std::set<TriSoupId> referenced;
+		for ( const TriSoupFace& face : m_faces )
+		{
+			referenced.insert( face.m_vertices.begin(), face.m_vertices.end() );
+		}
+		if ( referenced.size() < m_vertices.size() )
+		{
+			const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+			std::vector<TriSoupVertex> vertices;
+			vertices.reserve( referenced.size() );
+			for ( TriSoupVertex& vertex : m_vertices )
+			{
+				if ( referenced.find( vertex.m_id ) != referenced.end() ) {
+					vertices.push_back( std::move( vertex ) );
+				}
+			}
+			result.m_removedVertexCount = m_vertices.size() - vertices.size();
+			m_vertices = std::move( vertices );
+			rebuildVertexLookup();
+			tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
+			rebuildEdges();
+			UpdateCachedData();
+			SceneChangeNotify();
+		}
+	}
+
+	return true;
 }
 
 void TriSoup::UpdateCachedData(){

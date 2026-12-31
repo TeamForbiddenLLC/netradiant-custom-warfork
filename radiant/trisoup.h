@@ -48,6 +48,7 @@
 #include "instancelib.h"
 #include "math/aabb.h"
 #include "math/frustum.h"
+#include "math/plane.h"
 #include "render.h"
 #include "scenelib.h"
 #include "selectionlib.h"
@@ -172,6 +173,28 @@ struct TriSoupCutSegment
 	}
 };
 
+// Maps a world-space plane into the local space of a trisoup instance,
+// preserving which side is front. Vertices and topology are stored untransformed
+// while the clipper plane is picked in world space.
+bool TriSoup_worldPlaneToLocal( const Plane3& worldPlane, const Matrix4& localToWorld, Plane3& localPlane );
+
+struct TriSoupPlaneSliceResult
+{
+	// For every cut face: the two children (which of them survives a clip is
+	// reflected by m_removedFaces).
+	TriSoupCreatedFaces m_createdFaces;
+	// Clip only: faces removed from the trisoup. Contains both wholly-front
+	// faces and the discarded front children of cut faces.
+	std::set<TriSoupId> m_removedFaces;
+	std::size_t m_cutFaces = 0;
+	std::size_t m_removedFaceCount = 0;
+	std::size_t m_removedVertexCount = 0;
+
+	bool changed() const {
+		return m_cutFaces != 0 || m_removedFaceCount != 0;
+	}
+};
+
 inline std::uint64_t TriSoup_vertexKey( TriSoupId id ){
 	return id;
 }
@@ -291,6 +314,7 @@ public:
 	static Shader* m_state_bigpoint;
 	static Shader* m_state_facewire;
 	static Shader* m_state_cutline;
+	static Shader* m_state_clip_discard;
 	static Shader* m_state_highlight;
 
 	TriSoup( scene::Node& node, const Callback<void()>& evaluateTransform, const Callback<void()>& boundsChanged ) :
@@ -414,7 +438,20 @@ public:
 	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	std::size_t fillEdges( const std::set<std::uint64_t>& edgeKeys );
 	std::size_t mergeVertices( const std::set<TriSoupId>& vertexIds );
-	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges );
+	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun = false, bool allowPolygonChildren = false );
+	// Clipper plane slicing, in the trisoup's local space (see
+	// TriSoup_worldPlaneToLocal). `split` keeps both sides; clip (!split) keeps
+	// the back/on plane side and removes the front side, matching brush
+	// clipping. Saves one undo state only when geometry changes. Returns false
+	// when the plane is invalid or a cut would leave an unsupported result; no
+	// geometry or undo state is changed in that case.
+	bool sliceByPlane( const Plane3& plane, bool split, TriSoupPlaneSliceResult& result );
+	// Read-only plane/surface intersection segments for the clipper preview.
+	void planeIntersectionSegments( const Plane3& plane, std::vector<std::pair<Vector3, Vector3>>& segments ) const;
+	// Read-only preview of the geometry the clipper's trim (clip) would discard:
+	// triangles covering the front side of every cut or wholly-front face, plus
+	// the clipped polygons' boundary loops (red outline in 2D and camera views).
+	void planeTrimPreview( const Plane3& plane, std::vector<Vector3>& discardTriangles, std::vector<std::pair<Vector3, Vector3>>& discardOutline ) const;
 	RenderIndex faceIndex( std::size_t face, std::size_t corner ) const {
 		return m_indicesTransformed[face * 3 + corner];
 	}
@@ -919,6 +956,12 @@ class TriSoupInstance final :
 	mutable RenderablePointVector m_render_selected_face_lines;
 	mutable RenderablePointVector m_render_selected_polygon_faces;
 	mutable RenderablePointVector m_render_selected_polygon_face_lines;
+	mutable RenderablePointVector m_render_clip_plane;
+	mutable RenderablePointVector m_render_clip_discard;
+	mutable RenderablePointVector m_render_clip_discard_lines;
+	Plane3 m_clip_plane;
+	bool m_has_clip_plane;
+	mutable bool m_clip_plane_dirty;
 	mutable bool m_componentGeometryDirty;
 	mutable bool m_componentSelectionDirty;
 	mutable bool m_lastPolygonFaceMode = true;
@@ -944,6 +987,12 @@ public:
 		m_render_selected_face_lines( GL_LINES ),
 		m_render_selected_polygon_faces( GL_TRIANGLES ),
 		m_render_selected_polygon_face_lines( GL_LINES ),
+		m_render_clip_plane( GL_LINES ),
+		m_render_clip_discard( GL_TRIANGLES ),
+		m_render_clip_discard_lines( GL_LINES ),
+		m_clip_plane( 0, 0, 0, 0 ),
+		m_has_clip_plane( false ),
+		m_clip_plane_dirty( true ),
 		m_componentGeometryDirty( true ),
 		m_componentSelectionDirty( true ),
 		m_transform( TriSoup::TransformChangedCaller( m_triSoup ), ApplyTransformCaller( *this ) ){
@@ -996,10 +1045,86 @@ public:
 		}
 		m_componentGeometryDirty = true;
 		m_componentSelectionDirty = true;
+		m_clip_plane_dirty = true;
 	}
 	void geometryChanged() override {
 		m_componentGeometryDirty = true;
 		m_componentSelectionDirty = true; // selected overlays also contain positions
+		m_clip_plane_dirty = true;
+	}
+
+	void setClipPlane( const Plane3& plane ){
+		m_clip_plane = plane;
+		m_has_clip_plane = plane3_valid( plane );
+		m_clip_plane_dirty = true;
+	}
+
+	void updateClipPlaneRenderable() const {
+		if ( !m_clip_plane_dirty ) {
+			return;
+		}
+		m_clip_plane_dirty = false;
+		m_render_clip_plane.clear();
+		m_render_clip_discard.clear();
+		m_render_clip_discard_lines.clear();
+		if ( !m_has_clip_plane ) {
+			return;
+		}
+		Plane3 localPlane;
+		if ( !TriSoup_worldPlaneToLocal( m_clip_plane, localToWorld(), localPlane ) ) {
+			return;
+		}
+		std::vector<std::pair<Vector3, Vector3>> segments;
+		m_triSoup.planeIntersectionSegments( localPlane, segments );
+		m_render_clip_plane.reserve( segments.size() * 2 );
+		for ( const auto& segment : segments )
+		{
+			m_render_clip_plane.push_back( PointVertex( vertex3f_for_vector3( segment.first ) ) );
+			m_render_clip_plane.push_back( PointVertex( vertex3f_for_vector3( segment.second ) ) );
+		}
+		const Colour4b discardFill( 255, 64, 48, 96 );
+		const Colour4b discardLine( 255, 86, 64, 255 );
+		std::vector<Vector3> discardTriangles;
+		std::vector<std::pair<Vector3, Vector3>> discardOutline;
+		m_triSoup.planeTrimPreview( localPlane, discardTriangles, discardOutline );
+		m_render_clip_discard.reserve( discardTriangles.size() );
+		for ( const Vector3& point : discardTriangles )
+		{
+			m_render_clip_discard.push_back( PointVertex( vertex3f_for_vector3( point ), discardFill ) );
+		}
+		m_render_clip_discard_lines.reserve( discardOutline.size() * 2 );
+		for ( const auto& edge : discardOutline )
+		{
+			m_render_clip_discard_lines.push_back( PointVertex( vertex3f_for_vector3( edge.first ), discardLine ) );
+			m_render_clip_discard_lines.push_back( PointVertex( vertex3f_for_vector3( edge.second ), discardLine ) );
+		}
+	}
+
+	void renderClipPlane( Renderer& renderer, const VolumeTest& volume ) const {
+		if ( GlobalSelectionSystem().ManipulatorMode() != SelectionSystem::eClip || !isSelected() ) {
+			return;
+		}
+		updateClipPlaneRenderable();
+		if ( m_render_clip_plane.empty() && m_render_clip_discard.empty() && m_render_clip_discard_lines.empty() ) {
+			return;
+		}
+		renderer.Highlight( Renderer::ePrimitive, false );
+		renderer.Highlight( Renderer::eFace, false );
+		// Camera view: translucent red cover over the surface the clip will
+		// remove. 2D views are unfilled, so they only get the red outline.
+		if ( volume.fill() && !m_render_clip_discard.empty() ) {
+			renderer.SetState( TriSoup::m_state_clip_discard, Renderer::eWireframeOnly );
+			renderer.SetState( TriSoup::m_state_clip_discard, Renderer::eFullMaterials );
+			renderer.addRenderable( m_render_clip_discard, localToWorld() );
+		}
+		renderer.SetState( TriSoup::m_state_cutline, Renderer::eWireframeOnly );
+		renderer.SetState( TriSoup::m_state_cutline, Renderer::eFullMaterials );
+		if ( !m_render_clip_discard_lines.empty() ) {
+			renderer.addRenderable( m_render_clip_discard_lines, localToWorld() );
+		}
+		if ( !m_render_clip_plane.empty() ) {
+			renderer.addRenderable( m_render_clip_plane, localToWorld() );
+		}
 	}
 
 	void selectedChangedComponent( const Selectable& selectable ){
@@ -1185,6 +1310,7 @@ public:
 	}
 	void renderSolid( Renderer& renderer, const VolumeTest& volume ) const override {
 		m_triSoup.evaluateTransform();
+		renderClipPlane( renderer, volume );
 		m_triSoup.render_solid( renderer, volume, localToWorld(), isSelected() );
 		if ( isSelected() ) {
 			renderComponentsSelected( renderer, volume );
@@ -1192,6 +1318,7 @@ public:
 	}
 	void renderWireframe( Renderer& renderer, const VolumeTest& volume ) const override {
 		m_triSoup.evaluateTransform();
+		renderClipPlane( renderer, volume );
 		if ( isSelected() ) {
 			renderer.Highlight( Renderer::ePrimitive, false );
 			renderer.Highlight( Renderer::eFace, false );

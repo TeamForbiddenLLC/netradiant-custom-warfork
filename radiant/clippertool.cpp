@@ -29,6 +29,7 @@
 #include "mainframe.h"
 #include "camwindow.h"
 #include "xywindow.h"
+#include "trisoupmanip.h"
 #include <QWidget>
 
 ClipperPoints g_clipper_points;
@@ -60,8 +61,18 @@ bool Clipper_ok(){
 	return GlobalSelectionSystem().ManipulatorMode() == SelectionSystem::eClip && g_clipper_points._count > 0;
 }
 
+static Plane3 Clipper_plane(){
+	if ( g_clipper_points._count > 1 ) {
+		return g_clipper_flipped
+		       ? plane3_for_points( g_clipper_points[0], g_clipper_points[2], g_clipper_points[1] )
+		       : plane3_for_points( g_clipper_points[0], g_clipper_points[1], g_clipper_points[2] );
+	}
+	return Plane3( 0, 0, 0, 0 ); // invalid: clears the trisoup preview
+}
+
 void Clipper_update(){
 	Scene_BrushSetClipPlane( GlobalSceneGraph(), g_clipper_points, g_clipper_flipped );
+	TriSoup_SetClipPlane( GlobalSceneGraph(), Clipper_plane() );
 	SceneChangeNotify();
 }
 
@@ -112,6 +123,12 @@ void Clipper_modeChanged( bool isClipper ){
 
 void Clipper_do( bool split ){
 	Scene_BrushSplitByPlane( GlobalSceneGraph(), g_clipper_points, g_clipper_flipped, g_clipper_caulk, split );
+	if ( g_clipper_points._count > 1 ) {
+		const Plane3 plane = Clipper_plane();
+		if ( plane3_valid( plane ) ) {
+			TriSoup_SliceSelectedByPlane( GlobalSceneGraph(), plane, split );
+		}
+	}
 	if( g_clipper_resetPoints ){
 		GlobalSelectionSystem().SetManipulatorMode( SelectionSystem::eClip ); /* reset points this way */
 		if( g_clipper_resetFlip )

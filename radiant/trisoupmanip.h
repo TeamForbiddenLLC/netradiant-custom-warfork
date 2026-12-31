@@ -29,3 +29,10 @@ void TriSoup_registerCommands();
 void TriSoup_constructMenu( class QMenu* menu );
 bool TriSoup_DeleteSelectedFaces();
 void TriSoup_ComponentModeChanged();
+
+// Clipper integration: slice selected trisoup primitives by a world-space
+// plane. `split` keeps both sides; clip keeps the back/on side.
+void TriSoup_SliceSelectedByPlane( scene::Graph& graph, const Plane3& plane, bool split );
+// Sets (or clears, with an invalid plane) the clipper cut-line preview on
+// selected visible trisoup instances.
+void TriSoup_SetClipPlane( scene::Graph& graph, const Plane3& plane );
