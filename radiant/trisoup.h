@@ -431,6 +431,9 @@ public:
 	std::size_t faceCount() const {
 		return m_indices.size() / 3;
 	}
+	const TriSoupTriangle& triangle( std::size_t index ) const {
+		return m_triangles[index];
+	}
 	bool flipFaceDiagonal( TriSoupId faceId );
 	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
 	std::size_t subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );

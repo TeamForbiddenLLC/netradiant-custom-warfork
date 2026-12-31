@@ -338,7 +338,7 @@ inline constexpr ToolDef kTools[] = {
 	  false, false, true },
 #if defined(__has_include) && __has_include("trisoup.h")
 	{ McpTools::kGetTrisoup, "Get trisoup",
-	  "Trisoup mesh info: vertex/edge/polygon/face counts, selected vertex count, and vertex positions (index, id, selected) up to limit. Trisoup branch only.",
+	  "Trisoup mesh info: vertex/edge/polygon/face counts, selected vertex count, vertex positions (index, id, selected), polygon loops (id, vertices, quad diagonal) and derived fan triangles (source_face, vertices, reversed) up to limit. Trisoup branch only.",
 	  R"({"type":"object","properties":{"handle":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":5000}},"required":["handle"],"additionalProperties":false})",
 	  true, false, true },
 	{ McpTools::kSelectTrisoupVertices, "Select trisoup vertices",

@@ -604,13 +604,52 @@ bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
 	}
 
 	TriSoupFace& face = m_faces[faceFound->second];
-	if ( face.m_vertices.size() != 4 ) {
+	if ( face.m_vertices.size() < 4 ) {
 		return false;
 	}
 
 	const auto triangleFound = m_faceTriangles.find( faceId );
-	if ( triangleFound == m_faceTriangles.end() || triangleFound->second.size() != 2 ) {
+	if ( triangleFound == m_faceTriangles.end() || triangleFound->second.size() + 2 != face.m_vertices.size() ) {
 		return false;
+	}
+
+	if ( face.m_vertices.size() > 4 )
+	{
+		// Convex n-gons store no diagonal: the fan tessellator always uses the
+		// first loop corner as apex, so flipping rotates the loop to move the
+		// apex (and the fan diagonals) to the next corner. Apex positions whose
+		// fan would include a degenerate collinear triangle are skipped; the
+		// original order is the last step and is not counted as a change.
+		auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+			return m_vertices[m_vertexIndices.at( id )].m_position;
+		};
+		std::vector<TriSoupId> rotated = face.m_vertices;
+		bool found = false;
+		for ( std::size_t step = 1; step + 1 < rotated.size() && !found; ++step )
+		{
+			std::rotate( rotated.begin(), rotated.begin() + 1, rotated.end() );
+			found = true;
+			for ( std::size_t i = 1; i + 1 < rotated.size(); ++i )
+			{
+				const Vector3 incoming = vector3_subtracted( vertexPosition( rotated[i] ), vertexPosition( rotated[0] ) );
+				const Vector3 outgoing = vector3_subtracted( vertexPosition( rotated[i + 1] ), vertexPosition( rotated[0] ) );
+				const Vector3 normal = vector3_cross( incoming, outgoing );
+				if ( vector3_length_squared( normal ) <= 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+					found = false;
+					break;
+				}
+			}
+		}
+		if ( !found ) {
+			return false;
+		}
+		face.m_vertices = std::move( rotated );
+		const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+		tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
+		rebuildEdges();
+		UpdateCachedData();
+		SceneChangeNotify();
+		return true;
 	}
 
 	const std::size_t oldFirst = triangleFound->second[0];

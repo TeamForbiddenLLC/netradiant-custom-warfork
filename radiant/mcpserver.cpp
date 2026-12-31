@@ -4124,6 +4124,40 @@ private:
 		data["selected_vertex_count"] = static_cast<double>( selectedIds.size() );
 		data["vertices"] = vertices;
 		data["vertices_truncated"] = static_cast<double>( total ) > static_cast<double>( vertices.size() );
+		// Polygon loops (with the stored quad diagonal) and the derived fan
+		// triangles, so clients can inspect triangulation / diagonal flips.
+		QJsonArray polygons;
+		const std::size_t polygonTotal = triSoup->polygonCount();
+		for ( std::size_t i = 0; i != polygonTotal && static_cast<int>( i ) < limit; ++i ){
+			const TriSoupFace& face = triSoup->polygon( i );
+			QJsonObject polygon;
+			polygon["id"] = static_cast<double>( face.m_id );
+			QJsonArray loop;
+			for ( const TriSoupId id : face.m_vertices ){
+				loop.append( static_cast<double>( id ) );
+			}
+			polygon["vertices"] = loop;
+			polygon["diagonal"] = static_cast<double>( face.m_diagonal );
+			polygons.append( polygon );
+		}
+		data["polygons"] = polygons;
+		data["polygons_truncated"] = static_cast<double>( polygonTotal ) > static_cast<double>( polygons.size() );
+		QJsonArray triangles;
+		const std::size_t triangleTotal = triSoup->faceCount();
+		for ( std::size_t i = 0; i != triangleTotal && static_cast<int>( i ) < limit; ++i ){
+			const TriSoupTriangle& triangle = triSoup->triangle( i );
+			QJsonObject entry;
+			entry["source_face"] = static_cast<double>( triangle.m_sourceFace );
+			QJsonArray corners;
+			for ( const TriSoupId id : triangle.m_vertices ){
+				corners.append( static_cast<double>( id ) );
+			}
+			entry["vertices"] = corners;
+			entry["reversed"] = triangle.m_reversed;
+			triangles.append( entry );
+		}
+		data["triangles"] = triangles;
+		data["triangles_truncated"] = static_cast<double>( triangleTotal ) > static_cast<double>( triangles.size() );
 		return okReply( data );
 	}
 
