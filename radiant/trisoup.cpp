@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -1589,30 +1590,40 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	// reused, and undo restores the complete original vertex set.
 	const TriSoupId survivor = *vertexIds.begin();
 	std::map<TriSoupId, TriSoupId> replacements;
+	std::set<TriSoupId> removed;
 	for ( const TriSoupId id : vertexIds )
 	{
 		if ( id != survivor ) {
 			replacements.emplace( id, survivor );
+			removed.insert( id );
 		}
 	}
-
-	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
-		return m_vertices[m_vertexIndices.at( id )].m_position;
-	};
 
 	DoubleVector3 sum( 0, 0, 0 );
 	for ( const TriSoupId id : vertexIds )
 	{
-		const Vector3& position = vertexPosition( id );
+		const Vector3& position = m_vertices[m_vertexIndices.at( id )].m_position;
 		sum.x() += position.x();
 		sum.y() += position.y();
 		sum.z() += position.z();
 	}
 	const double averageScale = 1.0 / static_cast<double>( vertexIds.size() );
-	const Vector3 mergedPosition( sum.x() * averageScale, sum.y() * averageScale, sum.z() * averageScale );
+	std::map<TriSoupId, Vector3> survivorPositions;
+	survivorPositions.emplace( survivor, Vector3( sum.x() * averageScale, sum.y() * averageScale, sum.z() * averageScale ) );
+
+	return applyVertexMerge( replacements, survivorPositions, removed );
+}
+
+std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& replacements,
+                                       const std::map<TriSoupId, Vector3>& survivorPositions,
+                                       const std::set<TriSoupId>& removedVertices ){
+	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+		return m_vertices[m_vertexIndices.at( id )].m_position;
+	};
 
 	auto plannedPosition = [&]( TriSoupId id ) -> const Vector3& {
-		return id == survivor ? mergedPosition : vertexPosition( id );
+		const auto found = survivorPositions.find( id );
+		return found != survivorPositions.end() ? found->second : vertexPosition( id );
 	};
 
 	struct PlannedFace
@@ -1635,7 +1646,7 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 		bool affected = false;
 		for ( const TriSoupId id : face.m_vertices )
 		{
-			if ( vertexIds.find( id ) != vertexIds.end() ) {
+			if ( replacements.find( id ) != replacements.end() || survivorPositions.find( id ) != survivorPositions.end() ) {
 				affected = true;
 				break;
 			}
@@ -1722,14 +1733,15 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	}
 
 	std::vector<TriSoupVertex> vertices;
-	vertices.reserve( m_vertices.size() - ( vertexIds.size() - 1 ) );
+	vertices.reserve( m_vertices.size() - removedVertices.size() );
 	for ( auto& vertex : m_vertices )
 	{
-		if ( vertex.m_id == survivor ) {
-			vertex.m_position = mergedPosition;
+		const auto position = survivorPositions.find( vertex.m_id );
+		if ( position != survivorPositions.end() ) {
+			vertex.m_position = position->second;
 			vertices.push_back( std::move( vertex ) );
 		}
-		else if ( vertexIds.find( vertex.m_id ) == vertexIds.end() )
+		else if ( removedVertices.find( vertex.m_id ) == removedVertices.end() )
 		{
 			vertices.push_back( std::move( vertex ) );
 		}
@@ -1750,7 +1762,221 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	UpdateCachedData();
 	SceneChangeNotify();
 
-	return vertexIds.size() - 1;
+	return removedVertices.size();
+}
+
+namespace {
+std::size_t TriSoup_collectWeldGroups( const std::vector<TriSoupVertex>& vertices, double toleranceValue,
+                                       std::map<TriSoupId, TriSoupId>& replacements,
+                                       std::map<TriSoupId, Vector3>& survivorPositions,
+                                       std::map<TriSoupId, TriSoupId>& remap ){
+	const double toleranceSquared = toleranceValue * toleranceValue;
+
+	struct CellKey
+	{
+		long long m_x, m_y, m_z;
+		bool operator<( const CellKey& other ) const {
+			if ( m_x != other.m_x ) return m_x < other.m_x;
+			if ( m_y != other.m_y ) return m_y < other.m_y;
+			return m_z < other.m_z;
+		}
+	};
+	auto cellOf = [toleranceValue]( const Vector3& position ) -> CellKey {
+		return CellKey{
+			static_cast<long long>( std::floor( position.x() / toleranceValue ) ),
+			static_cast<long long>( std::floor( position.y() / toleranceValue ) ),
+			static_cast<long long>( std::floor( position.z() / toleranceValue ) )
+		};
+	};
+
+	const std::size_t count = vertices.size();
+	std::vector<std::size_t> parent( count );
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		parent[i] = i;
+	}
+	auto findRoot = [&parent]( std::size_t index ){
+		while ( parent[index] != index )
+		{
+			parent[index] = parent[parent[index]];
+			index = parent[index];
+		}
+		return index;
+	};
+
+	// Single-linkage clustering in a grid of tolerance-sized cells. Neighbouring
+	// cells are checked so pairs straddling a cell boundary still weld.
+	std::map<CellKey, std::vector<std::size_t>> cells;
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const Vector3& position = vertices[i].m_position;
+		const CellKey cell = cellOf( position );
+		for ( long long dx = -1; dx <= 1; ++dx )
+		{
+			for ( long long dy = -1; dy <= 1; ++dy )
+			{
+				for ( long long dz = -1; dz <= 1; ++dz )
+				{
+					const auto found = cells.find( CellKey{ cell.m_x + dx, cell.m_y + dy, cell.m_z + dz } );
+					if ( found == cells.end() ) {
+						continue;
+					}
+					for ( const std::size_t other : found->second )
+					{
+						const Vector3 difference = vector3_subtracted( position, vertices[other].m_position );
+						if ( vector3_length_squared( difference ) <= toleranceSquared ) {
+							const std::size_t rootA = findRoot( i );
+							const std::size_t rootB = findRoot( other );
+							if ( rootA != rootB ) {
+								if ( rootA < rootB ) {
+									parent[rootB] = rootA;
+								}
+								else
+								{
+									parent[rootA] = rootB;
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		cells[cell].push_back( i );
+	}
+
+	std::map<std::size_t, std::vector<std::size_t>> clusters;
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		clusters[findRoot( i )].push_back( i );
+	}
+
+	std::size_t removedCount = 0;
+	for ( const auto& entry : clusters )
+	{
+		if ( entry.second.size() < 2 ) {
+			continue;
+		}
+		std::size_t survivorIndex = entry.second.front();
+		for ( const std::size_t index : entry.second )
+		{
+			if ( vertices[index].m_id < vertices[survivorIndex].m_id ) {
+				survivorIndex = index;
+			}
+		}
+		const TriSoupId survivor = vertices[survivorIndex].m_id;
+
+		DoubleVector3 sum( 0, 0, 0 );
+		for ( const std::size_t index : entry.second )
+		{
+			const Vector3& position = vertices[index].m_position;
+			sum.x() += position.x();
+			sum.y() += position.y();
+			sum.z() += position.z();
+		}
+		const double averageScale = 1.0 / static_cast<double>( entry.second.size() );
+		survivorPositions.emplace( survivor, Vector3( sum.x() * averageScale, sum.y() * averageScale, sum.z() * averageScale ) );
+
+		for ( const std::size_t index : entry.second )
+		{
+			const TriSoupId id = vertices[index].m_id;
+			if ( id != survivor ) {
+				replacements.emplace( id, survivor );
+				remap.emplace( id, survivor );
+				++removedCount;
+			}
+		}
+	}
+	return removedCount;
+}
+}
+
+std::size_t TriSoup::weldVertices( float tolerance, std::map<TriSoupId, TriSoupId>& mergedInto ){
+	mergedInto.clear();
+	if ( !( tolerance > 0.0f ) || m_vertices.size() < 2 ) {
+		return 0;
+	}
+
+	std::map<TriSoupId, TriSoupId> replacements;
+	std::map<TriSoupId, Vector3> survivorPositions;
+	std::map<TriSoupId, TriSoupId> remap;
+	if ( TriSoup_collectWeldGroups( m_vertices, static_cast<double>( tolerance ), replacements, survivorPositions, remap ) == 0 ) {
+		return 0;
+	}
+	std::set<TriSoupId> removed;
+	for ( const auto& entry : replacements )
+	{
+		removed.insert( entry.first );
+	}
+
+	const std::size_t merged = applyVertexMerge( replacements, survivorPositions, removed );
+	if ( merged == 0 ) {
+		return 0;
+	}
+	mergedInto = std::move( remap );
+	return merged;
+}
+
+bool TriSoup::hasCoincidentVertices( float tolerance ) const {
+	if ( !( tolerance > 0.0f ) || m_vertices.size() < 2 ) {
+		return false;
+	}
+	std::map<TriSoupId, TriSoupId> replacements;
+	std::map<TriSoupId, Vector3> survivorPositions;
+	std::map<TriSoupId, TriSoupId> remap;
+	return TriSoup_collectWeldGroups( m_vertices, static_cast<double>( tolerance ), replacements, survivorPositions, remap ) != 0;
+}
+
+bool TriSoup::hasUnusedVertices() const {
+	std::set<TriSoupId> referenced;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		referenced.insert( face.m_vertices.begin(), face.m_vertices.end() );
+	}
+	for ( const TriSoupVertex& vertex : m_vertices )
+	{
+		if ( referenced.find( vertex.m_id ) == referenced.end() ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+std::size_t TriSoup::deleteUnusedVertices(){
+	std::set<TriSoupId> referenced;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		referenced.insert( face.m_vertices.begin(), face.m_vertices.end() );
+	}
+	std::size_t referencedCount = 0;
+	for ( const TriSoupVertex& vertex : m_vertices )
+	{
+		if ( referenced.find( vertex.m_id ) != referenced.end() ) {
+			++referencedCount;
+		}
+	}
+	if ( referencedCount == m_vertices.size() ) {
+		return 0;
+	}
+
+	std::vector<TriSoupVertex> vertices;
+	vertices.reserve( referencedCount );
+	for ( TriSoupVertex& vertex : m_vertices )
+	{
+		if ( referenced.find( vertex.m_id ) != referenced.end() ) {
+			vertices.push_back( std::move( vertex ) );
+		}
+	}
+	const std::size_t removedCount = m_vertices.size() - vertices.size();
+	m_vertices = std::move( vertices );
+
+	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+	rebuildVertexLookup();
+	tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
+	rebuildEdges();
+	UpdateCachedData();
+	SceneChangeNotify();
+
+	return removedCount;
 }
 
 std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun ){

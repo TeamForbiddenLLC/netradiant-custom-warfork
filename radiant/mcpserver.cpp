@@ -1389,7 +1389,9 @@ private:
 			{ "TriSoupExtrudeFaces", { true, "needs selected trisoup faces" } },
 			{ "TriSoupFill", { true, "needs selected trisoup edges" } },
 			{ "TriSoupMergeVertices", { true, "needs >=2 selected trisoup vertices" } },
+			{ "TriSoupWeldVertices", { true, "welds coincident vertices in selected trisoups" } },
 			{ "TriSoupDeleteFaces", { true, "deletes selected trisoup faces" } },
+			{ "TriSoupDeleteUnusedVertices", { true, "removes vertices no face references" } },
 #endif
 		};
 		return policy;

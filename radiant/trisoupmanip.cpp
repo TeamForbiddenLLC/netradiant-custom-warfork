@@ -529,6 +529,133 @@ void TriSoup_MergeVertices(){
 	GlobalSceneGraph().traverse( TriSoupMergeVerticesWalker() );
 }
 
+class TriSoupWeldVerticesWalker final : public scene::Graph::Walker
+{
+	mutable bool m_removePrimitive;
+public:
+	TriSoupWeldVerticesWalker() : m_removePrimitive( false ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		m_removePrimitive = false;
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		if ( !triSoup->hasCoincidentVertices( 0.01f ) ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		std::map<TriSoupId, TriSoupId> mergedInto;
+		triSoup->undoSave();
+		if ( triSoup->weldVertices( 0.01f, mergedInto ) == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->polygonCount() == 0
+		  && path.size() > 1
+		  && !path.top().get().isRoot() ) {
+			m_removePrimitive = true;
+			return true;
+		}
+
+		// Selected vertices that were welded away stay selected through their
+		// survivor; other component keys are left for import to filter.
+		ComponentSelectionState remapped = selection;
+		remapped.m_vertices.clear();
+		for ( const std::uint64_t key : selection.m_vertices )
+		{
+			const auto found = mergedInto.find( static_cast<TriSoupId>( key ) );
+			const std::uint64_t mapped = found != mergedInto.end() ? static_cast<std::uint64_t>( found->second ) : key;
+			if ( std::find( remapped.m_vertices.begin(), remapped.m_vertices.end(), mapped ) == remapped.m_vertices.end() ) {
+				remapped.m_vertices.push_back( mapped );
+			}
+		}
+
+		triSoup->topologyChanged();
+		triSoupInstance->importComponentSelection( remapped );
+		return true;
+	}
+	void post( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( m_removePrimitive ) {
+			m_removePrimitive = false;
+			Path_deleteTop( path );
+		}
+	}
+};
+
+void TriSoup_WeldVertices(){
+	UndoableCommand undo( "trisoupWeldVertices" );
+	GlobalSceneGraph().traverse( TriSoupWeldVerticesWalker() );
+}
+
+class TriSoupDeleteUnusedVerticesWalker final : public scene::Graph::Walker
+{
+	mutable bool m_removePrimitive;
+public:
+	TriSoupDeleteUnusedVerticesWalker() : m_removePrimitive( false ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		m_removePrimitive = false;
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		if ( !triSoup->hasUnusedVertices() ) {
+			return true;
+		}
+
+		const ComponentSelectionState selection = triSoupInstance->exportComponentSelection();
+		triSoup->undoSave();
+		if ( triSoup->deleteUnusedVertices() == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->polygonCount() == 0
+		  && path.size() > 1
+		  && !path.top().get().isRoot() ) {
+			m_removePrimitive = true;
+			return true;
+		}
+
+		triSoup->topologyChanged();
+		// Removed vertex keys are simply dropped by import.
+		triSoupInstance->importComponentSelection( selection );
+		return true;
+	}
+	void post( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( m_removePrimitive ) {
+			m_removePrimitive = false;
+			Path_deleteTop( path );
+		}
+	}
+};
+
+void TriSoup_DeleteUnusedVertices(){
+	UndoableCommand undo( "trisoupDeleteUnusedVertices" );
+	GlobalSceneGraph().traverse( TriSoupDeleteUnusedVerticesWalker() );
+}
+
 class TriSoupSliceByPlaneWalker final : public scene::Graph::Walker
 {
 	const Plane3& m_plane;
@@ -819,9 +946,11 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupExtrudeFaces", makeCallbackF( TriSoup_ExtrudeFaces ) );
 	GlobalCommands_insert( "TriSoupFill", makeCallbackF( TriSoup_Fill ) );
 	GlobalCommands_insert( "TriSoupMergeVertices", makeCallbackF( TriSoup_MergeVertices ) );
+	GlobalCommands_insert( "TriSoupWeldVertices", makeCallbackF( TriSoup_WeldVertices ) );
 	GlobalCommands_insert( "TriSoupCutFace", makeCallbackF( TriSoup_CutFace ) );
 	GlobalCommands_insert( "TriSoupCutFacesTool", makeCallbackF( TriSoup_CutFacesTool ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
+	GlobalCommands_insert( "TriSoupDeleteUnusedVertices", makeCallbackF( TriSoup_DeleteUnusedVertices ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -834,9 +963,11 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Extrude Faces", "TriSoupExtrudeFaces" );
 	create_menu_item_with_mnemonic( menu, "Fill", "TriSoupFill" );
 	create_menu_item_with_mnemonic( menu, "Merge Vertices", "TriSoupMergeVertices" );
+	create_menu_item_with_mnemonic( menu, "Weld Vertices", "TriSoupWeldVertices" );
 	create_menu_item_with_mnemonic( menu, "Cut Face", "TriSoupCutFace" );
 	create_menu_item_with_mnemonic( menu, "Cut Faces Tool", "TriSoupCutFacesTool" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
+	create_menu_item_with_mnemonic( menu, "Delete Unused Vertices", "TriSoupDeleteUnusedVertices" );
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
 }

@@ -441,6 +441,20 @@ public:
 	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	std::size_t fillEdges( const std::set<std::uint64_t>& edgeKeys );
 	std::size_t mergeVertices( const std::set<TriSoupId>& vertexIds );
+	// Weld every cluster of vertices closer than `tolerance` into its lowest-ID
+	// member, placed at the cluster's averaged position. Reuses the Merge
+	// Vertices loop re-pointing and cleanup. `mergedInto` receives removed ID
+	// -> survivor for selection remapping. Returns the number of removed
+	// vertices, or 0 without changing anything when the merge would be invalid.
+	std::size_t weldVertices( float tolerance, std::map<TriSoupId, TriSoupId>& mergedInto );
+	// Remove vertices that no polygon face references.
+	std::size_t deleteUnusedVertices();
+	bool hasCoincidentVertices( float tolerance ) const;
+	bool hasUnusedVertices() const;
+	// Shared planning/apply core for mergeVertices and weldVertices.
+	std::size_t applyVertexMerge( const std::map<TriSoupId, TriSoupId>& replacements,
+	                              const std::map<TriSoupId, Vector3>& survivorPositions,
+	                              const std::set<TriSoupId>& removedVertices );
 	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun = false );
 	// Clipper plane slicing, in the trisoup's local space (see
 	// TriSoup_worldPlaneToLocal). `split` keeps both sides; clip (!split) keeps
