@@ -656,6 +656,38 @@ void TriSoup_DeleteUnusedVertices(){
 	GlobalSceneGraph().traverse( TriSoupDeleteUnusedVerticesWalker() );
 }
 
+class TriSoupAutoUVPlanarFaceWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->generatePlanarFaceUVs( true ) == 0 ) {
+			return true;
+		}
+		triSoup->undoSave();
+		triSoup->generatePlanarFaceUVs( false );
+		return true;
+	}
+};
+
+void TriSoup_AutoUVPlanarFace(){
+	UndoableCommand undo( "trisoupAutoUVPlanarFace" );
+	GlobalSceneGraph().traverse( TriSoupAutoUVPlanarFaceWalker() );
+}
+
 class TriSoupSliceByPlaneWalker final : public scene::Graph::Walker
 {
 	const Plane3& m_plane;
@@ -951,6 +983,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupCutFacesTool", makeCallbackF( TriSoup_CutFacesTool ) );
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalCommands_insert( "TriSoupDeleteUnusedVertices", makeCallbackF( TriSoup_DeleteUnusedVertices ) );
+	GlobalCommands_insert( "TriSoupAutoUVPlanarFace", makeCallbackF( TriSoup_AutoUVPlanarFace ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -968,6 +1001,10 @@ void TriSoup_constructMenu( QMenu* menu ){
 	create_menu_item_with_mnemonic( menu, "Cut Faces Tool", "TriSoupCutFacesTool" );
 	create_menu_item_with_mnemonic( menu, "Delete Faces", "TriSoupDeleteFaces" );
 	create_menu_item_with_mnemonic( menu, "Delete Unused Vertices", "TriSoupDeleteUnusedVertices" );
+	{
+		QMenu* uvMenu = menu->addMenu( "Auto UV" );
+		create_menu_item_with_mnemonic( uvMenu, "Planar (Face)", "TriSoupAutoUVPlanarFace" );
+	}
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );
 }

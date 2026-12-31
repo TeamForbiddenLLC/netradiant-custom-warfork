@@ -1392,6 +1392,8 @@ private:
 			{ "TriSoupWeldVertices", { true, "welds coincident vertices in selected trisoups" } },
 			{ "TriSoupDeleteFaces", { true, "deletes selected trisoup faces" } },
 			{ "TriSoupDeleteUnusedVertices", { true, "removes vertices no face references" } },
+			{ "TriSoupAutoUVPlanarFace", { true, "generates face-aligned planar UVs for selected trisoups" } },
+			{ "TriSoupCutFace", { true, "midpoint-cuts the selected trisoup face between two selected edges; otherwise starts the interactive cut tool" } },
 #endif
 		};
 		return policy;
@@ -3085,10 +3087,27 @@ private:
 		int touched = 0;
 		PatchInstance* patchInstance = nullptr;
 		QJsonObject data = withUndo( McpTools::kSetTexture, [&]() -> QJsonObject {
+			QJsonObject out;
+			if ( args.contains( "handle" ) || args.contains( "path" ) ){
+				QJsonObject targetError;
+				if ( scene::Instance* target = resolveTarget( args, targetError ) ){
+#if MCP_HAS_TRISOUP
+					if ( TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *target ) ){
+						if ( TriSoup* triSoup = Node_getTriSoup( target->path().top().get() ) ){
+							triSoup->SetShader( shaderBytes.constData() );
+							SceneChangeNotify();
+							out["faces_touched"] = 1;
+							out["shader"] = shader;
+							out["kind"] = "trisoup";
+							return out;
+						}
+					}
+#endif
+				}
+			}
 			QJsonObject err = forEachTargetFace( args,
 				[&shaderBytes]( Face& face, BrushInstance* ){ face.SetShader( shaderBytes.constData() ); },
 				touched, &patchInstance );
-			QJsonObject out;
 			if ( !err.isEmpty() ){
 				out["__error"] = err;
 				return out;
@@ -3115,6 +3134,16 @@ private:
 			if ( instance == nullptr ){
 				return errorReply;
 			}
+#if MCP_HAS_TRISOUP
+			if ( TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance ) ){
+				if ( TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() ) ){
+					QJsonObject data;
+					data["shader"] = QString::fromLatin1( triSoup->GetShader() );
+					data["kind"] = "trisoup";
+					return okReply( data );
+				}
+			}
+#endif
 			if ( PatchInstance* patchInstance = Instance_getPatch( *instance ) ){
 				QJsonObject data;
 				data["shader"] = patchInstance->getPatch().GetShader();
@@ -4143,8 +4172,33 @@ private:
 			}
 			polygon["vertices"] = loop;
 			polygon["diagonal"] = static_cast<double>( face.m_diagonal );
+			QJsonArray uvs;
+			const bool hasUVs = face.hasUVs();
+			for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner ){
+				QJsonArray uv;
+				if ( hasUVs ){
+					uv.append( static_cast<double>( face.m_uvs[corner].x() ) );
+					uv.append( static_cast<double>( face.m_uvs[corner].y() ) );
+				}
+				uvs.append( uv );
+			}
+			polygon["uvs"] = uvs;
+			const char* uvMode = "unset";
+			switch ( face.m_uvMode ){
+			case TriSoupUVMode::PlanarFace: uvMode = "planar_face"; break;
+			case TriSoupUVMode::PlanarAxis: uvMode = "planar_axis"; break;
+			case TriSoupUVMode::Atlas: uvMode = "atlas"; break;
+			default: break;
+			}
+			polygon["uv_mode"] = uvMode;
+			polygon["uv_axis"] = static_cast<double>( face.m_uvAxis );
+			QJsonArray uvScale;
+			uvScale.append( static_cast<double>( face.m_uvScaleU ) );
+			uvScale.append( static_cast<double>( face.m_uvScaleV ) );
+			polygon["uv_scale"] = uvScale;
 			polygons.append( polygon );
 		}
+		data["shader"] = QString::fromLatin1( triSoup->GetShader() );
 		data["polygons"] = polygons;
 		data["polygons_truncated"] = static_cast<double>( polygonTotal ) > static_cast<double>( polygons.size() );
 		QJsonArray triangles;

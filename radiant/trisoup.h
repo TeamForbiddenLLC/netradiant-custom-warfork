@@ -52,6 +52,8 @@
 #include "render.h"
 #include "scenelib.h"
 #include "selectionlib.h"
+#include "shaderlib.h"
+#include "string/string.h"
 #include "transformlib.h"
 
 class TriSoupInstance;
@@ -62,15 +64,26 @@ enum class ETriSoupPrefab
 	Box,
 };
 
+// How a face's UVs were produced. The baked per-corner UVs are canonical;
+// this metadata records how to regenerate new faces and which faces are stale.
+enum class TriSoupUVMode : std::uint8_t
+{
+	Unset,
+	PlanarFace,
+	PlanarAxis,
+	Atlas,
+};
+
 struct TriSoupRenderVertex
 {
 	Vector3 m_position;
 	Vector3 m_normal;
+	TexCoord2f m_texcoord = TexCoord2f( 0, 0 );
 
 	TriSoupRenderVertex(){
 	}
-	TriSoupRenderVertex( const Vector3& position, const Vector3& normal ) :
-		m_position( position ), m_normal( normal ){
+	TriSoupRenderVertex( const Vector3& position, const Vector3& normal, const Vector2& texcoord = Vector2( 0, 0 ) ) :
+		m_position( position ), m_normal( normal ), m_texcoord( texcoord.x(), texcoord.y() ){
 	}
 };
 
@@ -89,9 +102,30 @@ struct TriSoupFace
 	TriSoupId m_id;
 	std::vector<TriSoupId> m_vertices;
 	std::uint8_t m_diagonal;
+	// One UV per loop corner (texture-repeat units). Empty means no UVs and
+	// renders with the flat fallback colour. Invariant: either empty or
+	// m_uvs.size() == m_vertices.size().
+	std::vector<Vector2> m_uvs;
+	TriSoupUVMode m_uvMode = TriSoupUVMode::Unset;
+	std::uint8_t m_uvAxis = 0; // PlanarAxis: 0 = X, 1 = Y, 2 = Z
+	float m_uvScaleU = 1.0f;
+	float m_uvScaleV = 1.0f;
 
 	TriSoupFace( TriSoupId id, const std::vector<TriSoupId>& vertices, std::uint8_t diagonal = 0 ) :
 		m_id( id ), m_vertices( vertices ), m_diagonal( diagonal ){
+	}
+	bool hasUVs() const {
+		return !m_uvs.empty() && m_uvs.size() == m_vertices.size();
+	}
+	bool uvValid() const {
+		return m_uvs.empty() || m_uvs.size() == m_vertices.size();
+	}
+	void clearUVs(){
+		m_uvs.clear();
+		m_uvMode = TriSoupUVMode::Unset;
+		m_uvAxis = 0;
+		m_uvScaleU = 1.0f;
+		m_uvScaleV = 1.0f;
 	}
 };
 
@@ -228,6 +262,7 @@ public:
 
 		gl().glVertexPointer( 3, GL_FLOAT, sizeof( TriSoupRenderVertex ), &m_vertices.front().m_position );
 		gl().glNormalPointer( GL_FLOAT, sizeof( TriSoupRenderVertex ), &m_vertices.front().m_normal );
+		gl().glTexCoordPointer( 2, GL_FLOAT, sizeof( TriSoupRenderVertex ), &m_vertices.front().m_texcoord );
 		gl().glDrawArrays( GL_TRIANGLES, 0, GLsizei( m_vertices.size() ) );
 	}
 };
@@ -261,8 +296,9 @@ private:
 			const std::vector<TriSoupFace>& faces,
 			const std::vector<TriSoupTriangle>& triangles,
 			TriSoupId nextId,
-			const std::vector<RenderIndex>& indices ) :
-			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ){
+			const std::vector<RenderIndex>& indices,
+			const CopiedString& shader ) :
+			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ), m_shader( shader ){
 		}
 
 		void release() override {
@@ -274,6 +310,7 @@ private:
 		std::vector<TriSoupTriangle> m_triangles;
 		TriSoupId m_nextId;
 		std::vector<RenderIndex> m_indices;
+		CopiedString m_shader;
 	};
 
 	scene::Node* m_node;
@@ -300,10 +337,41 @@ private:
 	std::vector<TriSoupEdge> m_edges;
 	TriSoupEdgeAdjacency m_edgeAdjacency;
 	TriSoupRenderVertices m_renderVertices;
+	TriSoupRenderVertices m_renderTexturedVertices;
+	TriSoupRenderVertices m_renderFlatVertices;
 	std::vector<RenderIndex> m_selectionIndices;
 	RenderablePointVector m_render_polygonWireframe;
 	AABB m_aabb_local;
 	RenderableTriSoup m_renderable;
+	RenderableTriSoup m_renderableTextured;
+	CopiedString m_shader;
+	Shader* m_state;
+
+	void captureShader(){
+		m_state = GlobalShaderCache().capture( m_shader.c_str() );
+	}
+	void releaseShader(){
+		GlobalShaderCache().release( m_shader.c_str() );
+	}
+	// Changes the shader without touching the undo system (ctor, undo restore).
+	void assignShader( const char* name ){
+		ASSERT_NOTNULL( name );
+		if ( shader_equal( m_shader.c_str(), name ) ) {
+			return;
+		}
+		const bool attached = m_instanceCounter.m_count != 0;
+		if ( attached && m_state != 0 ) {
+			m_state->decrementUsed();
+		}
+		releaseShader();
+		m_shader = name;
+		captureShader();
+		if ( attached && m_state != 0 ) {
+			m_state->incrementUsed();
+		}
+	}
+	// Texture dimensions of the primitive's shader; fallback 64x64.
+	void planarTextureSize( double& width, double& height ) const;
 
 public:
 	STRING_CONSTANT( Name, "TriSoup" );
@@ -325,7 +393,11 @@ public:
 		m_map( 0 ),
 		m_transformChanged( false ),
 		m_render_polygonWireframe( GL_LINES ),
-		m_renderable( m_renderVertices ){
+		m_renderable( m_renderFlatVertices ),
+		m_renderableTextured( m_renderTexturedVertices ),
+		m_shader( texdef_name_default() ),
+		m_state( 0 ){
+		captureShader();
 	}
 	TriSoup( const TriSoup& other, scene::Node& node, const Callback<void()>& evaluateTransform, const Callback<void()>& boundsChanged ) :
 		m_node( &node ),
@@ -343,12 +415,18 @@ public:
 		m_nextId( other.m_nextId ),
 		m_indices( other.m_indices ),
 		m_render_polygonWireframe( GL_LINES ),
-		m_renderable( m_renderVertices ){
+		m_renderable( m_renderFlatVertices ),
+		m_renderableTextured( m_renderTexturedVertices ),
+		m_shader( other.m_shader ),
+		m_state( 0 ){
+		captureShader();
 		rebuildEdges();
 		revertTransform();
 		UpdateCachedData();
 	}
 	~TriSoup(){
+		releaseShader();
+		m_state = 0;
 		ASSERT_MESSAGE( m_instanceCounter.m_count == 0, "TriSoup::~TriSoup: instances still attached" );
 		ASSERT_MESSAGE( m_observers.empty(), "TriSoup::~TriSoup: observers still attached" );
 	}
@@ -485,6 +563,9 @@ public:
 
 	void instanceAttach( const scene::Path& path ){
 		if ( ++m_instanceCounter.m_count == 1 ) {
+			if ( m_state != 0 ) {
+				m_state->incrementUsed();
+			}
 			m_map = path_find_mapfile( path.begin(), path.end() );
 			m_undoable_observer = GlobalUndoSystem().observer( this );
 		}
@@ -498,7 +579,27 @@ public:
 			m_map = 0;
 			m_undoable_observer = 0;
 			GlobalUndoSystem().release( this );
+			if ( m_state != 0 ) {
+				m_state->decrementUsed();
+			}
 		}
+	}
+
+	const char* GetShader() const {
+		return m_shader.c_str();
+	}
+	void SetShader( const char* name ){
+		ASSERT_NOTNULL( name );
+		if ( shader_equal( m_shader.c_str(), name ) ) {
+			return;
+		}
+		undoSave();
+		assignShader( name );
+		refreshPlanarUVsForTextureChange();
+		SceneChangeNotify();
+	}
+	Shader* getShaderState() const {
+		return m_state;
 	}
 
 	const Matrix4& localToParent() const override {
@@ -528,26 +629,29 @@ public:
 	}
 
 	void render_solid( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld, bool selected ) const {
-		renderer.SetState( m_state_fill, Renderer::eFullMaterials );
-		if ( g_trisoupPolygonFaceMode ) {
+		const bool polygonMode = g_trisoupPolygonFaceMode;
+		if ( polygonMode ) {
 			// The generic selected-primitive overlay would draw the derived-triangle
 			// diagonals; polygon mode explicitly shows face boundaries instead.
 			renderer.Highlight( Renderer::ePrimitive, false );
 			renderer.Highlight( Renderer::eFace, false );
-			renderer.addRenderable( m_renderable, localToWorld );
-			if ( selected ) {
-				renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
-				renderer.SetState( m_state_wire, Renderer::eFullMaterials );
-				if ( !m_render_polygonWireframe.empty() ) {
-					renderer.Highlight( Renderer::ePrimitiveWire );
-					renderer.addRenderable( m_render_polygonWireframe, localToWorld );
-					renderer.Highlight( Renderer::ePrimitiveWire, false );
-				}
-			}
 		}
-		else
-		{
+		if ( m_state != 0 && !m_renderTexturedVertices.empty() ) {
+			renderer.SetState( m_state, Renderer::eFullMaterials );
+			renderer.addRenderable( m_renderableTextured, localToWorld );
+		}
+		if ( !m_renderFlatVertices.empty() ) {
+			renderer.SetState( m_state_fill, Renderer::eFullMaterials );
 			renderer.addRenderable( m_renderable, localToWorld );
+		}
+		if ( polygonMode && selected ) {
+			renderer.SetState( m_state_wire, Renderer::eWireframeOnly );
+			renderer.SetState( m_state_wire, Renderer::eFullMaterials );
+			if ( !m_render_polygonWireframe.empty() ) {
+				renderer.Highlight( Renderer::ePrimitiveWire );
+				renderer.addRenderable( m_render_polygonWireframe, localToWorld );
+				renderer.Highlight( Renderer::ePrimitiveWire, false );
+			}
 		}
 	}
 	void render_wireframe( Renderer& renderer, const VolumeTest& volume, const Matrix4& localToWorld ) const {
@@ -560,7 +664,12 @@ public:
 		}
 		else
 		{
-			renderer.addRenderable( m_renderable, localToWorld );
+			if ( !m_renderTexturedVertices.empty() ) {
+				renderer.addRenderable( m_renderableTextured, localToWorld );
+			}
+			if ( !m_renderFlatVertices.empty() ) {
+				renderer.addRenderable( m_renderable, localToWorld );
+			}
 		}
 	}
 
@@ -664,12 +773,13 @@ public:
 		}
 	}
 	UndoMemento* exportState() const override {
-		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices );
+		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices, m_shader );
 	}
 	void importState( const UndoMemento* state ) override {
 		undoSave();
 
 		const SavedState& other = *static_cast<const SavedState*>( state );
+		assignShader( other.m_shader.c_str() );
 		m_vertices = other.m_vertices;
 		m_faces = other.m_faces;
 		m_triangles = other.m_triangles;
@@ -691,6 +801,28 @@ public:
 	void tessellatePreservingWinding( const TriSoupWindingOverrides& oldReversedByFace,
 	                                 const std::map<TriSoupId, bool>& newFaceReversed );
 	void UpdateCachedData();
+
+	// --- Planar UV generation -------------------------------------------------
+	// Computes face-aligned planar UVs for `face` from its current loop and the
+	// primitive's texture size/default scale. Returns false for degenerate
+	// zero-area faces or missing vertices.
+	bool computePlanarFaceUVs( const TriSoupFace& face, std::vector<Vector2>& uvs ) const;
+	// Computes and stores face-aligned planar UVs for `face`. Returns false
+	// (and clears UVs + metadata) for degenerate faces or missing vertices.
+	bool applyPlanarFaceUVToFace( TriSoupFace& face );
+	// Regenerates PlanarFace UVs for every face. With dryRun only counts faces
+	// whose UVs/metadata would change. Apply refreshes cached render data.
+	std::size_t generatePlanarFaceUVs( bool dryRun = false );
+	// Generator mode for faces newly created by topology operations: PlanarFace
+	// unless every existing face is Atlas-mapped (then new geometry is stale).
+	TriSoupUVMode defaultNewFaceUVMode() const;
+	// Assigns default planar UVs to a newly created face (empty in atlas mode).
+	void assignDefaultNewFaceUV( TriSoupFace& face );
+	// Rebuild cached render data after UV-only changes.
+	void refreshUVData();
+	// Face-aligned planar UVs depend on the texture's pixel size; regenerate
+	// them for PlanarFace faces when the primitive's shader changes.
+	void refreshPlanarUVsForTextureChange();
 };
 
 class TriSoupVertexInstance

@@ -21,6 +21,9 @@
 
 #include "trisoup.h"
 
+#include "brush_primit.h"
+#include "texturelib.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -117,16 +120,35 @@ bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionL
 	return true;
 }
 
-// Rotates a convex loop so the fan tessellator's fixed apex (loop[0]) emits no
-// degenerate (zero-area) triangle next to a collinear T-junction vertex. Tests
-// the actual fan triangles: a real corner touching a subdivided edge is a bad
-// apex, while a single T-junction vertex between two corners is a good one.
-// Returns false when no corner gives a valid fan.
+Vector2 TriSoup_lerpUV( const Vector2& first, const Vector2& second, double t ){
+	return Vector2(
+		static_cast<float>( first.x() + ( second.x() - first.x() ) * t ),
+		static_cast<float>( first.y() + ( second.y() - first.y() ) * t )
+	);
+}
+
+Vector2 TriSoup_midUV( const Vector2& first, const Vector2& second ){
+	return Vector2( ( first.x() + second.x() ) * 0.5f, ( first.y() + second.y() ) * 0.5f );
+}
+
+bool TriSoup_uvNear( const Vector2& first, const Vector2& second ){
+	return std::fabs( first.x() - second.x() ) <= 1e-6f && std::fabs( first.y() - second.y() ) <= 1e-6f;
+}
+
+void TriSoup_copyUVGenerator( TriSoupFace& destination, const TriSoupFace& source ){
+	destination.m_uvMode = source.m_uvMode;
+	destination.m_uvAxis = source.m_uvAxis;
+	destination.m_uvScaleU = source.m_uvScaleU;
+	destination.m_uvScaleV = source.m_uvScaleV;
+}
+
+// Returns the offset of the first loop corner whose fan has no degenerate
+// triangle, or loop.size() when none qualifies.
 template<typename PositionLookup>
-bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, PositionLookup&& position ){
+std::size_t TriSoup_fanApexOffset( const std::vector<TriSoupId>& loop, PositionLookup&& position ){
 	const std::size_t count = loop.size();
 	if ( count < 3 ) {
-		return false;
+		return count;
 	}
 	for ( std::size_t offset = 0; offset != count; ++offset )
 	{
@@ -145,13 +167,45 @@ bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, PositionLookup&& pos
 			}
 		}
 		if ( valid ) {
-			if ( offset != 0 ) {
-				std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
-			}
-			return true;
+			return offset;
 		}
 	}
-	return false;
+	return count;
+}
+
+// Rotates a convex loop so the fan tessellator's fixed apex (loop[0]) emits no
+// degenerate (zero-area) triangle next to a collinear T-junction vertex. Tests
+// the actual fan triangles: a real corner touching a subdivided edge is a bad
+// apex, while a single T-junction vertex between two corners is a good one.
+// Returns false when no corner gives a valid fan.
+template<typename PositionLookup>
+bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, PositionLookup&& position ){
+	const std::size_t offset = TriSoup_fanApexOffset( loop, position );
+	if ( offset == loop.size() ) {
+		return false;
+	}
+	if ( offset != 0 ) {
+		std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
+	}
+	return true;
+}
+
+// Paired rotation: rotates the corner UV array by the same offset so loop
+// corners and their UVs never drift apart. UVs are optional (empty = no UVs).
+template<typename PositionLookup>
+bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, std::vector<Vector2>& uvs, PositionLookup&& position ){
+	const bool hadUVs = uvs.size() == loop.size();
+	const std::size_t offset = TriSoup_fanApexOffset( loop, position );
+	if ( offset == loop.size() ) {
+		return false;
+	}
+	if ( offset != 0 ) {
+		std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
+		if ( hadUVs ) {
+			std::rotate( uvs.begin(), uvs.begin() + offset, uvs.end() );
+		}
+	}
+	return true;
 }
 
 std::vector<TriSoupId> TriSoup_canonicalLoop( const std::vector<TriSoupId>& loop ){
@@ -548,6 +602,210 @@ void TriSoup::rebuildEdges(){
 	}
 }
 
+void TriSoup::planarTextureSize( double& width, double& height ) const {
+	width = 64.0;
+	height = 64.0;
+	if ( m_state != 0 ) {
+		qtexture_t& texture = m_state->getTexture();
+		if ( texture.width > 0 && texture.height > 0 ) {
+			width = static_cast<double>( texture.width );
+			height = static_cast<double>( texture.height );
+		}
+	}
+}
+
+bool TriSoup::computePlanarFaceUVs( const TriSoupFace& face, std::vector<Vector2>& uvs ) const {
+	uvs.clear();
+	const std::size_t count = face.m_vertices.size();
+	if ( count < 3 ) {
+		return false;
+	}
+	std::vector<Vector3> points;
+	points.reserve( count );
+	for ( const TriSoupId id : face.m_vertices )
+	{
+		const auto found = m_vertexIndices.find( id );
+		if ( found == m_vertexIndices.end() ) {
+			return false;
+		}
+		points.push_back( m_vertices[found->second].m_position );
+	}
+	Vector3 normal( 0, 0, 0 );
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const Vector3& point = points[i];
+		const Vector3& next = points[( i + 1 ) % count];
+		normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+		normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+		normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+	}
+	if ( vector3_length_squared( normal ) < 1e-12 ) {
+		return false;
+	}
+	Vector3 normalised = normal;
+	vector3_normalise( normalised );
+	Vector3 basisS, basisT;
+	ComputeAxisBase( normalised, basisS, basisT );
+
+	double texWidth = 64.0;
+	double texHeight = 64.0;
+	planarTextureSize( texWidth, texHeight );
+	double defaultScale = static_cast<double>( Texdef_getDefaultTextureScale() );
+	if ( !( defaultScale > 0.0 ) ) {
+		defaultScale = 0.5;
+	}
+	const double scaleU = face.m_uvScaleU > 0.0f ? static_cast<double>( face.m_uvScaleU ) : 1.0;
+	const double scaleV = face.m_uvScaleV > 0.0f ? static_cast<double>( face.m_uvScaleV ) : 1.0;
+	const double texSizeU = texWidth * defaultScale * scaleU;
+	const double texSizeV = texHeight * defaultScale * scaleV;
+	if ( !( texSizeU > 1e-9 ) || !( texSizeV > 1e-9 ) ) {
+		return false;
+	}
+
+	uvs.reserve( count );
+	for ( const Vector3& point : points )
+	{
+		uvs.emplace_back(
+			static_cast<float>( vector3_dot( point, basisS ) / texSizeU ),
+			static_cast<float>( -vector3_dot( point, basisT ) / texSizeV )
+		);
+	}
+	return true;
+}
+
+bool TriSoup::applyPlanarFaceUVToFace( TriSoupFace& face ){
+	std::vector<Vector2> uvs;
+	if ( !computePlanarFaceUVs( face, uvs ) ) {
+		face.clearUVs();
+		return false;
+	}
+	face.m_uvs = std::move( uvs );
+	face.m_uvMode = TriSoupUVMode::PlanarFace;
+	face.m_uvAxis = 0;
+	if ( !( face.m_uvScaleU > 0.0f ) ) {
+		face.m_uvScaleU = 1.0f;
+	}
+	if ( !( face.m_uvScaleV > 0.0f ) ) {
+		face.m_uvScaleV = 1.0f;
+	}
+	return true;
+}
+
+std::size_t TriSoup::generatePlanarFaceUVs( bool dryRun ){
+	std::size_t changed = 0;
+	for ( TriSoupFace& face : m_faces )
+	{
+		std::vector<Vector2> desired;
+		const bool valid = computePlanarFaceUVs( face, desired );
+		bool differs = false;
+		if ( !valid ) {
+			differs = !face.m_uvs.empty() || face.m_uvMode != TriSoupUVMode::Unset;
+		}
+		else if ( face.m_uvMode != TriSoupUVMode::PlanarFace || face.m_uvAxis != 0
+		       || face.m_uvs.size() != desired.size() ) {
+			differs = true;
+		}
+		else
+		{
+			for ( std::size_t i = 0; i != desired.size(); ++i )
+			{
+				if ( !TriSoup_uvNear( face.m_uvs[i], desired[i] ) ) {
+					differs = true;
+					break;
+				}
+			}
+		}
+		if ( !differs ) {
+			continue;
+		}
+		++changed;
+		if ( !dryRun ) {
+			if ( valid ) {
+				face.m_uvs = std::move( desired );
+				face.m_uvMode = TriSoupUVMode::PlanarFace;
+				face.m_uvAxis = 0;
+				if ( !( face.m_uvScaleU > 0.0f ) ) {
+					face.m_uvScaleU = 1.0f;
+				}
+				if ( !( face.m_uvScaleV > 0.0f ) ) {
+					face.m_uvScaleV = 1.0f;
+				}
+			}
+			else
+			{
+				face.clearUVs();
+			}
+		}
+	}
+	if ( !dryRun && changed != 0 ) {
+		refreshUVData();
+	}
+	return changed;
+}
+
+TriSoupUVMode TriSoup::defaultNewFaceUVMode() const {
+	bool any = false;
+	bool allAtlas = true;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		any = true;
+		if ( face.m_uvMode != TriSoupUVMode::Atlas ) {
+			allAtlas = false;
+		}
+	}
+	return ( any && allAtlas ) ? TriSoupUVMode::Unset : TriSoupUVMode::PlanarFace;
+}
+
+void TriSoup::assignDefaultNewFaceUV( TriSoupFace& face ){
+	if ( defaultNewFaceUVMode() == TriSoupUVMode::PlanarFace ) {
+		applyPlanarFaceUVToFace( face );
+	}
+	else
+	{
+		face.clearUVs();
+	}
+}
+
+void TriSoup::refreshUVData(){
+	UpdateCachedData();
+	SceneChangeNotify();
+}
+
+void TriSoup::refreshPlanarUVsForTextureChange(){
+	std::size_t changed = 0;
+	for ( TriSoupFace& face : m_faces )
+	{
+		if ( face.m_uvMode != TriSoupUVMode::PlanarFace ) {
+			continue;
+		}
+		std::vector<Vector2> desired;
+		if ( !computePlanarFaceUVs( face, desired ) ) {
+			if ( !face.m_uvs.empty() ) {
+				face.clearUVs();
+				++changed;
+			}
+			continue;
+		}
+		bool differs = face.m_uvs.size() != desired.size();
+		if ( !differs ) {
+			for ( std::size_t i = 0; i != desired.size(); ++i )
+			{
+				if ( !TriSoup_uvNear( face.m_uvs[i], desired[i] ) ) {
+					differs = true;
+					break;
+				}
+			}
+		}
+		if ( differs ) {
+			face.m_uvs = std::move( desired );
+			++changed;
+		}
+	}
+	if ( changed != 0 ) {
+		refreshUVData();
+	}
+}
+
 void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis ){
 	m_vertices.clear();
 	m_faces.clear();
@@ -572,6 +830,11 @@ void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis
 		for ( const auto& quad : g_triSoupBoxQuads )
 		{
 			m_faces.emplace_back( m_nextId++, std::vector<TriSoupId>{ quad[0], quad[1], quad[2], quad[3] } );
+		}
+		rebuildVertexLookup();
+		for ( TriSoupFace& face : m_faces )
+		{
+			applyPlanarFaceUVToFace( face );
 		}
 		tessellate();
 		topologyChanged();
@@ -605,6 +868,11 @@ void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis
 	}
 	m_nextId = static_cast<TriSoupId>( m_vertices.size() );
 	m_faces.emplace_back( m_nextId++, std::vector<TriSoupId>{ 0, 1, 2, 3 } );
+	rebuildVertexLookup();
+	for ( TriSoupFace& face : m_faces )
+	{
+		applyPlanarFaceUVToFace( face );
+	}
 	tessellate();
 	topologyChanged();
 }
@@ -637,9 +905,11 @@ bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
 		};
 		std::vector<TriSoupId> rotated = face.m_vertices;
 		bool found = false;
+		std::size_t rotations = 0;
 		for ( std::size_t step = 1; step + 1 < rotated.size() && !found; ++step )
 		{
 			std::rotate( rotated.begin(), rotated.begin() + 1, rotated.end() );
+			rotations = step;
 			found = true;
 			for ( std::size_t i = 1; i + 1 < rotated.size(); ++i )
 			{
@@ -656,6 +926,10 @@ bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
 			return false;
 		}
 		face.m_vertices = std::move( rotated );
+		if ( face.hasUVs() && rotations % face.m_uvs.size() != 0 ) {
+			const std::size_t offset = rotations % face.m_uvs.size();
+			std::rotate( face.m_uvs.begin(), face.m_uvs.begin() + offset, face.m_uvs.end() );
+		}
 		const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
 		tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
 		rebuildEdges();
@@ -751,6 +1025,14 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		std::uint8_t m_diagonal;
 		bool m_reversed;
 		std::vector<TriSoupId> m_children;
+		bool m_hasUVs = false;
+		std::vector<Vector2> m_uvs;
+		std::vector<Vector2> m_midpointUVs;
+		Vector2 m_centerUV = Vector2( 0, 0 );
+		TriSoupUVMode m_uvMode = TriSoupUVMode::Unset;
+		std::uint8_t m_uvAxis = 0;
+		float m_uvScaleU = 1.0f;
+		float m_uvScaleV = 1.0f;
 	};
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
@@ -823,6 +1105,30 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		plan.m_id = faceId;
 		plan.m_loop = face.m_vertices;
 		plan.m_diagonal = face.m_diagonal;
+		plan.m_hasUVs = face.hasUVs();
+		plan.m_uvMode = face.m_uvMode;
+		plan.m_uvAxis = face.m_uvAxis;
+		plan.m_uvScaleU = face.m_uvScaleU;
+		plan.m_uvScaleV = face.m_uvScaleV;
+		if ( plan.m_hasUVs ) {
+			plan.m_uvs = face.m_uvs;
+			plan.m_midpointUVs.resize( corners );
+			for ( std::size_t corner = 0; corner != corners; ++corner )
+			{
+				plan.m_midpointUVs[corner] = TriSoup_midUV( plan.m_uvs[corner], plan.m_uvs[( corner + 1 ) % corners] );
+			}
+			double sumU = 0.0;
+			double sumV = 0.0;
+			for ( const Vector2& uv : plan.m_uvs )
+			{
+				sumU += uv.x();
+				sumV += uv.y();
+			}
+			plan.m_centerUV = Vector2(
+				static_cast<float>( sumU / static_cast<double>( corners ) ),
+				static_cast<float>( sumV / static_cast<double>( corners ) )
+			);
+		}
 
 		const auto reversedFound = oldReversedByFace.find( faceId );
 		plan.m_reversed = reversedFound != oldReversedByFace.end()
@@ -869,6 +1175,7 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 	// T-junction; inserting the collinear vertex keeps the mesh watertight and
 	// the neighbour stays a convex polygon.
 	std::map<TriSoupId, std::vector<TriSoupId>> neighbourLoops;
+	std::map<TriSoupId, std::vector<Vector2>> neighbourUVs;
 	std::map<TriSoupId, bool> neighbourReversed;
 	if ( !midpointIds.empty() )
 	{
@@ -881,17 +1188,28 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			if ( count < 3 ) {
 				continue;
 			}
+			const bool neighbourHasUVs = face.hasUVs();
 			std::vector<TriSoupId> augmented;
+			std::vector<Vector2> augmentedUVs;
 			augmented.reserve( count + 1 );
+			if ( neighbourHasUVs ) {
+				augmentedUVs.reserve( count + 1 );
+			}
 			bool changed = false;
 			for ( std::size_t corner = 0; corner != count; ++corner )
 			{
 				const TriSoupId first = face.m_vertices[corner];
 				const TriSoupId second = face.m_vertices[( corner + 1 ) % count];
 				augmented.push_back( first );
+				if ( neighbourHasUVs ) {
+					augmentedUVs.push_back( face.m_uvs[corner] );
+				}
 				const auto found = midpointIds.find( TriSoup_edgeKey( first, second ) );
 				if ( found != midpointIds.end() ) {
 					augmented.push_back( found->second );
+					if ( neighbourHasUVs ) {
+						augmentedUVs.push_back( TriSoup_midUV( face.m_uvs[corner], face.m_uvs[( corner + 1 ) % count] ) );
+					}
 					changed = true;
 				}
 			}
@@ -901,7 +1219,7 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			if ( augmented.size() < 3 || TriSoup_hasRepeatedVertices( augmented ) ) {
 				continue;
 			}
-			if ( !TriSoup_rotateToFanApex( augmented, plannedPosition ) ) {
+			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, plannedPosition ) ) {
 				continue;
 			}
 			const Vector3 normal = TriSoup_loopNormal( augmented, plannedPosition );
@@ -914,6 +1232,9 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			                   && m_triangles[trianglesFound->second.front()].m_reversed;
 			neighbourReversed.emplace( face.m_id, TriSoup_reversedForRenderedNormal( normal, referenceNormal, fallback ) );
 			neighbourLoops.emplace( face.m_id, std::move( augmented ) );
+			if ( neighbourHasUVs ) {
+				neighbourUVs.emplace( face.m_id, std::move( augmentedUVs ) );
+			}
 		}
 	}
 
@@ -925,7 +1246,13 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		if ( planFound == plansById.end() ) {
 			const auto rewrites = neighbourLoops.find( face.m_id );
 			if ( rewrites != neighbourLoops.end() ) {
-				faces.emplace_back( face.m_id, rewrites->second, face.m_diagonal );
+				TriSoupFace rewritten( face.m_id, rewrites->second, face.m_diagonal );
+				TriSoup_copyUVGenerator( rewritten, face );
+				const auto uvRewrites = neighbourUVs.find( face.m_id );
+				if ( uvRewrites != neighbourUVs.end() ) {
+					rewritten.m_uvs = uvRewrites->second;
+				}
+				faces.push_back( std::move( rewritten ) );
 			}
 			else
 			{
@@ -938,12 +1265,21 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		const std::size_t corners = plan.m_loop.size();
 		for ( std::size_t corner = 0; corner != corners; ++corner )
 		{
-			const TriSoupId previousMidpoint = plan.m_midpoints[( corner + corners - 1 ) % corners];
-			faces.emplace_back(
+			const std::size_t previous = ( corner + corners - 1 ) % corners;
+			const TriSoupId previousMidpoint = plan.m_midpoints[previous];
+			TriSoupFace child(
 				plan.m_children[corner],
 				std::vector<TriSoupId>{ plan.m_loop[corner], plan.m_midpoints[corner], plan.m_center, previousMidpoint },
 				plan.m_diagonal
 			);
+			child.m_uvMode = plan.m_uvMode;
+			child.m_uvAxis = plan.m_uvAxis;
+			child.m_uvScaleU = plan.m_uvScaleU;
+			child.m_uvScaleV = plan.m_uvScaleV;
+			if ( plan.m_hasUVs ) {
+				child.m_uvs = { plan.m_uvs[corner], plan.m_midpointUVs[corner], plan.m_centerUV, plan.m_midpointUVs[previous] };
+			}
+			faces.push_back( std::move( child ) );
 		}
 	}
 	m_faces = std::move( faces );
@@ -1130,7 +1466,9 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 		return occurrenceDuplicates.at( std::make_pair( plan, vertex ) );
 	};
 
+	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
 	std::map<TriSoupId, bool> newFaceReversed;
+	const std::size_t wallFaceStart = m_faces.size();
 	for ( std::size_t planIndex = 0; planIndex != plans.size(); ++planIndex )
 	{
 		const Plan& plan = plans[planIndex];
@@ -1144,6 +1482,16 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 	}
 
 	rebuildVertexLookup();
+	for ( std::size_t i = wallFaceStart; i < m_faces.size(); ++i )
+	{
+		if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
+			applyPlanarFaceUVToFace( m_faces[i] );
+		}
+		else
+		{
+			m_faces[i].clearUVs();
+		}
+	}
 	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
 
 	rebuildEdges();
@@ -1428,7 +1776,9 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 
 	// Add a wall along every boundary edge. The cap moved, so the wall runs the
 	// opposite way from the edge-extrusion case: { a, b, b', a' }.
+	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
 	std::map<TriSoupId, bool> newFaceReversed;
+	const std::size_t wallFaceStart = m_faces.size();
 	for ( const auto& entry : edgeRecords )
 	{
 		if ( entry.second.size() != 1 ) {
@@ -1444,6 +1794,16 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 	}
 
 	rebuildVertexLookup();
+	for ( std::size_t i = wallFaceStart; i < m_faces.size(); ++i )
+	{
+		if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
+			applyPlanarFaceUVToFace( m_faces[i] );
+		}
+		else
+		{
+			m_faces[i].clearUVs();
+		}
+	}
 	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
 
 	rebuildEdges();
@@ -1636,9 +1996,13 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 	}
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
+	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
 
 	const TriSoupId face = m_nextId++;
 	m_faces.emplace_back( face, loop );
+	if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
+		applyPlanarFaceUVToFace( m_faces.back() );
+	}
 
 	std::map<TriSoupId, bool> newFaceReversed;
 	newFaceReversed.emplace( face, reversed );
@@ -1706,7 +2070,12 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 	{
 		TriSoupId m_id;
 		std::vector<TriSoupId> m_loop;
+		std::vector<Vector2> m_uvs;
 		std::uint8_t m_diagonal;
+		TriSoupUVMode m_uvMode;
+		std::uint8_t m_uvAxis;
+		float m_uvScaleU;
+		float m_uvScaleV;
 		bool m_affected;
 		bool m_sizeChanged;
 		bool m_reversed;
@@ -1729,25 +2098,60 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 		}
 
 		if ( !affected ) {
-			planned.push_back( PlannedFace{ face.m_id, face.m_vertices, face.m_diagonal, false, false, false } );
+			planned.push_back( PlannedFace{ face.m_id, face.m_vertices, face.m_uvs, face.m_diagonal,
+			                               face.m_uvMode, face.m_uvAxis, face.m_uvScaleU, face.m_uvScaleV,
+			                               false, false, false } );
 			continue;
 		}
 
 		// Re-point merged IDs, then collapse consecutive duplicates including the
 		// wraparound pair. Non-consecutive duplicates would make a bow-tie or a
-		// self-touching loop and are rejected below.
+		// self-touching loop and are rejected below. The corner UV array collapses
+		// in lockstep: when a run contains the survivor's own corner its UV wins,
+		// otherwise the first corner's UV is kept.
+		const bool hadUVs = face.hasUVs();
 		std::vector<TriSoupId> loop;
+		std::vector<Vector2> loopUVs;
+		std::vector<bool> loopOwn;
 		loop.reserve( face.m_vertices.size() );
-		for ( const TriSoupId id : face.m_vertices )
+		if ( hadUVs ) {
+			loopUVs.reserve( face.m_vertices.size() );
+		}
+		loopOwn.reserve( face.m_vertices.size() );
+		for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner )
 		{
+			const TriSoupId id = face.m_vertices[corner];
 			const auto replacement = replacements.find( id );
 			const TriSoupId mapped = replacement != replacements.end() ? replacement->second : id;
-			if ( loop.empty() || loop.back() != mapped ) {
-				loop.push_back( mapped );
+			const Vector2 uv = hadUVs ? face.m_uvs[corner] : Vector2( 0, 0 );
+			const bool own = id == mapped;
+			if ( !loop.empty() && loop.back() == mapped ) {
+				if ( own && !loopOwn.back() ) {
+					if ( hadUVs ) {
+						loopUVs.back() = uv;
+					}
+					loopOwn.back() = true;
+				}
+				continue;
 			}
+			loop.push_back( mapped );
+			if ( hadUVs ) {
+				loopUVs.push_back( uv );
+			}
+			loopOwn.push_back( own );
 		}
 		if ( loop.size() > 1 && loop.front() == loop.back() ) {
+			if ( loopOwn.back() && !loopOwn.front() ) {
+				if ( hadUVs ) {
+					loopUVs.front() = loopUVs.back();
+				}
+				loopOwn.front() = true;
+			}
 			loop.pop_back();
+			if ( hadUVs ) {
+				loopUVs.pop_back();
+			}
+			loopOwn.pop_back();
 		}
 
 		if ( loop.size() >= 3 && TriSoup_hasRepeatedVertices( loop ) ) {
@@ -1776,7 +2180,9 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 			changedFaceReversed.emplace( face.m_id, reversed );
 		}
 
-		planned.push_back( PlannedFace{ face.m_id, std::move( loop ), face.m_diagonal, true, sizeChanged, reversed } );
+		planned.push_back( PlannedFace{ face.m_id, std::move( loop ), hadUVs ? std::move( loopUVs ) : std::vector<Vector2>(),
+		                               face.m_diagonal, face.m_uvMode, face.m_uvAxis, face.m_uvScaleU, face.m_uvScaleV,
+		                               true, sizeChanged, reversed } );
 	}
 
 	// Reject coincident result faces instead of silently deleting one of them.
@@ -1828,7 +2234,13 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 	faces.reserve( planned.size() );
 	for ( auto& face : planned )
 	{
-		faces.emplace_back( face.m_id, std::move( face.m_loop ), face.m_diagonal );
+		TriSoupFace output( face.m_id, std::move( face.m_loop ), face.m_diagonal );
+		output.m_uvs = std::move( face.m_uvs );
+		output.m_uvMode = face.m_uvMode;
+		output.m_uvAxis = face.m_uvAxis;
+		output.m_uvScaleU = face.m_uvScaleU;
+		output.m_uvScaleV = face.m_uvScaleV;
+		faces.push_back( std::move( output ) );
 	}
 	m_faces = std::move( faces );
 
@@ -2278,15 +2690,31 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		} );
 	}
 
-	auto augmentLoop = [&]( const std::vector<TriSoupId>& loop, std::vector<TriSoupId>& augmented ){
+	// Builds the augmented loop and, when the face has UVs, a parallel UV array:
+	// existing corners keep their UVs and inserted edge points interpolate along
+	// this face's own directed edge corners.
+	auto augmentLoop = [&]( const TriSoupFace& face, std::vector<TriSoupId>& augmented, std::vector<Vector2>& augmentedUVs ){
+		const std::vector<TriSoupId>& loop = face.m_vertices;
+		const bool hadUVs = face.hasUVs();
 		augmented.clear();
+		augmentedUVs.clear();
 		augmented.reserve( loop.size() + points.size() );
+		if ( hadUVs ) {
+			augmentedUVs.reserve( loop.size() + points.size() );
+		}
 		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
 		{
+			const std::size_t nextCorner = ( corner + 1 ) % loop.size();
 			const TriSoupId first = loop[corner];
+			const TriSoupId second = loop[nextCorner];
+			const Vector2 firstUV = hadUVs ? face.m_uvs[corner] : Vector2( 0, 0 );
+			const Vector2 secondUV = hadUVs ? face.m_uvs[nextCorner] : Vector2( 0, 0 );
 			augmented.push_back( first );
+			if ( hadUVs ) {
+				augmentedUVs.push_back( firstUV );
+			}
 
-			const auto found = cutPointsByEdge.find( TriSoup_edgeKey( first, loop[( corner + 1 ) % loop.size()] ) );
+			const auto found = cutPointsByEdge.find( TriSoup_edgeKey( first, second ) );
 			if ( found == cutPointsByEdge.end() ) {
 				continue;
 			}
@@ -2297,6 +2725,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 				for ( const std::size_t index : edgePoints )
 				{
 					augmented.push_back( points[index].m_id );
+					if ( hadUVs ) {
+						augmentedUVs.push_back( TriSoup_lerpUV( firstUV, secondUV, points[index].m_t ) );
+					}
 				}
 			}
 			else
@@ -2304,6 +2735,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 				for ( auto it = edgePoints.rbegin(); it != edgePoints.rend(); ++it )
 				{
 					augmented.push_back( points[*it].m_id );
+					if ( hadUVs ) {
+						augmentedUVs.push_back( TriSoup_lerpUV( firstUV, secondUV, 1.0 - points[*it].m_t ) );
+					}
 				}
 			}
 		}
@@ -2315,7 +2749,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 	for ( const TriSoupFace& face : m_faces )
 	{
 		std::vector<TriSoupId> augmented;
-		augmentLoop( face.m_vertices, augmented );
+		std::vector<Vector2> augmentedUVs;
+		augmentLoop( face, augmented, augmentedUVs );
+		const bool hadUVs = face.hasUVs();
 
 		const auto segmentFound = segmentByFace.find( face.m_id );
 		if ( segmentFound == segmentByFace.end() ) {
@@ -2333,8 +2769,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 
 			// Rotate the loop so the fan apex is not part of a collinear run
 			// containing an inserted point; a degenerate fan triangle would
-			// otherwise re-add the original edge to the derived edge list.
-			if ( !TriSoup_rotateToFanApex( augmented, plannedPosition ) ) {
+			// otherwise re-add the original edge to the derived edge list. The
+			// UV array rotates with the loop.
+			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, plannedPosition ) ) {
 				return 0;
 			}
 
@@ -2351,7 +2788,12 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			const bool fallback = trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty()
 			                   && m_triangles[trianglesFound->second.front()].m_reversed;
 			changedFaceReversed.emplace( face.m_id, TriSoup_reversedForRenderedNormal( normal, referenceNormal, fallback ) );
-			planned.push_back( PlannedFace{ TriSoupFace( face.m_id, std::move( augmented ), face.m_diagonal ), true } );
+			TriSoupFace rewritten( face.m_id, std::move( augmented ), face.m_diagonal );
+			TriSoup_copyUVGenerator( rewritten, face );
+			if ( hadUVs ) {
+				rewritten.m_uvs = std::move( augmentedUVs );
+			}
+			planned.push_back( PlannedFace{ std::move( rewritten ), true } );
 			continue;
 		}
 
@@ -2361,12 +2803,15 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 
 		const std::size_t firstIndex = std::find( augmented.begin(), augmented.end(), firstPoint ) - augmented.begin();
 		const std::size_t secondIndex = std::find( augmented.begin(), augmented.end(), secondPoint ) - augmented.begin();
-		auto childLoop = [&]( std::size_t begin, std::size_t end ){
+		auto childLoop = [&]( std::size_t begin, std::size_t end, std::vector<Vector2>& childUVs ){
 			std::vector<TriSoupId> child;
 			std::size_t index = begin;
 			while ( true )
 			{
 				child.push_back( augmented[index] );
+				if ( hadUVs ) {
+					childUVs.push_back( augmentedUVs[index] );
+				}
 				if ( index == end ) {
 					break;
 				}
@@ -2375,9 +2820,10 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			return child;
 		};
 
+		std::vector<Vector2> childUVs[2];
 		std::vector<TriSoupId> children[2] = {
-			childLoop( firstIndex, secondIndex ),
-			childLoop( secondIndex, firstIndex ),
+			childLoop( firstIndex, secondIndex, childUVs[0] ),
+			childLoop( secondIndex, firstIndex, childUVs[1] ),
 		};
 
 		const Vector3 referenceNormal = renderedFaceNormal( face.m_id );
@@ -2399,7 +2845,7 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			if ( loop.size() < 3 ) {
 				return 0;
 			}
-			if ( !TriSoup_rotateToFanApex( loop, plannedPosition ) ) {
+			if ( !TriSoup_rotateToFanApex( loop, childUVs[child], plannedPosition ) ) {
 				return 0;
 			}
 
@@ -2417,8 +2863,18 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 
 		changedFaceReversed.emplace( face.m_id, reversed[0] );
 		changedFaceReversed.emplace( plan.m_newFace, reversed[1] );
-		planned.push_back( PlannedFace{ TriSoupFace( face.m_id, std::move( children[0] ), 0 ), true } );
-		planned.push_back( PlannedFace{ TriSoupFace( plan.m_newFace, std::move( children[1] ), 0 ), true } );
+		TriSoupFace firstChild( face.m_id, std::move( children[0] ), 0 );
+		TriSoupFace secondChild( plan.m_newFace, std::move( children[1] ), 0 );
+		for ( TriSoupFace* childFace : { &firstChild, &secondChild } )
+		{
+			TriSoup_copyUVGenerator( *childFace, face );
+		}
+		if ( hadUVs ) {
+			firstChild.m_uvs = std::move( childUVs[0] );
+			secondChild.m_uvs = std::move( childUVs[1] );
+		}
+		planned.push_back( PlannedFace{ std::move( firstChild ), true } );
+		planned.push_back( PlannedFace{ std::move( secondChild ), true } );
 	}
 
 	// Reject coincident result faces instead of silently choosing one.
@@ -2735,6 +3191,8 @@ void TriSoup::UpdateCachedData(){
 	}
 
 	m_renderVertices.clear();
+	m_renderTexturedVertices.clear();
+	m_renderFlatVertices.clear();
 	m_selectionIndices.clear();
 	m_render_polygonWireframe.clear();
 	m_aabb_local = AABB();
@@ -2750,22 +3208,15 @@ void TriSoup::UpdateCachedData(){
 		aabb_extend_by_point_safe( m_aabb_local, vertex.m_position );
 	}
 
-	m_renderVertices.reserve( m_indicesTransformed.size() );
-	for ( std::size_t i = 0; i < m_indicesTransformed.size(); i += 3 )
-	{
-		const TriSoupId i0 = m_indicesTransformed[i];
-		const TriSoupId i1 = m_indicesTransformed[i + 1];
-		const TriSoupId i2 = m_indicesTransformed[i + 2];
+	const Vector2 zeroUV( 0, 0 );
+	auto appendTriangle = [&]( TriSoupId i0, TriSoupId i1, TriSoupId i2,
+	                           const Vector2& uv0, const Vector2& uv1, const Vector2& uv2,
+	                           bool textured ) -> bool {
 		if ( m_vertexIndices.find( i0 ) == m_vertexIndices.end()
 		  || m_vertexIndices.find( i1 ) == m_vertexIndices.end()
 		  || m_vertexIndices.find( i2 ) == m_vertexIndices.end() ) {
-			m_renderVertices.clear();
-			m_selectionIndices.clear();
-			m_render_polygonWireframe.clear();
-			m_aabb_local = AABB();
-			return;
+			return false;
 		}
-
 		const Vector3& p0 = vertexTransformed( i0 );
 		const Vector3& p1 = vertexTransformed( i1 );
 		const Vector3& p2 = vertexTransformed( i2 );
@@ -2780,9 +3231,61 @@ void TriSoup::UpdateCachedData(){
 			normal = Vector3( 0, 0, 0 );
 		}
 
-		m_renderVertices.emplace_back( p0, normal );
-		m_renderVertices.emplace_back( p1, normal );
-		m_renderVertices.emplace_back( p2, normal );
+		TriSoupRenderVertices& target = textured ? m_renderTexturedVertices : m_renderFlatVertices;
+		for ( TriSoupRenderVertices* list : { &m_renderVertices, &target } )
+		{
+			list->emplace_back( p0, normal, uv0 );
+			list->emplace_back( p1, normal, uv1 );
+			list->emplace_back( p2, normal, uv2 );
+		}
+		return true;
+	};
+
+	m_renderVertices.reserve( m_indicesTransformed.size() );
+	m_renderTexturedVertices.reserve( m_indicesTransformed.size() );
+	m_renderFlatVertices.reserve( m_indicesTransformed.size() );
+	for ( const TriSoupFace& face : m_faces )
+	{
+		const auto trianglesFound = m_faceTriangles.find( face.m_id );
+		if ( trianglesFound == m_faceTriangles.end() ) {
+			continue;
+		}
+		const bool textured = face.hasUVs();
+		auto cornerUV = [&]( TriSoupId id ) -> Vector2 {
+			if ( !textured ) {
+				return zeroUV;
+			}
+			const auto found = std::find( face.m_vertices.begin(), face.m_vertices.end(), id );
+			if ( found == face.m_vertices.end() ) {
+				return zeroUV;
+			}
+			return face.m_uvs[static_cast<std::size_t>( found - face.m_vertices.begin() )];
+		};
+		for ( const std::size_t triangleIndex : trianglesFound->second )
+		{
+			if ( triangleIndex >= m_trianglesTransformed.size() ) {
+				m_renderVertices.clear();
+				m_renderTexturedVertices.clear();
+				m_renderFlatVertices.clear();
+				m_selectionIndices.clear();
+				m_render_polygonWireframe.clear();
+				m_aabb_local = AABB();
+				return;
+			}
+			const TriSoupTriangle& triangle = m_trianglesTransformed[triangleIndex];
+			const TriSoupId i0 = triangle.m_vertices[0];
+			const TriSoupId i1 = triangle.m_vertices[triangle.m_reversed ? 2 : 1];
+			const TriSoupId i2 = triangle.m_vertices[triangle.m_reversed ? 1 : 2];
+			if ( !appendTriangle( i0, i1, i2, cornerUV( i0 ), cornerUV( i1 ), cornerUV( i2 ), textured ) ) {
+				m_renderVertices.clear();
+				m_renderTexturedVertices.clear();
+				m_renderFlatVertices.clear();
+				m_selectionIndices.clear();
+				m_render_polygonWireframe.clear();
+				m_aabb_local = AABB();
+				return;
+			}
+		}
 	}
 
 	m_selectionIndices.reserve( m_renderVertices.size() );
