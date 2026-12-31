@@ -144,7 +144,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 	static constexpr float kMaxZoom = 32.0f;
 
 	enum class UVHandle { None, ScaleLeft, ScaleRight, ScaleTop, ScaleBottom, Rotate };
-	enum class UVDrag { None, Translate, ScaleU, ScaleV, Rotate, PatchPoint };
+	enum class UVDrag { None, Translate, ScaleU, ScaleV, Rotate, PatchPoint, TriSoupPoint };
 	// what a control-point press selects/drags (in-panel manipulator mode buttons)
 	enum class UVEditMode { Figure, Points, Rows, Columns };
 
@@ -191,6 +191,35 @@ class SurfaceTextureView final : public QOpenGLWidget
 	// control points moved by the active drag, resolved against the drag-start patches:
 	// (index into m_dragStartPatches, control-point index)
 	std::vector<std::pair<int, int>> m_dragMovingPoints;
+	// per-corner trisoup UV point identity (surface, polygon index, loop corner)
+	struct TriSoupPointKey
+	{
+		TriSoup* triSoup = nullptr;
+		std::size_t face = 0;
+		std::size_t corner = 0;
+		bool operator<( const TriSoupPointKey& other ) const {
+			if ( triSoup != other.triSoup ) {
+				return triSoup < other.triSoup;
+			}
+			if ( face != other.face ) {
+				return face < other.face;
+			}
+			return corner < other.corner;
+		}
+		bool operator==( const TriSoupPointKey& other ) const {
+			return triSoup == other.triSoup && face == other.face && corner == other.corner;
+		}
+	};
+	struct TriSoupUVPoint
+	{
+		TriSoupPointKey key;
+		Vector2 uv;
+	};
+	// panel-local trisoup corner-point selection (per-vertex UV editing)
+	std::set<TriSoupPointKey> m_selectedTriSoupPoints;
+	TriSoupPointKey m_dragTriSoupPoint;
+	std::vector<TriSoupPointKey> m_dragMovingTriSoupPoints;
+	Vector2 m_dragTriSoupPointStartUV{ 0.0f, 0.0f };
 	std::vector<QToolButton*> m_modeButtons;
 
 	// Stored texdef shift wraps modulo one tile, but the overlay should keep showing the
@@ -485,6 +514,167 @@ class SurfaceTextureView final : public QOpenGLWidget
 			return false;
 		}
 		return !polygons.empty();
+	}
+	// Per-corner UV points of the selected trisoup faces (same selection/shader
+	// filter as GetSelectedTriSoupPolygons). During a drag the display copy is used
+	// so markers follow the live gesture; committed values are untouched until
+	// release.
+	bool GetSelectedTriSoupPoints( std::vector<TriSoupUVPoint>& points ) const {
+		points.clear();
+		if ( m_shaderName.empty() ) {
+			return false;
+		}
+		if ( m_uvDrag != UVDrag::None && !m_dragStartTriSoups.empty() ) {
+			for ( std::size_t ti = 0; ti != m_dragStartTriSoups.size(); ++ti )
+			{
+				if ( ti >= m_dragDisplayTriSoupUVs.size() ) {
+					continue;
+				}
+				for ( std::size_t fi = 0; fi != m_dragDisplayTriSoupUVs[ti].size(); ++fi )
+				{
+					const std::vector<Vector2>& uvs = m_dragDisplayTriSoupUVs[ti][fi];
+					for ( std::size_t ci = 0; ci != uvs.size(); ++ci )
+					{
+						points.push_back( TriSoupUVPoint{ TriSoupPointKey{ m_dragStartTriSoups[ti], fi, ci }, uvs[ci] } );
+					}
+				}
+			}
+			return !points.empty();
+		}
+		bool shaderConflict = false;
+		Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+			if ( !instance.path().top().get().visible() ) {
+				return;
+			}
+			TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
+			if ( triSoup == nullptr || !shader_equal( triSoup->GetShader(), m_shaderName.c_str() ) ) {
+				shaderConflict = true;
+				return;
+			}
+			const std::set<TriSoupId> selectedFaces = instance.selectedFaceIds();
+			const bool faceFilter = !selectedFaces.empty();
+			for ( std::size_t fi = 0; fi != triSoup->polygonCount(); ++fi )
+			{
+				const TriSoupFace& face = triSoup->polygon( fi );
+				if ( faceFilter && selectedFaces.find( face.m_id ) == selectedFaces.end() ) {
+					continue;
+				}
+				if ( !face.hasUVs() ) {
+					continue;
+				}
+				for ( std::size_t ci = 0; ci != face.m_uvs.size(); ++ci )
+				{
+					points.push_back( TriSoupUVPoint{ TriSoupPointKey{ triSoup, fi, ci }, face.m_uvs[ci] } );
+				}
+			}
+		} );
+		if ( shaderConflict ) {
+			points.clear();
+			return false;
+		}
+		return !points.empty();
+	}
+	// Drop trisoup corner selections that no longer exist or are no longer shown.
+	void PruneTriSoupPointSelection( const std::vector<TriSoupUVPoint>& points ){
+		if ( m_selectedTriSoupPoints.empty() ) {
+			return;
+		}
+		std::set<TriSoupPointKey> existing;
+		for ( const TriSoupUVPoint& point : points ) {
+			existing.insert( point.key );
+		}
+		for ( auto it = m_selectedTriSoupPoints.begin(); it != m_selectedTriSoupPoints.end(); )
+		{
+			it = existing.find( *it ) == existing.end() ? m_selectedTriSoupPoints.erase( it ) : std::next( it );
+		}
+	}
+	bool TriSoupCornerAt( const std::vector<TriSoupUVPoint>& points, const QPointF& devicePos, TriSoupPointKey& outKey ) const {
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f ) {
+			return false;
+		}
+		const qreal radius = 7.0 * m_scale;
+		qreal best = radius * radius;
+		bool found = false;
+		for ( const TriSoupUVPoint& point : points )
+		{
+			const QPointF screen = TileToScreen( point.uv );
+			const qreal dx = devicePos.x() - screen.x();
+			const qreal dy = devicePos.y() - screen.y();
+			const qreal d2 = dx * dx + dy * dy;
+			if ( d2 < best ) {
+				best = d2;
+				outKey = point.key;
+				found = true;
+			}
+		}
+		return found;
+	}
+	// Point-edit unit for a pressed trisoup corner: Points = just this corner,
+	// Rows = all corners of the same polygon face, Columns = all displayed corners
+	// sharing the same mesh vertex ID (across faces/seams).
+	std::vector<TriSoupPointKey> TriSoupPointUnit( const TriSoupPointKey& pressed, const std::vector<TriSoupUVPoint>& points ) const {
+		std::vector<TriSoupPointKey> unit;
+		TriSoup* triSoup = pressed.triSoup;
+		if ( triSoup == nullptr || pressed.face >= triSoup->polygonCount()
+		     || pressed.corner >= triSoup->polygon( pressed.face ).m_vertices.size() ) {
+			unit.push_back( pressed );
+			return unit;
+		}
+		if ( m_editMode == UVEditMode::Rows ) {
+			for ( const TriSoupUVPoint& point : points ) {
+				if ( point.key.triSoup == triSoup && point.key.face == pressed.face ) {
+					unit.push_back( point.key );
+				}
+			}
+		}
+		else if ( m_editMode == UVEditMode::Columns ) {
+			const TriSoupId vertexId = triSoup->polygon( pressed.face ).m_vertices[pressed.corner];
+			for ( const TriSoupUVPoint& point : points ) {
+				if ( point.key.triSoup != triSoup || point.key.face >= triSoup->polygonCount() ) {
+					continue;
+				}
+				const std::vector<TriSoupId>& loop = triSoup->polygon( point.key.face ).m_vertices;
+				if ( point.key.corner < loop.size() && loop[point.key.corner] == vertexId ) {
+					unit.push_back( point.key );
+				}
+			}
+		}
+		if ( unit.empty() ) {
+			unit.push_back( pressed );
+		}
+		return unit;
+	}
+	// per-corner trisoup UV drag: move the selected corner points by delta from their
+	// drag-start UVs, previewed in the display copy (commit in FinishUVDrag)
+	void ApplyTriSoupPointDrag( const Vector2& delta ){
+		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f || m_dragMovingTriSoupPoints.empty() ) {
+			return;
+		}
+		m_uvDragIdentity = std::fabs( delta.x() ) < 1e-6f && std::fabs( delta.y() ) < 1e-6f;
+		if ( !m_uvUndo ) {
+			m_uvUndo = std::make_unique<UndoableCommand>( "textureProjectionSetSelected" );
+		}
+		m_dragDisplayTriSoupUVs = m_dragStartTriSoupUVs;
+		for ( const TriSoupPointKey& key : m_dragMovingTriSoupPoints )
+		{
+			const auto found = std::find( m_dragStartTriSoups.begin(), m_dragStartTriSoups.end(), key.triSoup );
+			if ( found == m_dragStartTriSoups.end() ) {
+				continue;
+			}
+			const std::size_t ti = static_cast<std::size_t>( found - m_dragStartTriSoups.begin() );
+			if ( ti >= m_dragStartTriSoupUVs.size() || ti >= m_dragDisplayTriSoupUVs.size() ) {
+				continue;
+			}
+			const auto& start = m_dragStartTriSoupUVs[ti];
+			auto& display = m_dragDisplayTriSoupUVs[ti];
+			if ( key.face >= start.size() || key.face >= display.size() || start[key.face].empty()
+			     || key.corner >= start[key.face].size() || key.corner >= display[key.face].size() ) {
+				continue;
+			}
+			display[key.face][key.corner] = start[key.face][key.corner] + delta;
+		}
+		SceneChangeNotify();
+		update();
 	}
 	static bool ComputeOverlayBounds( const std::vector<std::vector<Vector2>>& polygons,
 	                                  const std::vector<PatchUVOverlay>& patches, OverlayBounds& bounds,
@@ -1002,8 +1192,11 @@ class SurfaceTextureView final : public QOpenGLWidget
 					patch->freezeTransform();
 				}
 			}
-			// per-surface trisoup UV transforms: commit the display copy into the face
-			// corner UVs (marked Custom), one undo snapshot per touched trisoup
+			// trisoup UV edits (per-surface transforms and per-corner point drags):
+			// commit the display copy into the face corner UVs, only for faces whose
+			// corners actually changed (marked Custom), one undo snapshot per touched
+			// trisoup
+			bool triSoupChanged = false;
 			for ( std::size_t ti = 0; ti != m_dragStartTriSoups.size(); ++ti )
 			{
 				TriSoup* triSoup = m_dragStartTriSoups[ti];
@@ -1018,29 +1211,39 @@ class SurfaceTextureView final : public QOpenGLWidget
 				if ( display.size() != start.size() || display.size() != triSoup->polygonCount() ) {
 					continue;
 				}
-				bool any = false;
+				std::vector<std::size_t> changedFaces;
 				for ( std::size_t fi = 0; fi != display.size(); ++fi )
 				{
-					if ( !start[fi].empty() && display[fi].size() == start[fi].size() ) {
-						any = true;
-						break;
+					if ( start[fi].empty() || display[fi].size() != start[fi].size() ) {
+						continue;
+					}
+					bool differs = false;
+					for ( std::size_t ci = 0; ci != start[fi].size(); ++ci )
+					{
+						if ( std::fabs( display[fi][ci].x() - start[fi][ci].x() ) > 1e-6f
+						     || std::fabs( display[fi][ci].y() - start[fi][ci].y() ) > 1e-6f ) {
+							differs = true;
+							break;
+						}
+					}
+					if ( differs ) {
+						changedFaces.push_back( fi );
 					}
 				}
-				if ( !any ) {
+				if ( changedFaces.empty() ) {
 					continue;
 				}
 				triSoup->undoSave();
 				bool changed = false;
-				for ( std::size_t fi = 0; fi != display.size(); ++fi )
+				for ( const std::size_t fi : changedFaces )
 				{
-					if ( !start[fi].empty() && display[fi].size() == start[fi].size() ) {
-						if ( triSoup->setPolygonUVs( fi, display[fi] ) ) {
-							changed = true;
-						}
+					if ( triSoup->setPolygonUVs( fi, display[fi] ) ) {
+						changed = true;
 					}
 				}
 				if ( changed ) {
 					triSoup->refreshUVData();
+					triSoupChanged = true;
 				}
 			}
 			if ( !identity && m_dragDisplayPolygons.size() == m_dragStartFaces.size() ) {
@@ -1065,7 +1268,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 			if ( !m_dragStartPatches.empty() ) {
 				Patch_textureChanged();
 			}
-			if ( !m_dragStartTriSoups.empty() ) {
+			if ( triSoupChanged ) {
 				TriSoup_textureChanged();
 			}
 			SceneChangeNotify();
@@ -1082,6 +1285,8 @@ class SurfaceTextureView final : public QOpenGLWidget
 		m_dragStartTriSoups.clear();
 		m_dragStartTriSoupUVs.clear();
 		m_dragDisplayTriSoupUVs.clear();
+		m_dragTriSoupPoint = TriSoupPointKey();
+		m_dragMovingTriSoupPoints.clear();
 		m_dragPointPatch = -1;
 		m_dragPointIndex = -1;
 		m_dragMovingPoints.clear();
@@ -1202,6 +1407,9 @@ public:
 			m_dragStartTriSoups.clear();
 			m_dragStartTriSoupUVs.clear();
 			m_dragDisplayTriSoupUVs.clear();
+			m_dragTriSoupPoint = TriSoupPointKey();
+			m_dragMovingTriSoupPoints.clear();
+			m_selectedTriSoupPoints.clear();
 			m_dragPointPatch = -1;
 			m_dragPointIndex = -1;
 			m_dragMovingPoints.clear();
@@ -1287,6 +1495,11 @@ protected:
 		const bool hasFaceOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
 		const bool hasPatchOverlay = textureNumber != 0 && GetSelectedPatchUVs( overlayPatches );
 		const bool hasTriSoupOverlay = textureNumber != 0 && GetSelectedTriSoupPolygons( overlayTriSoup, &triSoupAnchor );
+		std::vector<TriSoupUVPoint> overlayTriSoupPoints;
+		if ( hasTriSoupOverlay ) {
+			GetSelectedTriSoupPoints( overlayTriSoupPoints );
+			PruneTriSoupPointSelection( overlayTriSoupPoints );
+		}
 		const bool hasOverlay = hasFaceOverlay || hasPatchOverlay || hasTriSoupOverlay;
 		PrunePointSelection( overlayPatches );
 		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
@@ -1547,6 +1760,62 @@ protected:
 							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
 						}
 						gl().glEnd();
+					}
+					// Per-corner UV points (per-vertex UV editing): drawn like patch
+					// control points with vertex preference colours; selected corners
+					// use the selected colour, the actively dragged one is lightened.
+					if ( !overlayTriSoupPoints.empty() ) {
+						const float ps = static_cast<float>( m_scale );
+						const float vscale = static_cast<float>( g_vertexPointSize ) / 6.0f;
+						const bool activeDrag = m_uvDrag == UVDrag::TriSoupPoint;
+						const auto pointState = [&]( const TriSoupPointKey& key, bool& active, bool& selected ){
+							active = activeDrag && key == m_dragTriSoupPoint;
+							selected = activeDrag ? ( std::find( m_dragMovingTriSoupPoints.begin(), m_dragMovingTriSoupPoints.end(), key ) != m_dragMovingTriSoupPoints.end() )
+							                      : ( m_selectedTriSoupPoints.find( key ) != m_selectedTriSoupPoints.end() );
+						};
+						gl().glColor4f( 0.0f, 0.0f, 0.0f, 0.85f );
+						gl().glBegin( GL_QUADS );
+						for ( const TriSoupUVPoint& point : overlayTriSoupPoints )
+						{
+							bool active = false;
+							bool selected = false;
+							pointState( point.key, active, selected );
+							const float x = toScreenX( point.uv.x() );
+							const float y = toScreenY( point.uv.y() );
+							const float half = ( active ? 4.5f : selected ? 3.6f : 3.0f ) * ps * vscale;
+							gl().glVertex2f( x - half, y - half );
+							gl().glVertex2f( x + half, y - half );
+							gl().glVertex2f( x + half, y + half );
+							gl().glVertex2f( x - half, y + half );
+						}
+						gl().glEnd();
+						for ( const TriSoupUVPoint& point : overlayTriSoupPoints )
+						{
+							bool active = false;
+							bool selected = false;
+							pointState( point.key, active, selected );
+							if ( active ) {
+								const auto mix = []( unsigned char c ){
+									return static_cast<float>( c ) / 255.0f * 0.5f + 0.5f;
+								};
+								gl().glColor4f( mix( colour_selected.r ), mix( colour_selected.g ), mix( colour_selected.b ), 1.0f );
+							}
+							else if ( selected ) {
+								gl().glColor4f( colour_selected.r / 255.0f, colour_selected.g / 255.0f, colour_selected.b / 255.0f, 1.0f );
+							}
+							else {
+								gl().glColor4f( colour_vertex.r / 255.0f, colour_vertex.g / 255.0f, colour_vertex.b / 255.0f, 1.0f );
+							}
+							const float x = toScreenX( point.uv.x() );
+							const float y = toScreenY( point.uv.y() );
+							const float half = ( active ? 3.2f : selected ? 2.6f : 2.0f ) * ps * vscale;
+							gl().glBegin( GL_QUADS );
+							gl().glVertex2f( x - half, y - half );
+							gl().glVertex2f( x + half, y - half );
+							gl().glVertex2f( x + half, y + half );
+							gl().glVertex2f( x - half, y + half );
+							gl().glEnd();
+						}
 					}
 				}
 
@@ -1841,6 +2110,85 @@ protected:
 					event->accept();
 					return;
 				}
+				std::vector<TriSoupUVPoint> trisoupPoints;
+				TriSoupPointKey trisoupPoint;
+				if ( m_editMode != UVEditMode::Figure
+				     && GetSelectedTriSoupPoints( trisoupPoints )
+				     && TriSoupCornerAt( trisoupPoints, position, trisoupPoint ) ) {
+					CaptureDragStart();
+					const std::vector<TriSoupPointKey> unit = TriSoupPointUnit( trisoupPoint, trisoupPoints );
+					bool allSelected = !unit.empty();
+					for ( const TriSoupPointKey& key : unit ) {
+						if ( m_selectedTriSoupPoints.find( key ) == m_selectedTriSoupPoints.end() ) {
+							allSelected = false;
+							break;
+						}
+					}
+					bool deselectedOnly = false;
+					if ( event->modifiers() & Qt::ShiftModifier ) {
+						if ( allSelected ) {
+							for ( const TriSoupPointKey& key : unit ) {
+								m_selectedTriSoupPoints.erase( key );
+							}
+							deselectedOnly = true;
+						}
+						else {
+							for ( const TriSoupPointKey& key : unit ) {
+								m_selectedTriSoupPoints.insert( key );
+							}
+						}
+					}
+					else {
+						if ( !allSelected ) {
+							m_selectedTriSoupPoints.clear();
+							for ( const TriSoupPointKey& key : unit ) {
+								m_selectedTriSoupPoints.insert( key );
+							}
+						}
+					}
+					if ( deselectedOnly ) {
+						m_dragMovingTriSoupPoints.clear();
+						update();
+						event->accept();
+						return;
+					}
+					m_dragMovingTriSoupPoints.clear();
+					for ( const TriSoupPointKey& key : m_selectedTriSoupPoints ) {
+						if ( std::find( m_dragStartTriSoups.begin(), m_dragStartTriSoups.end(), key.triSoup ) != m_dragStartTriSoups.end() ) {
+							m_dragMovingTriSoupPoints.push_back( key );
+						}
+					}
+					if ( m_dragMovingTriSoupPoints.empty() ) {
+						m_dragMovingTriSoupPoints.push_back( trisoupPoint );
+					}
+					// dragged corner's drag-start UV (for snapping the pressed corner)
+					bool haveStart = false;
+					for ( std::size_t ti = 0; ti != m_dragStartTriSoups.size() && !haveStart; ++ti )
+					{
+						if ( m_dragStartTriSoups[ti] != trisoupPoint.triSoup || ti >= m_dragStartTriSoupUVs.size() ) {
+							continue;
+						}
+						const auto& start = m_dragStartTriSoupUVs[ti];
+						if ( trisoupPoint.face < start.size() && !start[trisoupPoint.face].empty()
+						     && trisoupPoint.corner < start[trisoupPoint.face].size() ) {
+							m_dragTriSoupPointStartUV = start[trisoupPoint.face][trisoupPoint.corner];
+							haveStart = true;
+						}
+					}
+					if ( !haveStart ) {
+						m_dragMovingTriSoupPoints.clear();
+						update();
+						event->accept();
+						return;
+					}
+					m_dragTriSoupPoint = trisoupPoint;
+					m_dragStartTile = tile;
+					m_uvDrag = UVDrag::TriSoupPoint;
+					m_uvDragIdentity = true;
+					setCursor( Qt::ClosedHandCursor );
+					event->accept();
+					return;
+				}
 				if ( OverlayHit( position ) ) {
 					CaptureDragStart();
 					m_uvDrag = UVDrag::Translate;
@@ -1958,6 +2306,22 @@ protected:
 				}
 				ApplyPatchGroupDrag( target - m_dragPointStartUV );
 			}
+			else if ( m_uvDrag == UVDrag::TriSoupPoint ) {
+				Vector2 delta = tile - m_dragStartTile;
+				int lockedAxis = 0;
+				if ( event->modifiers() & Qt::ShiftModifier ) {
+					delta = ConstrainTranslateDelta( delta, lockedAxis );
+				}
+				Vector2 target = m_dragTriSoupPointStartUV + delta;
+				target = SnapToGrid( target );
+				if ( lockedAxis == 1 ) {
+					target.y() = m_dragTriSoupPointStartUV.y();
+				}
+				else if ( lockedAxis == 2 ) {
+					target.x() = m_dragTriSoupPointStartUV.x();
+				}
+				ApplyTriSoupPointDrag( target - m_dragTriSoupPointStartUV );
+			}
 			event->accept();
 			return;
 		}
@@ -2000,6 +2364,15 @@ protected:
 						int pointIndex = -1;
 						if ( m_editMode != UVEditMode::Figure && hasPatches
 						     && PatchControlPointAt( pointPatches, position, pointPatch, pointIndex ) ) {
+							setCursor( Qt::PointingHandCursor );
+							handled = true;
+						}
+						else if ( m_editMode != UVEditMode::Figure
+						          && ( [&](){
+							          std::vector<TriSoupUVPoint> trisoupPoints;
+							          TriSoupPointKey key;
+							          return GetSelectedTriSoupPoints( trisoupPoints ) && TriSoupCornerAt( trisoupPoints, position, key );
+						          } )() ) {
 							setCursor( Qt::PointingHandCursor );
 							handled = true;
 						}
