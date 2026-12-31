@@ -44,6 +44,7 @@
 #include <QToolButton>
 #include <QGroupBox>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QApplication>
 #include <QClipboard>
 #include <QOpenGLWidget>
@@ -2619,6 +2620,15 @@ class SurfaceInspector
 	QWidget* m_page = nullptr;     // scroll area tab page in GroupDlg
 	NonModalEntry *m_textureEntry = nullptr;
 
+	// Controls that only apply to brush/patch texdefs and are greyed out while
+	// a trisoup surface is the selection, and trisoup-only Auto UV controls
+	// that are enabled only in that mode.
+	std::vector<QWidget*> m_nonTriSoupControls;
+	std::vector<QWidget*> m_triSoupOnlyControls;
+	QComboBox* m_triSoupAxis = nullptr;
+	DoubleSpinBox* m_triSoupScaleU = nullptr;
+	DoubleSpinBox* m_triSoupScaleV = nullptr;
+
 	IdleDraw m_idleDraw;
 
 	QCheckBox* m_surfaceFlags[32];
@@ -2682,6 +2692,11 @@ public:
 			QWidget* page = m_page;
 			m_page = nullptr;
 			m_textureView = nullptr;
+			m_nonTriSoupControls.clear();
+			m_triSoupOnlyControls.clear();
+			m_triSoupAxis = nullptr;
+			m_triSoupScaleU = nullptr;
+			m_triSoupScaleV = nullptr;
 			delete page;
 		}
 	}
@@ -2714,6 +2729,7 @@ public:
 	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_VScale> ApplyTexdef_VScaleCaller;
 	void ApplyTexdef_Rotation();
 	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyTexdef_Rotation> ApplyTexdef_RotationCaller;
+	void ApplyTriSoupAutoUV( bool axisMode );
 
 	void ApplyFlags();
 	typedef MemberCaller<SurfaceInspector, void(), &SurfaceInspector::ApplyFlags> ApplyFlagsCaller;
@@ -3194,40 +3210,47 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 					auto *spin = new NonModalSpinner( -8192, 8192, 0, 2, 2 );
 					spin->setCallbacks( ApplyTexdef_HShiftCaller( *this ), UpdateCaller( *this ) );
 					m_hshiftIncrement.m_spin = spin;
+					m_nonTriSoupControls.push_back( spin );
 					adder.addRow( new SpinBoxLabel( "Horizontal shift", spin ), spin );
 				}
 				{
 					auto *spin = new NonModalSpinner( -8192, 8192, 0, 2, 2 );
 					spin->setCallbacks( ApplyTexdef_VShiftCaller( *this ), UpdateCaller( *this ) );
 					m_vshiftIncrement.m_spin = spin;
+					m_nonTriSoupControls.push_back( spin );
 					adder.addRow( new SpinBoxLabel( "Vertical shift", spin ), spin );
 				}
 				{
 					auto *spin = new NonModalSpinner( -8192, 8192, .5, 5, .5 );
 					spin->setCallbacks( ApplyTexdef_HScaleCaller( *this ), UpdateCaller( *this ) );
 					m_hscaleIncrement.m_spin = spin;
+					m_nonTriSoupControls.push_back( spin );
 					adder.addRow( new SpinBoxLabel( "Horizontal stretch", spin ), spin );
 
 					auto *b = new QToolButton;
 					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
 					b->setText( "-" );
+					m_nonTriSoupControls.push_back( b );
 					QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_InvertTextureHorizontally );
 				}
 				{
 					auto *spin = new NonModalSpinner( -8192, 8192, .5, 5, .5 );
 					spin->setCallbacks( ApplyTexdef_VScaleCaller( *this ), UpdateCaller( *this ) );
 					m_vscaleIncrement.m_spin = spin;
+					m_nonTriSoupControls.push_back( spin );
 					adder.addRow( new SpinBoxLabel( "Vertical stretch", spin ), spin );
 
 					auto *b = new QToolButton;
 					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
 					b->setText( "-" );
+					m_nonTriSoupControls.push_back( b );
 					QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_InvertTextureVertically );
 				}
 				{
 					auto *spin = new NonModalSpinner( -360, 360, 0, 2, 45, true );
 					spin->setCallbacks( ApplyTexdef_RotationCaller( *this ), UpdateCaller( *this ) );
 					m_rotateIncrement.m_spin = spin;
+					m_nonTriSoupControls.push_back( spin );
 					adder.addRow( new SpinBoxLabel( "Rotate", spin ), spin );
 				}
 			}
@@ -3236,26 +3259,31 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hshiftIncrement ), Increment::CancelCaller( m_hshiftIncrement ) );
 					m_hshiftIncrement.m_entry = entry;
+					m_nonTriSoupControls.push_back( entry );
 					adder.addRow( "Step", entry );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vshiftIncrement ), Increment::CancelCaller( m_vshiftIncrement ) );
 					m_vshiftIncrement.m_entry = entry;
+					m_nonTriSoupControls.push_back( entry );
 					adder.addRow( "Step", entry );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hscaleIncrement ), Increment::CancelCaller( m_hscaleIncrement ) );
 					m_hscaleIncrement.m_entry = entry;
+					m_nonTriSoupControls.push_back( entry );
 					adder.addRow( "Step", entry );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vscaleIncrement ), Increment::CancelCaller( m_vscaleIncrement ) );
 					m_vscaleIncrement.m_entry = entry;
+					m_nonTriSoupControls.push_back( entry );
 					adder.addRow( "Step", entry );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_rotateIncrement ), Increment::CancelCaller( m_rotateIncrement ) );
 					m_rotateIncrement.m_entry = entry;
+					m_nonTriSoupControls.push_back( entry );
 					adder.addRow( "Step", entry );
 				}
 			}
@@ -3264,6 +3292,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 			// match grid button
 			auto *b = new QPushButton( "Match Grid" );
 			b->setMinimumWidth( 10 );
+			m_nonTriSoupControls.push_back( b );
 			vbox->addWidget( b, 0, Qt::AlignmentFlag::AlignRight );
 			QObject::connect( b, &QAbstractButton::clicked, OnBtnMatchGrid );
 		}
@@ -3277,6 +3306,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				b->setMinimumWidth( 10 );
 				b->setToolTip( "Fit texture width, scale height\nRightClick: fit width, keep height" );
 				grid->addWidget( b, 0, 2 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FaceFitWidth );
 				b->installEventFilter( &OnBtnFaceFitWidthOnly );
 			}
@@ -3285,6 +3315,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				b->setMinimumWidth( 10 );
 				b->setToolTip( "Fit texture height, scale width\nRightClick: fit height, keep width" );
 				grid->addWidget( b, 0, 3 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FaceFitHeight );
 				b->installEventFilter( &OnBtnFaceFitHeightOnly );
 			}
@@ -3292,17 +3323,20 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				auto *b = new QPushButton( "Reset" );
 				b->setMinimumWidth( 10 );
 				grid->addWidget( b, 1, 0 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_ResetTexture );
 			}
 			{
 				auto *b = new QPushButton( "Fit" );
 				b->setMinimumWidth( 10 );
 				grid->addWidget( b, 1, 1 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, SurfaceInspector_FitTexture );
 			}
 			{
 				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
 				grid->addWidget( spin, 1, 2 );
+				m_nonTriSoupControls.push_back( spin );
 				spin->setValue( m_fitHorizontal );
 				QObject::connect( spin, static_cast<void (QDoubleSpinBox::*)( double )>( &QDoubleSpinBox::valueChanged ),
 				                  [this]( double value ){ m_fitHorizontal = static_cast<float>( value ); } );
@@ -3310,6 +3344,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 			{
 				auto *spin = new DoubleSpinBox( 0, 1 << 9, 1, 3, 1 );
 				grid->addWidget( spin, 1, 3 );
+				m_nonTriSoupControls.push_back( spin );
 				spin->setValue( m_fitVertical );
 				QObject::connect( spin, static_cast<void (QDoubleSpinBox::*)( double )>( &QDoubleSpinBox::valueChanged ),
 				                  [this]( double value ){ m_fitVertical = static_cast<float>( value ); } );
@@ -3322,6 +3357,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				b->setMinimumWidth( 10 );
 				b->setToolTip( "Axial projection (along nearest axis)" );
 				grid->addWidget( b, 2, 1 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectAxial, true ); } );
 			}
 			{
@@ -3329,6 +3365,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				b->setMinimumWidth( 10 );
 				b->setToolTip( "Project along active ortho view" );
 				grid->addWidget( b, 2, 2 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectOrtho, true ); } );
 			}
 			{
@@ -3336,6 +3373,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				b->setMinimumWidth( 10 );
 				b->setToolTip( "Project along camera view direction" );
 				grid->addWidget( b, 2, 3 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectCam, true ); } );
 			}
 			{
@@ -3345,10 +3383,62 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				auto *b = new QPushButton( "Natural" );
 				b->setMinimumWidth( 10 );
 				grid->addWidget( b, 3, 1 );
+				m_nonTriSoupControls.push_back( b );
 				QObject::connect( b, &QAbstractButton::clicked, Patch_NaturalTexture );
 			}
 			if ( g_pGameDescription->mGameType == "doom3" ){
 				grid->addWidget( patch_tesselation_create(), 3, 2, 1, 2 );
+			}
+			// Trisoup Auto UV controls: same compact button row as the patch
+			// Natural button, with axis and scale options for planars.
+			{
+				grid->addWidget( new QLabel( "Trisoup:" ), 4, 0 );
+			}
+			{
+				auto *b = new QPushButton( "Planar" );
+				b->setMinimumWidth( 10 );
+				b->setToolTip( "Face-aligned planar Auto UV for selected trisoups, using the UV scale below" );
+				grid->addWidget( b, 4, 1 );
+				m_triSoupOnlyControls.push_back( b );
+				QObject::connect( b, &QAbstractButton::clicked, [this](){ ApplyTriSoupAutoUV( false ); } );
+			}
+			{
+				auto *b = new QPushButton( "World Axis" );
+				b->setMinimumWidth( 10 );
+				b->setToolTip( "World-axis planar Auto UV for selected trisoups, using the axis and UV scale below" );
+				grid->addWidget( b, 4, 2 );
+				m_triSoupOnlyControls.push_back( b );
+				QObject::connect( b, &QAbstractButton::clicked, [this](){ ApplyTriSoupAutoUV( true ); } );
+			}
+			{
+				auto *combo = new QComboBox;
+				combo->addItem( "Auto axis" );
+				combo->addItem( "X axis" );
+				combo->addItem( "Y axis" );
+				combo->addItem( "Z axis" );
+				combo->setToolTip( "World-axis projection: Auto uses each face's dominant axis" );
+				grid->addWidget( combo, 4, 3 );
+				m_triSoupAxis = combo;
+				m_triSoupOnlyControls.push_back( combo );
+			}
+			{
+				grid->addWidget( new QLabel( "UV scale:" ), 5, 0 );
+			}
+			{
+				auto *spin = new DoubleSpinBox( 0.01, 1000, 1.0, 3, 0.25 );
+				spin->setPrefix( "U " );
+				spin->setToolTip( "U scale multiplier over the default texture scale (1 = default)" );
+				grid->addWidget( spin, 5, 1 );
+				m_triSoupScaleU = spin;
+				m_triSoupOnlyControls.push_back( spin );
+			}
+			{
+				auto *spin = new DoubleSpinBox( 0.01, 1000, 1.0, 3, 0.25 );
+				spin->setPrefix( "V " );
+				spin->setToolTip( "V scale multiplier over the default texture scale (1 = default)" );
+				grid->addWidget( spin, 5, 2 );
+				m_triSoupScaleV = spin;
+				m_triSoupOnlyControls.push_back( spin );
 			}
 		}
 		if ( !string_empty( g_pGameDescription->getKeyValue( "si_flags" ) ) )
@@ -3357,6 +3447,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				auto *frame = new QGroupBox( "Surface Flags" );
 				frame->setCheckable( true );
 				frame->setChecked( false );
+				m_nonTriSoupControls.push_back( frame );
 				vbox->addWidget( frame );
 
 				auto *box = new QVBoxLayout( frame );
@@ -3387,6 +3478,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				auto *frame = new QGroupBox( "Content Flags" );
 				frame->setCheckable( true );
 				frame->setChecked( false );
+				m_nonTriSoupControls.push_back( frame );
 				vbox->addWidget( frame );
 
 				auto *box = new QVBoxLayout( frame );
@@ -3416,6 +3508,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 			}
 			{
 				auto *frame = new QGroupBox( "Value" );
+				m_nonTriSoupControls.push_back( frame );
 				vbox->addWidget( frame );
 				{
 					{
@@ -3518,6 +3611,22 @@ void SurfaceInspector::Update(){
 			( *p )->setChecked( flags.m_contentFlags & ( 1 << ( p - m_contentFlags ) ) );
 		}
 	}
+
+	// A trisoup surface has baked per-corner UVs, not a texdef projection or
+	// face flags: grey out the controls that cannot affect it and enable the
+	// trisoup Auto UV controls only for a trisoup selection.
+	for ( QWidget* widget : m_nonTriSoupControls )
+	{
+		if ( widget != nullptr ) {
+			widget->setEnabled( !s_trisoup_mode );
+		}
+	}
+	for ( QWidget* widget : m_triSoupOnlyControls )
+	{
+		if ( widget != nullptr ) {
+			widget->setEnabled( s_trisoup_mode );
+		}
+	}
 }
 
 /*
@@ -3596,6 +3705,14 @@ void SurfaceInspector::ApplyTexdef_Rotation(){
 	UndoableCommand undo( command );
 	Select_SetTexdef( 0, 0, 0, 0, &value );
 	Patch_SetTexdef( 0, 0, 0, 0, &value );
+}
+
+void SurfaceInspector::ApplyTriSoupAutoUV( bool axisMode ){
+	const int axisIndex = m_triSoupAxis != nullptr ? m_triSoupAxis->currentIndex() : 0;
+	const int axis = axisMode ? ( axisIndex <= 0 ? -1 : axisIndex - 1 ) : -1;
+	const float scaleU = m_triSoupScaleU != nullptr ? static_cast<float>( m_triSoupScaleU->value() ) : 1.0f;
+	const float scaleV = m_triSoupScaleV != nullptr ? static_cast<float>( m_triSoupScaleV->value() ) : 1.0f;
+	TriSoup_AutoUVSelected( axisMode, axis, scaleU > 0.0f ? scaleU : 1.0f, scaleV > 0.0f ? scaleV : 1.0f );
 }
 
 void SurfaceInspector::ApplyFlags(){
@@ -3686,7 +3803,8 @@ public:
 
 	enum ePasteSource{
 		eBrush,
-		ePatch
+		ePatch,
+		eTrisoup
 	} m_pasteSource;
 
 	FaceTexture() : m_plane( 0, 0, 1, 0 ), m_width( 64 ), m_height( 64 ), m_light( 300 ), m_colour( 1, 1, 1 ), m_pasteSource( eBrush ) {
@@ -3892,6 +4010,11 @@ void Face_setTexture( Face& face, const char* shader, const FaceTexture& clipboa
 		face.SetShader( shader );
 		face.SetFlags( clipboard.m_flags );
 	}
+	// A trisoup carries only a shader (its UVs are baked), so there is no
+	// texdef to project or copy onto brush faces.
+	if( clipboard.m_pasteSource == FaceTexture::eTrisoup ){
+		return;
+	}
 	if( mode == ePasteValues ){
 		face.SetTexdef( clipboard.m_projection, false );
 	}
@@ -3972,6 +4095,8 @@ typedef Function<void(Patch&, CopiedString&, FaceTexture&), Patch_getTexture> Pa
 void Patch_setTexture( Patch& patch, const char* shader, const FaceTexture& clipboard, EPasteMode mode, bool setShader ){
 	if( setShader )
 		patch.SetShader( shader );
+	if( clipboard.m_pasteSource == FaceTexture::eTrisoup )
+		return;
 	if( mode == ePasteProject )
 		patch.ProjectTexture( clipboard.m_projection, clipboard.m_plane.normal() );
 	else if( mode == ePasteSeamless ){
@@ -4027,6 +4152,24 @@ void Patch_setTexture( Patch& patch, const char* shader, const FaceTexture& clip
 	}
 }
 typedef Function<void(Patch&, const char*, const FaceTexture&, EPasteMode, bool), Patch_setTexture> PatchSetTexture;
+
+// Trisoup textures are a single shader per primitive with baked per-corner UVs:
+// the texture clipboard only carries that shader (no texdef/flags/projection).
+void TriSoup_getTexture( TriSoup& triSoup, CopiedString& shader, FaceTexture& clipboard ){
+	shader = triSoup.GetShader();
+	FaceTextureClipboard_setDefault();
+	clipboard.m_pasteSource = FaceTexture::eTrisoup;
+}
+typedef Function<void(TriSoup&, CopiedString&, FaceTexture&), TriSoup_getTexture> TriSoupGetTexture;
+
+void TriSoup_setTexture( TriSoup& triSoup, const char* shader, const FaceTexture& clipboard, EPasteMode mode, bool setShader ){
+	(void)clipboard;
+	(void)mode;
+	if ( setShader && shader != nullptr && !string_empty( shader ) ) {
+		triSoup.SetShader( shader );
+	}
+}
+typedef Function<void(TriSoup&, const char*, const FaceTexture&, EPasteMode, bool), TriSoup_setTexture> TriSoupSetTexture;
 
 #include "ientity.h"
 void Light_getTexture( Entity& entity, CopiedString& shader, FaceTexture& clipboard ){
@@ -4136,6 +4279,12 @@ public:
 						m_texturable.getTexture = makeCallback( PatchGetTexture(), *patch );
 						return true;
 					}
+					TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+					if ( triSoup != 0 ) {
+						m_texturable.setTexture = makeCallback( TriSoupSetTexture(), *triSoup );
+						m_texturable.getTexture = makeCallback( TriSoupGetTexture(), *triSoup );
+						return true;
+					}
 					Entity* entity = Node_getEntity( path.top() );
 					if( entity != 0 && string_equal_n( entity->getClassName(), "light", 5 ) ){
 						m_texturable.setTexture = makeCallback( LightSetTexture(), *entity );
@@ -4241,6 +4390,24 @@ void SelectedFaces_copyTexture(){
 			Patch_getTexture( *patch, shader, g_faceTextureClipboard );
 			TextureBrowser_SetSelectedShader( shader.c_str() );
 			QApplication::clipboard()->setText( shader.c_str() );
+		}
+		else{
+			// Trisoup surface: one shader per primitive, no texdef/UV clipboard.
+			TriSoup* triSoup = nullptr;
+			Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+				if ( triSoup != nullptr || !instance.path().top().get().visible() ) {
+					return;
+				}
+				triSoup = Node_getTriSoup( instance.path().top().get() );
+			} );
+			if ( triSoup != nullptr ) {
+				CopiedString shader;
+				TriSoup_getTexture( *triSoup, shader, g_faceTextureClipboard );
+				if ( !shader.empty() ) {
+					TextureBrowser_SetSelectedShader( shader.c_str() );
+					QApplication::clipboard()->setText( shader.c_str() );
+				}
+			}
 		}
 	}
 }

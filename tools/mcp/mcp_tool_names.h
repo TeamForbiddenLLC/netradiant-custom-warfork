@@ -104,5 +104,7 @@ inline constexpr char kSelectTrisoupVertices[] = "select_trisoup_vertices";
 inline constexpr char kSelectTrisoupFaces[]    = "select_trisoup_faces";
 inline constexpr char kSelectTrisoupEdges[]    = "select_trisoup_edges";
 inline constexpr char kTrisoupAutoUV[]         = "trisoup_auto_uv";
+inline constexpr char kSetTrisoupUVs[]         = "set_trisoup_uvs";
+inline constexpr char kTransformTrisoupUVs[]   = "transform_trisoup_uvs";
 
 } // namespace McpTools

@@ -59,6 +59,7 @@
 #include "select.h"
 #include "brush.h"
 #include "patch.h"
+#include "trisoup.h"
 #include "surfacedialog.h"
 #include "texwindow.h"
 #include "gtkdlgs.h"
@@ -882,7 +883,16 @@ static bool contextMenu_hasSelectedBrush(){
 }
 
 static bool contextMenu_hasShaderTarget(){
-	return Scene_countSelectedBrushes( GlobalSceneGraph() ) != 0 || !g_SelectedFaceInstances.empty();
+	if ( Scene_countSelectedBrushes( GlobalSceneGraph() ) != 0 || !g_SelectedFaceInstances.empty() ) {
+		return true;
+	}
+	bool hasTriSoup = false;
+	Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+		if ( instance.path().top().get().visible() ) {
+			hasTriSoup = true;
+		}
+	} );
+	return hasTriSoup;
 }
 
 static bool contextMenu_hasSelectedPrefab(){
@@ -963,6 +973,23 @@ static bool contextMenu_hasSingleSelectedShader(){
 			multiple = true;
 		}
 	} );
+	Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+		if( multiple || !instance.path().top().get().visible() )
+			return;
+		TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
+		if( triSoup == nullptr )
+			return;
+		const char* shader = triSoup->GetShader();
+		if( shader == nullptr || *shader == 0 )
+			return;
+		if( !has ){
+			found = shader;
+			has = true;
+		}
+		else if( !string_equal( found.c_str(), shader ) ){
+			multiple = true;
+		}
+	} );
 	return has && !multiple;
 }
 
@@ -1005,6 +1032,14 @@ void XYWnd::constructContextMenu(){
 			Scene_forEachSelectedPatch( [&patch]( PatchInstance& p ){ if( !patch ) patch = &p.getPatch(); } );
 			if( patch )
 				shader = patch->GetShader();
+			else{
+				Scene_forEachSelectedTriSoupInstance( [&shader]( TriSoupInstance& instance ){
+					if( shader != nullptr || !instance.path().top().get().visible() )
+						return;
+					if( TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() ) )
+						shader = triSoup->GetShader();
+				} );
+			}
 		}
 		if( shader && *shader ){
 			IShader* ishader = QERApp_Shader_ForName( shader );

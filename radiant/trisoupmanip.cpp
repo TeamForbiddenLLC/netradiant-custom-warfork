@@ -658,9 +658,16 @@ void TriSoup_DeleteUnusedVertices(){
 	GlobalSceneGraph().traverse( TriSoupDeleteUnusedVerticesWalker() );
 }
 
-class TriSoupAutoUVPlanarFaceWalker final : public scene::Graph::Walker
+class TriSoupAutoUVWalker final : public scene::Graph::Walker
 {
+	const bool m_axisMode;
+	const int m_axis;
+	const float m_scaleU;
+	const float m_scaleV;
 public:
+	TriSoupAutoUVWalker( bool axisMode, int axis, float scaleU, float scaleV ) :
+		m_axisMode( axisMode ), m_axis( axis ), m_scaleU( scaleU ), m_scaleV( scaleV ){
+	}
 	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
 		if ( !path.top().get().visible() ) {
 			return true;
@@ -676,50 +683,34 @@ public:
 			return true;
 		}
 
-		if ( triSoup->generatePlanarFaceUVs( true ) == 0 ) {
+		const std::size_t dryCount = m_axisMode
+		    ? triSoup->generatePlanarAxisUVs( true, m_axis, m_scaleU, m_scaleV )
+		    : triSoup->generatePlanarFaceUVs( true, m_scaleU, m_scaleV );
+		if ( dryCount == 0 ) {
 			return true;
 		}
 		triSoup->undoSave();
-		triSoup->generatePlanarFaceUVs( false );
+		if ( m_axisMode ) {
+			triSoup->generatePlanarAxisUVs( false, m_axis, m_scaleU, m_scaleV );
+		}
+		else {
+			triSoup->generatePlanarFaceUVs( false, m_scaleU, m_scaleV );
+		}
 		return true;
 	}
 };
 
-void TriSoup_AutoUVPlanarFace(){
-	UndoableCommand undo( "trisoupAutoUVPlanarFace" );
-	GlobalSceneGraph().traverse( TriSoupAutoUVPlanarFaceWalker() );
+void TriSoup_AutoUVSelected_Internal( bool axisMode, int axis, float scaleU, float scaleV ){
+	UndoableCommand undo( axisMode ? "trisoupAutoUVPlanarAxis" : "trisoupAutoUVPlanarFace" );
+	GlobalSceneGraph().traverse( TriSoupAutoUVWalker( axisMode, axis, scaleU, scaleV ) );
 }
 
-class TriSoupAutoUVPlanarAxisWalker final : public scene::Graph::Walker
-{
-public:
-	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
-		if ( !path.top().get().visible() ) {
-			return true;
-		}
-
-		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
-		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
-			return true;
-		}
-
-		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
-		if ( triSoup == 0 ) {
-			return true;
-		}
-
-		if ( triSoup->generatePlanarAxisUVs( true, -1, 1.0f, 1.0f ) == 0 ) {
-			return true;
-		}
-		triSoup->undoSave();
-		triSoup->generatePlanarAxisUVs( false, -1, 1.0f, 1.0f );
-		return true;
-	}
-};
+void TriSoup_AutoUVPlanarFace(){
+	TriSoup_AutoUVSelected_Internal( false, -1, 1.0f, 1.0f );
+}
 
 void TriSoup_AutoUVPlanarAxis(){
-	UndoableCommand undo( "trisoupAutoUVPlanarAxis" );
-	GlobalSceneGraph().traverse( TriSoupAutoUVPlanarAxisWalker() );
+	TriSoup_AutoUVSelected_Internal( true, -1, 1.0f, 1.0f );
 }
 
 class TriSoupSetShaderWalker final : public scene::Graph::Walker
@@ -1021,6 +1012,10 @@ void TriSoup_ToggleShowTrianglesOverlay(){
 
 ComponentSelectionState TriSoup_remapFaceChildrenSelection( TriSoup& triSoup, const ComponentSelectionState& selection, const TriSoupCreatedFaces& createdFaces ){
 	return TriSoup_remapFaceChildrenSelectionImpl( triSoup, selection, createdFaces );
+}
+
+void TriSoup_AutoUVSelected( bool axisMode, int axis, float scaleU, float scaleV ){
+	TriSoup_AutoUVSelected_Internal( axisMode, axis, scaleU, scaleV );
 }
 
 void Scene_TriSoupSetShader_Selected( scene::Graph& graph, const char* name ){

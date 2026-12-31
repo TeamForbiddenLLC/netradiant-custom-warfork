@@ -1334,6 +1334,8 @@ private:
 		m_handlers.insert( { McpTools::kSelectTrisoupFaces, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupFaces( args ); } } );
 		m_handlers.insert( { McpTools::kSelectTrisoupEdges, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupEdges( args ); } } );
 		m_handlers.insert( { McpTools::kTrisoupAutoUV, [this]( const QJsonObject& args, CallCtx& ){ return toolTrisoupAutoUV( args ); } } );
+		m_handlers.insert( { McpTools::kSetTrisoupUVs, [this]( const QJsonObject& args, CallCtx& ){ return toolSetTrisoupUVs( args ); } } );
+		m_handlers.insert( { McpTools::kTransformTrisoupUVs, [this]( const QJsonObject& args, CallCtx& ){ return toolTransformTrisoupUVs( args ); } } );
 #endif
 		m_handlers.insert( { "_bridge_info", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeInfo( args ); } } );
 		m_handlers.insert( { "_bridge_trace", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeTrace( args ); } } );
@@ -4346,6 +4348,271 @@ private:
 		if ( data.contains( "__error" ) ){
 			return data["__error"].toObject();
 		}
+		return okReply( data );
+	}
+
+	void trisoupTextureSize( TriSoup& triSoup, std::size_t& width, std::size_t& height ){
+		width = 0;
+		height = 0;
+		IShader* shader = QERApp_Shader_ForName( triSoup.GetShader() );
+		if ( shader != nullptr ){
+			if ( qtexture_t* texture = shader->getTexture() ){
+				width = texture->width;
+				height = texture->height;
+			}
+			shader->DecRef();
+		}
+	}
+
+	QJsonObject toolSetTrisoupUVs( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		const QJsonArray corners = args["corners"].toArray();
+		if ( corners.isEmpty() ){
+			return errReply( "invalid_args", "corners must be a non-empty array of {polygon,corner,u,v}" );
+		}
+		struct CornerEdit {
+			std::size_t polygon;
+			std::size_t corner;
+			Vector2 uv;
+		};
+		QVector<CornerEdit> edits;
+		for ( const QJsonValue& value : corners ){
+			if ( !value.isObject() ){
+				return errReply( "invalid_args", "each corner must be an object" );
+			}
+			const QJsonObject obj = value.toObject();
+			const int polygon = obj["polygon"].toInt( -1 );
+			const int corner = obj["corner"].toInt( -1 );
+			if ( polygon < 0 || static_cast<std::size_t>( polygon ) >= triSoup->polygonCount() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "polygon index %1 out of range (trisoup has %2 polygons)" ).arg( polygon ).arg( triSoup->polygonCount() ) );
+			}
+			const TriSoupFace& face = triSoup->polygon( static_cast<std::size_t>( polygon ) );
+			if ( corner < 0 || static_cast<std::size_t>( corner ) >= face.m_vertices.size() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "corner index %1 out of range for polygon %2 (%3 corners)" ).arg( corner ).arg( polygon ).arg( face.m_vertices.size() ) );
+			}
+			Vector2 uv;
+			if ( !uvVec2FromJson( QJsonArray{ obj["u"], obj["v"] }, uv ) ){
+				return errReply( "invalid_args", QStringLiteral( "invalid u/v for polygon %1 corner %2" ).arg( polygon ).arg( corner ) );
+			}
+			edits.push_back( { static_cast<std::size_t>( polygon ), static_cast<std::size_t>( corner ), uv } );
+		}
+		QJsonObject data = withUndo( McpTools::kSetTrisoupUVs, [&]() -> QJsonObject {
+			// Build new UV arrays per touched polygon; untextured faces start
+			// from zero for the corners not listed.
+			std::map<std::size_t, std::vector<Vector2>> updated;
+			for ( const CornerEdit& edit : edits ){
+				const TriSoupFace& face = triSoup->polygon( edit.polygon );
+				auto found = updated.find( edit.polygon );
+				if ( found == updated.end() ){
+					std::vector<Vector2> uvs = face.hasUVs() ? face.m_uvs : std::vector<Vector2>( face.m_vertices.size(), Vector2( 0.0f, 0.0f ) );
+					found = updated.emplace( edit.polygon, std::move( uvs ) ).first;
+				}
+				found->second[edit.corner] = edit.uv;
+			}
+			std::vector<std::size_t> changed;
+			for ( const auto& entry : updated ){
+				const TriSoupFace& face = triSoup->polygon( entry.first );
+				bool differs = !face.hasUVs();
+				if ( !differs ){
+					for ( std::size_t i = 0; i < entry.second.size(); ++i ){
+						if ( std::fabs( entry.second[i].x() - face.m_uvs[i].x() ) > 1e-6f ||
+						     std::fabs( entry.second[i].y() - face.m_uvs[i].y() ) > 1e-6f ){
+							differs = true;
+							break;
+						}
+					}
+				}
+				if ( differs ){
+					changed.push_back( entry.first );
+				}
+			}
+			if ( !changed.empty() ){
+				triSoup->undoSave();
+				for ( const std::size_t polygon : changed ){
+					triSoup->setPolygonUVs( polygon, updated[polygon] );
+				}
+				triSoup->refreshUVData();
+				TriSoup_textureChanged();
+				SceneChangeNotify();
+			}
+			QJsonObject out;
+			out["handle"] = registerHandle( *instance );
+			out["corners_set"] = static_cast<double>( edits.size() );
+			out["faces_changed"] = static_cast<double>( changed.size() );
+			return out;
+		} );
+		return okReply( data );
+	}
+
+	QJsonObject toolTransformTrisoupUVs( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		// Selected corner groups keyed by polygon; empty means whole-trisoup.
+		std::map<std::size_t, std::set<std::size_t>> selectedCorners;
+		bool explicitSelection = false;
+		if ( args.contains( "corners" ) ){
+			explicitSelection = true;
+			const QJsonArray corners = args["corners"].toArray();
+			if ( corners.isEmpty() ){
+				return errReply( "invalid_args", "corners must be a non-empty array of {polygon,corner}" );
+			}
+			for ( const QJsonValue& value : corners ){
+				if ( !value.isObject() ){
+					return errReply( "invalid_args", "each corner must be an object with polygon and corner" );
+				}
+				const QJsonObject obj = value.toObject();
+				const int polygon = obj["polygon"].toInt( -1 );
+				const int corner = obj["corner"].toInt( -1 );
+				if ( polygon < 0 || static_cast<std::size_t>( polygon ) >= triSoup->polygonCount() ){
+					return errReply( "invalid_args",
+						QStringLiteral( "polygon index %1 out of range (trisoup has %2 polygons)" ).arg( polygon ).arg( triSoup->polygonCount() ) );
+				}
+				const TriSoupFace& face = triSoup->polygon( static_cast<std::size_t>( polygon ) );
+				if ( corner < 0 || static_cast<std::size_t>( corner ) >= face.m_vertices.size() ){
+					return errReply( "invalid_args",
+						QStringLiteral( "corner index %1 out of range for polygon %2 (%3 corners)" ).arg( corner ).arg( polygon ).arg( face.m_vertices.size() ) );
+				}
+				if ( !face.hasUVs() ){
+					return errReply( "precondition",
+						QStringLiteral( "polygon %1 has no UVs (run trisoup_auto_uv or set_trisoup_uvs first)" ).arg( polygon ) );
+				}
+				selectedCorners[static_cast<std::size_t>( polygon )].insert( static_cast<std::size_t>( corner ) );
+			}
+		} else if ( args.contains( "vertex_id" ) ){
+			explicitSelection = true;
+			const double vertexValue = args["vertex_id"].toDouble( -1.0 );
+			if ( !finiteNumber( vertexValue ) || vertexValue < 0.0 || vertexValue > 4294967295.0 ){
+				return errReply( "invalid_args", "vertex_id must be a trisoup vertex id (see get_trisoup)" );
+			}
+			const TriSoupId vertexId = static_cast<TriSoupId>( vertexValue );
+			bool foundId = false;
+			for ( std::size_t fi = 0; fi < triSoup->polygonCount(); ++fi ){
+				const TriSoupFace& face = triSoup->polygon( fi );
+				if ( !face.hasUVs() ){
+					continue;
+				}
+				for ( std::size_t ci = 0; ci < face.m_vertices.size(); ++ci ){
+					if ( face.m_vertices[ci] == vertexId ){
+						selectedCorners[fi].insert( ci );
+						foundId = true;
+					}
+				}
+			}
+			if ( !foundId ){
+				return errReply( "not_found", QStringLiteral( "no displayed UV corner uses vertex id %1" ).arg( vertexValue ) );
+			}
+		} else if ( args.contains( "polygon" ) ){
+			explicitSelection = true;
+			const int polygon = args["polygon"].toInt( -1 );
+			if ( polygon < 0 || static_cast<std::size_t>( polygon ) >= triSoup->polygonCount() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "polygon index %1 out of range (trisoup has %2 polygons)" ).arg( polygon ).arg( triSoup->polygonCount() ) );
+			}
+			const TriSoupFace& face = triSoup->polygon( static_cast<std::size_t>( polygon ) );
+			if ( !face.hasUVs() ){
+				return errReply( "precondition",
+					QStringLiteral( "polygon %1 has no UVs (run trisoup_auto_uv or set_trisoup_uvs first)" ).arg( polygon ) );
+			}
+			for ( std::size_t ci = 0; ci < face.m_vertices.size(); ++ci ){
+				selectedCorners[static_cast<std::size_t>( polygon )].insert( ci );
+			}
+		} else {
+			for ( std::size_t fi = 0; fi < triSoup->polygonCount(); ++fi ){
+				const TriSoupFace& face = triSoup->polygon( fi );
+				if ( !face.hasUVs() ){
+					continue;
+				}
+				for ( std::size_t ci = 0; ci < face.m_vertices.size(); ++ci ){
+					selectedCorners[fi].insert( ci );
+				}
+			}
+		}
+		(void)explicitSelection;
+		if ( selectedCorners.empty() ){
+			return errReply( "precondition", "trisoup has no UVs (run trisoup_auto_uv or set_trisoup_uvs first)" );
+		}
+		// Default pivot: bounds center of the affected corners.
+		float minU = FLT_MAX, minV = FLT_MAX, maxU = -FLT_MAX, maxV = -FLT_MAX;
+		for ( const auto& entry : selectedCorners ){
+			const TriSoupFace& face = triSoup->polygon( entry.first );
+			for ( const std::size_t corner : entry.second ){
+				const Vector2& uv = face.m_uvs[corner];
+				minU = std::min( minU, uv.x() );
+				minV = std::min( minV, uv.y() );
+				maxU = std::max( maxU, uv.x() );
+				maxV = std::max( maxV, uv.y() );
+			}
+		}
+		const Vector2 defaultPivot( ( minU + maxU ) * 0.5f, ( minV + maxV ) * 0.5f );
+		std::size_t texW = 0, texH = 0;
+		trisoupTextureSize( *triSoup, texW, texH );
+		Matrix4 transform;
+		QString error;
+		if ( !buildUvTransformMatrix( args, defaultPivot, texW, texH, transform, error ) ){
+			return errReply( "invalid_args", error );
+		}
+		QJsonObject data = withUndo( McpTools::kTransformTrisoupUVs, [&]() -> QJsonObject {
+			std::map<std::size_t, std::vector<Vector2>> updated;
+			std::size_t cornersTransformed = 0;
+			for ( const auto& entry : selectedCorners ){
+				const TriSoupFace& face = triSoup->polygon( entry.first );
+				std::vector<Vector2> uvs = face.m_uvs;
+				bool differs = false;
+				for ( const std::size_t corner : entry.second ){
+					const Vector3 transformed = matrix4_transformed_point(
+						transform, Vector3( uvs[corner].x(), uvs[corner].y(), 0.0f ) );
+					const Vector2 next( transformed.x(), transformed.y() );
+					if ( std::fabs( next.x() - uvs[corner].x() ) > 1e-6f ||
+					     std::fabs( next.y() - uvs[corner].y() ) > 1e-6f ){
+						differs = true;
+					}
+					uvs[corner] = next;
+					++cornersTransformed;
+				}
+				if ( differs ){
+					updated[entry.first] = std::move( uvs );
+				}
+			}
+			if ( !updated.empty() ){
+				triSoup->undoSave();
+				for ( const auto& entry : updated ){
+					triSoup->setPolygonUVs( entry.first, entry.second );
+				}
+				triSoup->refreshUVData();
+				TriSoup_textureChanged();
+				SceneChangeNotify();
+			}
+			QJsonObject out;
+			out["handle"] = registerHandle( *instance );
+			out["corners_transformed"] = static_cast<double>( cornersTransformed );
+			out["faces_changed"] = static_cast<double>( updated.size() );
+			return out;
+		} );
 		return okReply( data );
 	}
 

@@ -357,6 +357,14 @@ inline constexpr ToolDef kTools[] = {
 	  "Generate automatic UVs for the selected trisoup primitive(s), or the given handle/path. mode planar_face = face-aligned planar projection (default); planar_axis = world-axis projection with axis auto/dominant or x/y/z. scale = scalar or [u,v] multiplier over the default texture scale. Undoable; returns trisoups_updated and faces_updated. Trisoup branch only.",
 	  R"({"type":"object","properties":{"handle":{"type":"string"},"mode":{"type":"string","enum":["planar_face","planar_axis"]},"axis":{"type":"string","enum":["auto","dominant","x","y","z"]},"scale":{}},"additionalProperties":false})",
 	  false, false, false },
+	{ McpTools::kSetTrisoupUVs, "Set trisoup UV corners",
+	  "Set per-corner UVs (tile units) on a trisoup: corners:[{polygon,corner,u,v}] (indices match get_trisoup polygons and their vertices/uvs order). Faces with changed corners become uv_mode custom; one undo snapshot. Undoable.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"corners":{"type":"array"}},"required":["handle","corners"],"additionalProperties":false})",
+	  false, false, false },
+	{ McpTools::kTransformTrisoupUVs, "Transform trisoup UVs",
+	  "Apply a Surface-Inspector-style UV transform in tile space to a trisoup: translate_uv, scale (number or [su,sv]) and rotate_deg (rigid in texel space) about pivot_uv (default: bounds center of the affected corners). By default transforms the whole trisoup; select corners with corners:[{polygon,corner}], or all corners of a polygon with polygon, or all corners sharing a mesh vertex id across faces with vertex_id (Row/Col units). Affected faces become uv_mode custom. Undoable.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"corners":{"type":"array"},"polygon":{"type":"integer"},"vertex_id":{"type":"integer"},"translate_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scale":{},"rotate_deg":{"type":"number"},"pivot_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["handle"],"additionalProperties":false})",
+	  false, false, false },
 #endif
 };
 
