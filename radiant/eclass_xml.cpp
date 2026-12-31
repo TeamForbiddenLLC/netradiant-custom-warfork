@@ -52,8 +52,8 @@
 /// array           an array of strings - value is a semi-colon-delimited string
 /// integer         an integer value
 /// boolean         an integer - shows as a checkbox - true = non-zero
-/// integer2        two integer values		//not supported
-/// integer3        three integer values	//not supported
+/// integer2        two integer values (edited as plain text)
+/// integer3        three integer values (edited as a float vector3)
 /// real            floating-point value
 /// angle           specialisation of real - Yaw angle
 /// direction       specialisation of real - Yaw angle, -1 = up, -2 = down

@@ -1018,6 +1018,8 @@ public:
 		m_creators.insert( Creators::value_type( "string", &StatelessAttributeCreator<StringAttribute>::create ) );
 		m_creators.insert( Creators::value_type( "array", &StatelessAttributeCreator<StringAttribute>::create ) );
 		m_creators.insert( Creators::value_type( "integer", &StatelessAttributeCreator<StringAttribute>::create ) );
+		m_creators.insert( Creators::value_type( "integer2", &StatelessAttributeCreator<StringAttribute>::create ) );
+		m_creators.insert( Creators::value_type( "integer3", &StatelessAttributeCreator<Vector3Attribute>::create ) );
 		m_creators.insert( Creators::value_type( "boolean", &StatelessAttributeCreator<BooleanAttribute>::create ) );
 		m_creators.insert( Creators::value_type( "real", &StatelessAttributeCreator<StringAttribute>::create ) );
 		m_creators.insert( Creators::value_type( "angle", &StatelessAttributeCreator<AngleAttribute>::create ) );

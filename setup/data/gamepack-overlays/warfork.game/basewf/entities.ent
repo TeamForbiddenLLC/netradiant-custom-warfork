@@ -152,7 +152,7 @@ If you see this, the currently selected brush is not part of an entity.
 <real key="grid_clamp_maxdirect" name="Max Direct Grid Luma">Final direct grid luma ceiling (0 = off).</real>
 <real key="grid_ambientscale" name="Grid Ambient Scale">Map-wide default per-light grid ambient multiplier (default 1).</real>
 <real key="grid_directscale" name="Grid Direct Scale">Map-wide default per-light grid direct multiplier (default 1.75).</real>
-<integer3 key="gridsize" name="Lightgrid Size">Lightgrid cell size X Y Z (legacy default 128 128 256). 0 disables the grid.</integer3>
+<integer3 key="gridsize" name="Lightgrid Size">Lightgrid cell size X Y Z (default 64 64 64). 0 on any axis disables the grid.</integer3>
 <real key="_lightingIntensity" name="LDR Lighting Intensity">Fixed scale for 8-bit lightmap/grid output (profile default 3.0).</real>
 -------- LIGHTMAP KEYS --------
 <real key="samplesize" name="Lightmap Sample Size">Global lightmap sample size in game units (profile default 4).</real>
