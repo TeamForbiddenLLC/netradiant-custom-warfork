@@ -365,6 +365,10 @@ inline constexpr ToolDef kTools[] = {
 	  "Apply a Surface-Inspector-style UV transform in tile space to a trisoup: translate_uv, scale (number or [su,sv]) and rotate_deg (rigid in texel space) about pivot_uv (default: bounds center of the affected corners). By default transforms the whole trisoup; select corners with corners:[{polygon,corner}], or all corners of a polygon with polygon, or all corners sharing a mesh vertex id across faces with vertex_id (Row/Col units). Affected faces become uv_mode custom. Undoable.",
 	  R"({"type":"object","properties":{"handle":{"type":"string"},"corners":{"type":"array"},"polygon":{"type":"integer"},"vertex_id":{"type":"integer"},"translate_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scale":{},"rotate_deg":{"type":"number"},"pivot_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["handle"],"additionalProperties":false})",
 	  false, false, false },
+	{ McpTools::kSetTrisoupFlags, "Set trisoup flags",
+	  "Set the trisoup primitive's map flags (same three integers as brushDef face flags, in-memory only until trisoupDef serialization): content_flags, surface_flags, value. Omitted fields keep their current values. nonsolid is a convenience boolean that sets or clears the SURF_NONSOLID bit (0x4000) in surface_flags (applied after surface_flags if both are given). No-op-safe undoable. Trisoup branch only.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"content_flags":{"type":"integer"},"surface_flags":{"type":"integer"},"value":{"type":"integer"},"nonsolid":{"type":"boolean"}},"required":["handle"],"additionalProperties":false})",
+	  false, false, false },
 #endif
 };
 

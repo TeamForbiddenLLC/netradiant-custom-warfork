@@ -1336,6 +1336,7 @@ private:
 		m_handlers.insert( { McpTools::kTrisoupAutoUV, [this]( const QJsonObject& args, CallCtx& ){ return toolTrisoupAutoUV( args ); } } );
 		m_handlers.insert( { McpTools::kSetTrisoupUVs, [this]( const QJsonObject& args, CallCtx& ){ return toolSetTrisoupUVs( args ); } } );
 		m_handlers.insert( { McpTools::kTransformTrisoupUVs, [this]( const QJsonObject& args, CallCtx& ){ return toolTransformTrisoupUVs( args ); } } );
+		m_handlers.insert( { McpTools::kSetTrisoupFlags, [this]( const QJsonObject& args, CallCtx& ){ return toolSetTrisoupFlags( args ); } } );
 #endif
 		m_handlers.insert( { "_bridge_info", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeInfo( args ); } } );
 		m_handlers.insert( { "_bridge_trace", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeTrace( args ); } } );
@@ -4204,6 +4205,10 @@ private:
 			polygons.append( polygon );
 		}
 		data["shader"] = QString::fromLatin1( triSoup->GetShader() );
+		data["content_flags"] = static_cast<double>( triSoup->ContentFlags() );
+		data["surface_flags"] = static_cast<double>( triSoup->SurfaceFlags() );
+		data["value"] = static_cast<double>( triSoup->Value() );
+		data["nonsolid"] = triSoup->IsNonsolid();
 		data["polygons"] = polygons;
 		data["polygons_truncated"] = static_cast<double>( polygonTotal ) > static_cast<double>( polygons.size() );
 		QJsonArray triangles;
@@ -4611,6 +4616,70 @@ private:
 			out["handle"] = registerHandle( *instance );
 			out["corners_transformed"] = static_cast<double>( cornersTransformed );
 			out["faces_changed"] = static_cast<double>( updated.size() );
+			return out;
+		} );
+		return okReply( data );
+	}
+
+	QJsonObject toolSetTrisoupFlags( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		int contentFlags = triSoup->ContentFlags();
+		int surfaceFlags = triSoup->SurfaceFlags();
+		int value = triSoup->Value();
+		const auto readFlagInt = [&args]( const char* name, int& out ) -> QJsonObject {
+			if ( !args.contains( name ) ){
+				return QJsonObject();
+			}
+			const double raw = args[name].toDouble();
+			if ( !finiteNumber( raw ) || raw < -2147483648.0 || raw > 4294967295.0 || std::floor( raw ) != raw ){
+				return errReply( "invalid_args", QStringLiteral( "%1 must be a 32-bit integer" ).arg( name ) );
+			}
+			// Keep the signed bit pattern for unsigned values >= 2^31 (e.g. CONTENTS_NODROP).
+			out = static_cast<int>( static_cast<qint64>( raw > 2147483647.0 ? raw - 4294967296.0 : raw ) );
+			return QJsonObject();
+		};
+		QJsonObject parseError = readFlagInt( "content_flags", contentFlags );
+		if ( !parseError.isEmpty() ){
+			return parseError;
+		}
+		parseError = readFlagInt( "surface_flags", surfaceFlags );
+		if ( !parseError.isEmpty() ){
+			return parseError;
+		}
+		parseError = readFlagInt( "value", value );
+		if ( !parseError.isEmpty() ){
+			return parseError;
+		}
+		if ( args.contains( "nonsolid" ) ){
+			if ( !args["nonsolid"].isBool() ){
+				return errReply( "invalid_args", "nonsolid must be a boolean" );
+			}
+			if ( args["nonsolid"].toBool() ){
+				surfaceFlags |= c_trisoupSurfaceFlagNonsolid;
+			} else {
+				surfaceFlags &= ~c_trisoupSurfaceFlagNonsolid;
+			}
+		}
+		QJsonObject data = withUndo( McpTools::kSetTrisoupFlags, [&]() -> QJsonObject {
+			triSoup->SetFlags( contentFlags, surfaceFlags, value );
+			QJsonObject out;
+			out["handle"] = registerHandle( *instance );
+			out["content_flags"] = static_cast<double>( triSoup->ContentFlags() );
+			out["surface_flags"] = static_cast<double>( triSoup->SurfaceFlags() );
+			out["value"] = static_cast<double>( triSoup->Value() );
+			out["nonsolid"] = triSoup->IsNonsolid();
 			return out;
 		} );
 		return okReply( data );

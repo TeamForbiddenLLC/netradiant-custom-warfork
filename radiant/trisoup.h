@@ -60,6 +60,11 @@
 
 class TriSoupInstance;
 
+// Surface flag bits shared with the map/compiler flag set; trisoupDef will
+// serialize the same three integers brushDef faces carry (contents, surface,
+// value). In-memory only for now.
+constexpr int c_trisoupSurfaceFlagNonsolid = 0x4000; // SURF_NONSOLID
+
 void TriSoup_addTextureChangedCallback( const SignalHandler& handler );
 void TriSoup_textureChanged();
 
@@ -303,8 +308,12 @@ private:
 			const std::vector<TriSoupTriangle>& triangles,
 			TriSoupId nextId,
 			const std::vector<RenderIndex>& indices,
-			const CopiedString& shader ) :
-			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ), m_shader( shader ){
+			const CopiedString& shader,
+			int contentFlags,
+			int surfaceFlags,
+			int value ) :
+			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ),
+			m_shader( shader ), m_contentFlags( contentFlags ), m_surfaceFlags( surfaceFlags ), m_value( value ){
 		}
 
 		void release() override {
@@ -317,6 +326,9 @@ private:
 		TriSoupId m_nextId;
 		std::vector<RenderIndex> m_indices;
 		CopiedString m_shader;
+		int m_contentFlags;
+		int m_surfaceFlags;
+		int m_value;
 	};
 
 	scene::Node* m_node;
@@ -352,6 +364,12 @@ private:
 	RenderableTriSoup m_renderableTextured;
 	CopiedString m_shader;
 	Shader* m_state;
+	// Same three integers as brushDef face flags (contents, surface, value).
+	// Currently only surface flags are used (NONSOLID); trisoupDef will persist
+	// all three once native trisoup serialization lands.
+	int m_contentFlags = 0;
+	int m_surfaceFlags = 0;
+	int m_value = 0;
 
 	void captureShader(){
 		m_state = GlobalShaderCache().capture( m_shader.c_str() );
@@ -424,7 +442,10 @@ public:
 		m_renderable( m_renderFlatVertices ),
 		m_renderableTextured( m_renderTexturedVertices ),
 		m_shader( other.m_shader ),
-		m_state( 0 ){
+		m_state( 0 ),
+		m_contentFlags( other.m_contentFlags ),
+		m_surfaceFlags( other.m_surfaceFlags ),
+		m_value( other.m_value ){
 		captureShader();
 		rebuildEdges();
 		revertTransform();
@@ -618,6 +639,32 @@ public:
 	const char* GetShader() const {
 		return m_shader.c_str();
 	}
+	int ContentFlags() const {
+		return m_contentFlags;
+	}
+	int SurfaceFlags() const {
+		return m_surfaceFlags;
+	}
+	int Value() const {
+		return m_value;
+	}
+	bool IsNonsolid() const {
+		return ( m_surfaceFlags & c_trisoupSurfaceFlagNonsolid ) != 0;
+	}
+	// Sets the primitive's map flags (content, surface, value). No-op when
+	// unchanged so callers do not create empty undo entries; undoable and
+	// in-memory only until trisoupDef serialization exists.
+	void SetFlags( int contentFlags, int surfaceFlags, int value ){
+		if ( m_contentFlags == contentFlags && m_surfaceFlags == surfaceFlags && m_value == value ) {
+			return;
+		}
+		undoSave();
+		m_contentFlags = contentFlags;
+		m_surfaceFlags = surfaceFlags;
+		m_value = value;
+		TriSoup_textureChanged();
+		SceneChangeNotify();
+	}
 	void SetShader( const char* name ){
 		ASSERT_NOTNULL( name );
 		if ( shader_equal( m_shader.c_str(), name ) ) {
@@ -804,7 +851,8 @@ public:
 		}
 	}
 	UndoMemento* exportState() const override {
-		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices, m_shader );
+		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices, m_shader,
+			m_contentFlags, m_surfaceFlags, m_value );
 	}
 	void importState( const UndoMemento* state ) override {
 		undoSave();
@@ -817,6 +865,9 @@ public:
 		m_triangles = other.m_triangles;
 		m_nextId = other.m_nextId;
 		m_indices = other.m_indices;
+		m_contentFlags = other.m_contentFlags;
+		m_surfaceFlags = other.m_surfaceFlags;
+		m_value = other.m_value;
 		rebuildVertexLookup();
 		rebuildTriangleLookup();
 		rebuildEdges();
