@@ -77,6 +77,7 @@ enum class TriSoupUVMode : std::uint8_t
 	PlanarFace,
 	PlanarAxis,
 	Atlas,
+	Custom, // manually edited UVs: kept as-is by auto-UV regeneration/texture changes
 };
 
 struct TriSoupRenderVertex
@@ -501,6 +502,24 @@ public:
 	const TriSoupFace& polygon( TriSoupId id ) const {
 		return m_faces[m_faceIndices.at( id )];
 	}
+	// Manual per-surface UV edit: replaces one polygon's corner UVs and marks the
+	// face as manually edited (Custom) so auto-UV regeneration/texture changes
+	// leave it alone. Caller refreshes with refreshUVData()/undoSave().
+	bool setPolygonUVs( std::size_t index, const std::vector<Vector2>& uvs ){
+		if ( index >= m_faces.size() ) {
+			return false;
+		}
+		TriSoupFace& face = m_faces[index];
+		if ( uvs.size() != face.m_vertices.size() ) {
+			return false;
+		}
+		face.m_uvs = uvs;
+		face.m_uvMode = TriSoupUVMode::Custom;
+		face.m_uvAxis = 0;
+		face.m_uvScaleU = 1.0f;
+		face.m_uvScaleV = 1.0f;
+		return true;
+	}
 	const std::vector<TriSoupId>& polygonLoop( TriSoupId id ) const {
 		return polygon( id ).m_vertices;
 	}
@@ -803,9 +822,9 @@ public:
 		rebuildEdges();
 		topologyChanged();
 		geometryChanged();
-		if ( shaderChanged ) {
-			TriSoup_textureChanged();
-		}
+		(void)shaderChanged;
+		// Undo/redo can restore UVs as well as the shader; refresh the Surface Inspector.
+		TriSoup_textureChanged();
 	}
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );

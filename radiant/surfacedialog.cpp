@@ -214,6 +214,11 @@ class SurfaceTextureView final : public QOpenGLWidget
 	std::vector<Patch*> m_dragStartPatches;
 	std::vector<std::vector<Vector2>> m_dragStartPatchUVs;
 	std::vector<std::vector<Vector2>> m_dragDisplayPatchUVs;
+	// selected trisoups transformed by the current gesture (per-surface UV translate/
+	// scale/rotate): drag-start per-face corner UV arrays and the display copy
+	std::vector<TriSoup*> m_dragStartTriSoups;
+	std::vector<std::vector<std::vector<Vector2>>> m_dragStartTriSoupUVs;
+	std::vector<std::vector<std::vector<Vector2>>> m_dragDisplayTriSoupUVs;
 
 	bool GetFaceDisplayOffset( const Face& face, Vector2& offset ) const {
 		const auto it = m_faceDisplayStates.find( &face );
@@ -251,6 +256,33 @@ class SurfaceTextureView final : public QOpenGLWidget
 			}
 		}
 		m_dragDisplayPatchUVs = m_dragStartPatchUVs;
+		m_dragStartTriSoups.clear();
+		m_dragStartTriSoupUVs.clear();
+		m_dragDisplayTriSoupUVs.clear();
+		if ( !m_shaderName.empty() ) {
+			Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+				if ( !instance.path().top().get().visible() ) {
+					return;
+				}
+				TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
+				if ( triSoup == nullptr || !shader_equal( triSoup->GetShader(), m_shaderName.c_str() ) ) {
+					return;
+				}
+				if ( std::find( m_dragStartTriSoups.begin(), m_dragStartTriSoups.end(), triSoup ) != m_dragStartTriSoups.end() ) {
+					return;
+				}
+				m_dragStartTriSoups.push_back( triSoup );
+				std::vector<std::vector<Vector2>> faceUVs;
+				faceUVs.reserve( triSoup->polygonCount() );
+				for ( std::size_t i = 0; i != triSoup->polygonCount(); ++i )
+				{
+					const TriSoupFace& face = triSoup->polygon( i );
+					faceUVs.push_back( face.hasUVs() ? face.m_uvs : std::vector<Vector2>() );
+				}
+				m_dragStartTriSoupUVs.push_back( std::move( faceUVs ) );
+			} );
+			m_dragDisplayTriSoupUVs = m_dragStartTriSoupUVs;
+		}
 	}
 
 	QPointF TileToScreen( const Vector2& p ) const {
@@ -400,6 +432,24 @@ class SurfaceTextureView final : public QOpenGLWidget
 		if ( m_shaderName.empty() ) {
 			return false;
 		}
+		if ( m_uvDrag != UVDrag::None && !m_dragStartTriSoups.empty() ) {
+			for ( std::size_t ti = 0; ti != m_dragStartTriSoups.size(); ++ti )
+			{
+				if ( ti >= m_dragDisplayTriSoupUVs.size() ) {
+					continue;
+				}
+				for ( const std::vector<Vector2>& faceUVs : m_dragDisplayTriSoupUVs[ti] )
+				{
+					if ( faceUVs.size() >= 3 ) {
+						polygons.push_back( faceUVs );
+					}
+				}
+			}
+			if ( anchor != nullptr ) {
+				*anchor = m_dragStartTriSoups.front();
+			}
+			return !polygons.empty();
+		}
 		bool shaderConflict = false;
 		Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
 			TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
@@ -527,7 +577,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 		result.y() = snapAxis( startBounds.minV, startBounds.maxV, rawDelta.y(), m_scaleY );
 		return result;
 	}
-	bool GetOverlayBounds( OverlayBounds& bounds, bool includeTriSoup = false ) const {
+	bool GetOverlayBounds( OverlayBounds& bounds, bool includeTriSoup = true ) const {
 		std::vector<std::vector<Vector2>> polygons;
 		std::vector<PatchUVOverlay> patches;
 		std::vector<std::vector<Vector2>> trisoupPolygons;
@@ -725,6 +775,14 @@ class SurfaceTextureView final : public QOpenGLWidget
 		}
 		std::vector<std::vector<Vector2>> polygons;
 		GetSelectedFacePolygons( polygons );
+		std::vector<std::vector<Vector2>> trisoupPolygons;
+		if ( GetSelectedTriSoupPolygons( trisoupPolygons ) ) {
+			for ( auto& polygon : trisoupPolygons ) {
+				if ( polygon.size() >= 3 ) {
+					polygons.push_back( std::move( polygon ) );
+				}
+			}
+		}
 		std::vector<PatchUVOverlay> patches;
 		if ( GetSelectedPatchUVs( patches ) ) {
 			for ( const PatchUVOverlay& patch : patches ) {
@@ -777,7 +835,7 @@ class SurfaceTextureView final : public QOpenGLWidget
 	// given, so pass P^-1 * T^-1 * P for each face (P maps world space to tile space).
 	void ApplyUVTransform( const Matrix4& tileTransform ){
 		if ( m_scaleX <= 0.0f || m_scaleY <= 0.0f
-		     || ( g_SelectedFaceInstances.empty() && m_dragStartPatches.empty() ) ) {
+		     || ( g_SelectedFaceInstances.empty() && m_dragStartPatches.empty() && m_dragStartTriSoups.empty() ) ) {
 			return;
 		}
 		m_uvDragIdentity = matrix4_equal_epsilon( tileTransform, g_matrix4_identity, 1e-5f );
@@ -799,6 +857,17 @@ class SurfaceTextureView final : public QOpenGLWidget
 				for ( Vector2& p : uvs ) {
 					const Vector3 transformed = matrix4_transformed_point( tileTransform, Vector3( p.x(), p.y(), 0.0f ) );
 					p = Vector2( transformed.x(), transformed.y() );
+				}
+			}
+			// per-surface trisoup UV transform: same continuous display copy; the
+			// committed face UVs are written in FinishUVDrag (like whole-patch)
+			m_dragDisplayTriSoupUVs = m_dragStartTriSoupUVs;
+			for ( auto& faceUVs : m_dragDisplayTriSoupUVs ) {
+				for ( auto& uvs : faceUVs ) {
+					for ( Vector2& p : uvs ) {
+						const Vector3 transformed = matrix4_transformed_point( tileTransform, Vector3( p.x(), p.y(), 0.0f ) );
+						p = Vector2( transformed.x(), transformed.y() );
+					}
 				}
 			}
 		}
@@ -933,6 +1002,47 @@ class SurfaceTextureView final : public QOpenGLWidget
 					patch->freezeTransform();
 				}
 			}
+			// per-surface trisoup UV transforms: commit the display copy into the face
+			// corner UVs (marked Custom), one undo snapshot per touched trisoup
+			for ( std::size_t ti = 0; ti != m_dragStartTriSoups.size(); ++ti )
+			{
+				TriSoup* triSoup = m_dragStartTriSoups[ti];
+				if ( triSoup == nullptr || identity ) {
+					continue;
+				}
+				if ( ti >= m_dragStartTriSoupUVs.size() || ti >= m_dragDisplayTriSoupUVs.size() ) {
+					continue;
+				}
+				const auto& start = m_dragStartTriSoupUVs[ti];
+				const auto& display = m_dragDisplayTriSoupUVs[ti];
+				if ( display.size() != start.size() || display.size() != triSoup->polygonCount() ) {
+					continue;
+				}
+				bool any = false;
+				for ( std::size_t fi = 0; fi != display.size(); ++fi )
+				{
+					if ( !start[fi].empty() && display[fi].size() == start[fi].size() ) {
+						any = true;
+						break;
+					}
+				}
+				if ( !any ) {
+					continue;
+				}
+				triSoup->undoSave();
+				bool changed = false;
+				for ( std::size_t fi = 0; fi != display.size(); ++fi )
+				{
+					if ( !start[fi].empty() && display[fi].size() == start[fi].size() ) {
+						if ( triSoup->setPolygonUVs( fi, display[fi] ) ) {
+							changed = true;
+						}
+					}
+				}
+				if ( changed ) {
+					triSoup->refreshUVData();
+				}
+			}
 			if ( !identity && m_dragDisplayPolygons.size() == m_dragStartFaces.size() ) {
 				// remember how many whole tiles the stored (wrapped) UVs differ from the
 				// figure the user sees, so it stays where it was dragged/scaled/rotated
@@ -955,6 +1065,9 @@ class SurfaceTextureView final : public QOpenGLWidget
 			if ( !m_dragStartPatches.empty() ) {
 				Patch_textureChanged();
 			}
+			if ( !m_dragStartTriSoups.empty() ) {
+				TriSoup_textureChanged();
+			}
 			SceneChangeNotify();
 			m_uvUndo.reset();
 			update();
@@ -966,6 +1079,9 @@ class SurfaceTextureView final : public QOpenGLWidget
 		m_dragStartPatches.clear();
 		m_dragStartPatchUVs.clear();
 		m_dragDisplayPatchUVs.clear();
+		m_dragStartTriSoups.clear();
+		m_dragStartTriSoupUVs.clear();
+		m_dragDisplayTriSoupUVs.clear();
 		m_dragPointPatch = -1;
 		m_dragPointIndex = -1;
 		m_dragMovingPoints.clear();
@@ -1083,6 +1199,9 @@ public:
 			m_dragStartPatches.clear();
 			m_dragStartPatchUVs.clear();
 			m_dragDisplayPatchUVs.clear();
+			m_dragStartTriSoups.clear();
+			m_dragStartTriSoupUVs.clear();
+			m_dragDisplayTriSoupUVs.clear();
 			m_dragPointPatch = -1;
 			m_dragPointIndex = -1;
 			m_dragMovingPoints.clear();
@@ -1168,8 +1287,7 @@ protected:
 		const bool hasFaceOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
 		const bool hasPatchOverlay = textureNumber != 0 && GetSelectedPatchUVs( overlayPatches );
 		const bool hasTriSoupOverlay = textureNumber != 0 && GetSelectedTriSoupPolygons( overlayTriSoup, &triSoupAnchor );
-		const bool hasEditableOverlay = hasFaceOverlay || hasPatchOverlay;
-		const bool hasOverlay = hasEditableOverlay || hasTriSoupOverlay;
+		const bool hasOverlay = hasFaceOverlay || hasPatchOverlay || hasTriSoupOverlay;
 		PrunePointSelection( overlayPatches );
 		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
 			// on a new surface, place the transformation origin at the true center of the
@@ -1408,10 +1526,10 @@ protected:
 					}
 				}
 
-				// Read-only trisoup UV figure: stored per-corner UVs of the selected
+				// Per-surface trisoup UV figure: stored per-corner UVs of the selected
 				// trisoup faces (all faces, or selected face components). Drawn in a
-				// cool colour to distinguish the read-only overlay from the editable
-				// brush-face figure; no handles or drag gestures are offered.
+				// cool colour to distinguish it from the brush-face figure; the yellow
+				// handles below transform the whole surface (UV shell) as one.
 				if ( !overlayTriSoup.empty() ) {
 					gl().glColor4f( 0.3f, 0.8f, 1.0f, 0.14f );
 					for ( const auto& polygon : overlayTriSoup ) {
@@ -1434,10 +1552,10 @@ protected:
 
 				// UV shape handles (screen-space sized): four edge squares for scaling
 				// in U or V about the origin, and a rotation knob above the top edge.
-				// Handles apply to the editable figure (brush faces and patches);
-				// a read-only trisoup-only overlay has no handles.
+				// Handles transform the whole selected figure: brush faces, whole
+				// patches and whole trisoup surfaces alike.
 				OverlayBounds bounds;
-				if ( hasEditableOverlay && ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
+				if ( hasOverlay && ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds, hasTriSoupOverlay ? &overlayTriSoup : nullptr ) ) {
 					const float s = static_cast<float>( m_scale );
 					const auto drawQuad = [&]( const QPointF& center, float half ){
 						const float x = static_cast<float>( center.x() );

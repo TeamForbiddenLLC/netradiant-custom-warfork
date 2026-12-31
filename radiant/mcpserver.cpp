@@ -4190,6 +4190,7 @@ private:
 			case TriSoupUVMode::PlanarFace: uvMode = "planar_face"; break;
 			case TriSoupUVMode::PlanarAxis: uvMode = "planar_axis"; break;
 			case TriSoupUVMode::Atlas: uvMode = "atlas"; break;
+			case TriSoupUVMode::Custom: uvMode = "custom"; break;
 			default: break;
 			}
 			polygon["uv_mode"] = uvMode;
