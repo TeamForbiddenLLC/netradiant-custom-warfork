@@ -117,33 +117,34 @@ bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionL
 	return true;
 }
 
-// Rotates a convex loop so the fan tessellator's fixed apex (loop[0]) does not
-// produce a degenerate triangle next to a collinear T-junction vertex. Returns
-// false when no corner gives a valid fan.
+// Rotates a convex loop so the fan tessellator's fixed apex (loop[0]) emits no
+// degenerate (zero-area) triangle next to a collinear T-junction vertex. Tests
+// the actual fan triangles: a real corner touching a subdivided edge is a bad
+// apex, while a single T-junction vertex between two corners is a good one.
+// Returns false when no corner gives a valid fan.
 template<typename PositionLookup>
 bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, PositionLookup&& position ){
 	const std::size_t count = loop.size();
 	if ( count < 3 ) {
 		return false;
 	}
-	std::vector<bool> badApex( count, false );
-	for ( std::size_t i = 0; i != count; ++i )
-	{
-		const std::size_t previous = ( i + count - 1 ) % count;
-		const std::size_t next = ( i + 1 ) % count;
-		const Vector3 incoming = vector3_subtracted( position( loop[i] ), position( loop[previous] ) );
-		const Vector3 outgoing = vector3_subtracted( position( loop[next] ), position( loop[i] ) );
-		const Vector3 cross = vector3_cross( incoming, outgoing );
-		if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
-			continue;
-		}
-		badApex[i] = true;
-		badApex[previous] = true;
-		badApex[next] = true;
-	}
 	for ( std::size_t offset = 0; offset != count; ++offset )
 	{
-		if ( !badApex[offset] ) {
+		const Vector3& apex = position( loop[offset] );
+		bool valid = true;
+		for ( std::size_t i = 1; i + 1 < count; ++i )
+		{
+			const Vector3& first = position( loop[( offset + i ) % count] );
+			const Vector3& second = position( loop[( offset + i + 1 ) % count] );
+			const Vector3 incoming = vector3_subtracted( first, apex );
+			const Vector3 outgoing = vector3_subtracted( second, apex );
+			const Vector3 cross = vector3_cross( incoming, outgoing );
+			if ( vector3_length_squared( cross ) <= 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+				valid = false;
+				break;
+			}
+		}
+		if ( valid ) {
 			if ( offset != 0 ) {
 				std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
 			}
@@ -755,11 +756,20 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
 
 	std::map<std::uint64_t, TriSoupId> midpointIds;
+	std::map<TriSoupId, Vector3> newVertexPositions;
 	auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
 		return m_vertices[m_vertexIndices.at( id )].m_position;
 	};
-	auto midpointFor = [this, &midpointIds]( TriSoupId first, TriSoupId second ) -> TriSoupId {
-		return createEdgePoint( first, second, 0.5, midpointIds );
+	auto midpointFor = [this, &midpointIds, &newVertexPositions]( TriSoupId first, TriSoupId second ) -> TriSoupId {
+		const TriSoupId id = createEdgePoint( first, second, 0.5, midpointIds );
+		if ( newVertexPositions.find( id ) == newVertexPositions.end() ) {
+			newVertexPositions.emplace( id, m_vertices.back().m_position );
+		}
+		return id;
+	};
+	auto plannedPosition = [&]( TriSoupId id ) -> const Vector3& {
+		const auto found = newVertexPositions.find( id );
+		return found != newVertexPositions.end() ? found->second : vertexPosition( id );
 	};
 
 	std::vector<Plan> plans;
@@ -831,7 +841,9 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			vector3_add( center, vertexPosition( id ) );
 		}
 		plan.m_center = m_nextId++;
-		m_vertices.emplace_back( plan.m_center, vector3_scaled( center, 1.0 / static_cast<double>( corners ) ) );
+		const Vector3 centerPosition = vector3_scaled( center, 1.0 / static_cast<double>( corners ) );
+		m_vertices.emplace_back( plan.m_center, centerPosition );
+		newVertexPositions.emplace( plan.m_center, centerPosition );
 
 		plan.m_children.resize( corners );
 		for ( std::size_t child = 0; child != corners; ++child )
@@ -852,13 +864,73 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		plansById.emplace( plan.m_id, &plan );
 	}
 
+	// Insert the new edge midpoints into unselected faces that share a subdivided
+	// edge. Without this they would keep the original long edge and leave a
+	// T-junction; inserting the collinear vertex keeps the mesh watertight and
+	// the neighbour stays a convex polygon.
+	std::map<TriSoupId, std::vector<TriSoupId>> neighbourLoops;
+	std::map<TriSoupId, bool> neighbourReversed;
+	if ( !midpointIds.empty() )
+	{
+		for ( const TriSoupFace& face : m_faces )
+		{
+			if ( plansById.find( face.m_id ) != plansById.end() ) {
+				continue;
+			}
+			const std::size_t count = face.m_vertices.size();
+			if ( count < 3 ) {
+				continue;
+			}
+			std::vector<TriSoupId> augmented;
+			augmented.reserve( count + 1 );
+			bool changed = false;
+			for ( std::size_t corner = 0; corner != count; ++corner )
+			{
+				const TriSoupId first = face.m_vertices[corner];
+				const TriSoupId second = face.m_vertices[( corner + 1 ) % count];
+				augmented.push_back( first );
+				const auto found = midpointIds.find( TriSoup_edgeKey( first, second ) );
+				if ( found != midpointIds.end() ) {
+					augmented.push_back( found->second );
+					changed = true;
+				}
+			}
+			if ( !changed ) {
+				continue;
+			}
+			if ( augmented.size() < 3 || TriSoup_hasRepeatedVertices( augmented ) ) {
+				continue;
+			}
+			if ( !TriSoup_rotateToFanApex( augmented, plannedPosition ) ) {
+				continue;
+			}
+			const Vector3 normal = TriSoup_loopNormal( augmented, plannedPosition );
+			if ( vector3_length_squared( normal ) < 1e-12 ) {
+				continue;
+			}
+			const Vector3 referenceNormal = renderedFaceNormal( face.m_id );
+			const auto trianglesFound = m_faceTriangles.find( face.m_id );
+			const bool fallback = trianglesFound != m_faceTriangles.end() && !trianglesFound->second.empty()
+			                   && m_triangles[trianglesFound->second.front()].m_reversed;
+			neighbourReversed.emplace( face.m_id, TriSoup_reversedForRenderedNormal( normal, referenceNormal, fallback ) );
+			neighbourLoops.emplace( face.m_id, std::move( augmented ) );
+		}
+	}
+
 	std::vector<TriSoupFace> faces;
 	faces.reserve( m_faces.size() + plans.size() * 3 );
 	for ( auto& face : m_faces )
 	{
 		const auto planFound = plansById.find( face.m_id );
 		if ( planFound == plansById.end() ) {
-			faces.push_back( std::move( face ) );
+			const auto rewrites = neighbourLoops.find( face.m_id );
+			if ( rewrites != neighbourLoops.end() ) {
+				faces.emplace_back( face.m_id, rewrites->second, face.m_diagonal );
+			}
+			else
+			{
+				faces.push_back( std::move( face ) );
+			}
 			continue;
 		}
 
@@ -885,6 +957,10 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		{
 			childReversed.emplace( child, plan.m_reversed );
 		}
+	}
+	for ( const auto& entry : neighbourReversed )
+	{
+		childReversed.emplace( entry.first, entry.second );
 	}
 
 	tessellatePreservingWinding( oldReversedByFace, childReversed );
