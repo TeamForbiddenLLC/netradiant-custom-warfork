@@ -1331,6 +1331,8 @@ private:
 #if MCP_HAS_TRISOUP
 		m_handlers.insert( { McpTools::kGetTrisoup, [this]( const QJsonObject& args, CallCtx& ){ return toolGetTrisoup( args ); } } );
 		m_handlers.insert( { McpTools::kSelectTrisoupVertices, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupVertices( args ); } } );
+		m_handlers.insert( { McpTools::kSelectTrisoupFaces, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupFaces( args ); } } );
+		m_handlers.insert( { McpTools::kSelectTrisoupEdges, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupEdges( args ); } } );
 #endif
 		m_handlers.insert( { "_bridge_info", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeInfo( args ); } } );
 		m_handlers.insert( { "_bridge_trace", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeTrace( args ); } } );
@@ -4131,6 +4133,7 @@ private:
 		for ( std::size_t i = 0; i != polygonTotal && static_cast<int>( i ) < limit; ++i ){
 			const TriSoupFace& face = triSoup->polygon( i );
 			QJsonObject polygon;
+			polygon["index"] = static_cast<double>( i );
 			polygon["id"] = static_cast<double>( face.m_id );
 			QJsonArray loop;
 			for ( const TriSoupId id : face.m_vertices ){
@@ -4158,6 +4161,104 @@ private:
 		}
 		data["triangles"] = triangles;
 		data["triangles_truncated"] = static_cast<double>( triangleTotal ) > static_cast<double>( triangles.size() );
+		QJsonArray edges;
+		const std::size_t edgeTotal = triSoup->edgeCount();
+		for ( std::size_t i = 0; i != edgeTotal && static_cast<int>( i ) < limit; ++i ){
+			const TriSoupEdge& edge = triSoup->edge( i );
+			QJsonObject entry;
+			entry["index"] = static_cast<double>( i );
+			entry["first"] = static_cast<double>( edge.m_first );
+			entry["second"] = static_cast<double>( edge.m_second );
+			entry["tessellation_only"] = edge.m_tessellationOnly;
+			edges.append( entry );
+		}
+		data["edges"] = edges;
+		data["edges_truncated"] = static_cast<double>( edgeTotal ) > static_cast<double>( edges.size() );
+		return okReply( data );
+	}
+
+	QJsonObject toolSelectTrisoupFaces( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		SelectionSystem& sel = GlobalSelectionSystem();
+		if ( !args["add"].toBool( false ) ){
+			sel.setSelectedAll( false );
+			sel.setSelectedAllComponents( false );
+		}
+		Instance_setSelected( *instance, true );
+		sel.SetMode( SelectionSystem::eComponent );
+		sel.SetComponentMode( SelectionSystem::eFace );
+		ComponentSelectionState state;
+		if ( args["add"].toBool( false ) ){
+			state = triSoupInstance->exportComponentSelection();
+		}
+		for ( const QJsonValue& value : args["indices"].toArray() ){
+			const int index = value.toInt( -1 );
+			if ( index < 0 || static_cast<std::size_t>( index ) >= triSoup->polygonCount() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "polygon index %1 out of range (trisoup has %2 polygons)" ).arg( index ).arg( triSoup->polygonCount() ) );
+			}
+			state.m_faces.push_back( TriSoup_faceKey( triSoup->polygon( static_cast<std::size_t>( index ) ).m_id, c_trisoupPolygonFace ) );
+		}
+		triSoupInstance->importComponentSelection( state );
+		SceneChangeNotify();
+		QJsonObject data;
+		data["handle"] = registerHandle( *instance );
+		data["selected_faces"] = static_cast<double>( triSoupInstance->selectedFaceIds().size() );
+		return okReply( data );
+	}
+
+	QJsonObject toolSelectTrisoupEdges( const QJsonObject& args ){
+		QJsonObject errorReply;
+		scene::Instance* instance = resolveTarget( args, errorReply );
+		if ( instance == nullptr ){
+			return errorReply;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+		if ( triSoupInstance == nullptr ){
+			return errReply( "precondition", "handle does not refer to a trisoup" );
+		}
+		TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+		if ( triSoup == nullptr ){
+			return errReply( "internal", "trisoup instance has no mesh" );
+		}
+		SelectionSystem& sel = GlobalSelectionSystem();
+		if ( !args["add"].toBool( false ) ){
+			sel.setSelectedAll( false );
+			sel.setSelectedAllComponents( false );
+		}
+		Instance_setSelected( *instance, true );
+		sel.SetMode( SelectionSystem::eComponent );
+		sel.SetComponentMode( SelectionSystem::eEdge );
+		ComponentSelectionState state;
+		if ( args["add"].toBool( false ) ){
+			state = triSoupInstance->exportComponentSelection();
+		}
+		for ( const QJsonValue& value : args["indices"].toArray() ){
+			const int index = value.toInt( -1 );
+			if ( index < 0 || static_cast<std::size_t>( index ) >= triSoup->edgeCount() ){
+				return errReply( "invalid_args",
+					QStringLiteral( "edge index %1 out of range (trisoup has %2 edges)" ).arg( index ).arg( triSoup->edgeCount() ) );
+			}
+			const TriSoupEdge& edge = triSoup->edge( static_cast<std::size_t>( index ) );
+			state.m_edges.push_back( TriSoup_edgeKey( edge.m_first, edge.m_second ) );
+		}
+		triSoupInstance->importComponentSelection( state );
+		SceneChangeNotify();
+		QJsonObject data;
+		data["handle"] = registerHandle( *instance );
+		data["selected_edges"] = static_cast<double>( triSoupInstance->selectedEdgeKeys().size() );
 		return okReply( data );
 	}
 

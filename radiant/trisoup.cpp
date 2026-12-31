@@ -90,32 +90,6 @@ bool TriSoup_reversedForRenderedNormal( const Vector3& rawNormal, const Vector3&
 }
 
 template<typename PositionLookup>
-std::size_t TriSoup_effectiveCornerCount( const std::vector<TriSoupId>& loop, PositionLookup&& position ){
-	const std::size_t count = loop.size();
-	if ( count < 3 ) {
-		return count;
-	}
-	std::size_t corners = 0;
-	for ( std::size_t i = 0; i != count; ++i )
-	{
-		const Vector3& p0 = position( loop[( i + count - 1 ) % count] );
-		const Vector3& p1 = position( loop[i] );
-		const Vector3& p2 = position( loop[( i + 1 ) % count] );
-		const Vector3 incoming = vector3_subtracted( p1, p0 );
-		const Vector3 outgoing = vector3_subtracted( p2, p1 );
-		const Vector3 cross = vector3_cross( incoming, outgoing );
-		// Collinear T-junction points are inserted into neighbouring faces when
-		// an adjacent face is cut. They must be kept in the loop so the shared
-		// edge stays watertight, but they are not real corners and must not
-		// count against the triangle/quad limit.
-		if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
-			++corners;
-		}
-	}
-	return corners;
-}
-
-template<typename PositionLookup>
 bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionLookup&& position, const Vector3& normal ){
 	int sign = 0;
 	for ( std::size_t i = 0; i != loop.size(); ++i )
@@ -140,6 +114,42 @@ bool TriSoup_hasConsistentTurning( const std::vector<TriSoupId>& loop, PositionL
 		}
 	}
 	return true;
+}
+
+// Rotates a convex loop so the fan tessellator's fixed apex (loop[0]) does not
+// produce a degenerate triangle next to a collinear T-junction vertex. Returns
+// false when no corner gives a valid fan.
+template<typename PositionLookup>
+bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, PositionLookup&& position ){
+	const std::size_t count = loop.size();
+	if ( count < 3 ) {
+		return false;
+	}
+	std::vector<bool> badApex( count, false );
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const std::size_t previous = ( i + count - 1 ) % count;
+		const std::size_t next = ( i + 1 ) % count;
+		const Vector3 incoming = vector3_subtracted( position( loop[i] ), position( loop[previous] ) );
+		const Vector3 outgoing = vector3_subtracted( position( loop[next] ), position( loop[i] ) );
+		const Vector3 cross = vector3_cross( incoming, outgoing );
+		if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
+			continue;
+		}
+		badApex[i] = true;
+		badApex[previous] = true;
+		badApex[next] = true;
+	}
+	for ( std::size_t offset = 0; offset != count; ++offset )
+	{
+		if ( !badApex[offset] ) {
+			if ( offset != 0 ) {
+				std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
+			}
+			return true;
+		}
+	}
+	return false;
 }
 
 std::vector<TriSoupId> TriSoup_canonicalLoop( const std::vector<TriSoupId>& loop ){
@@ -724,7 +734,7 @@ std::size_t TriSoup::deleteFaces( const std::set<TriSoupId>& faceIds ){
 	return faceIds.size();
 }
 
-std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces ){
+std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces ){
 	createdFaces.clear();
 	if ( faceIds.empty() ) {
 		return 0;
@@ -733,12 +743,12 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 	struct Plan
 	{
 		TriSoupId m_id;
-		std::array<TriSoupId, 4> m_loop;
-		std::array<TriSoupId, 4> m_midpoints;
+		std::vector<TriSoupId> m_loop;
+		std::vector<TriSoupId> m_midpoints;
 		TriSoupId m_center;
 		std::uint8_t m_diagonal;
 		bool m_reversed;
-		std::array<TriSoupId, 4> m_children;
+		std::vector<TriSoupId> m_children;
 	};
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
@@ -761,7 +771,8 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 		}
 
 		const TriSoupFace& face = m_faces[faceFound->second];
-		if ( face.m_vertices.size() != 4 ) {
+		const std::size_t corners = face.m_vertices.size();
+		if ( corners < 3 ) {
 			continue;
 		}
 
@@ -781,12 +792,25 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 			continue;
 		}
 
+		// Larger convex faces are supported: each becomes one quad per corner
+		// around the centre vertex. Concave n-gons are still refused because the
+		// children would not be planar quads.
+		if ( corners > 4 )
+		{
+			const Vector3 normal = TriSoup_loopNormal( face.m_vertices, vertexPosition );
+			if ( vector3_length_squared( normal ) < 1e-12 ) {
+				continue;
+			}
+			Vector3 normalised = normal;
+			vector3_normalise( normalised );
+			if ( !TriSoup_hasConsistentTurning( face.m_vertices, vertexPosition, normalised ) ) {
+				continue;
+			}
+		}
+
 		Plan plan;
 		plan.m_id = faceId;
-		for ( std::size_t corner = 0; corner != 4; ++corner )
-		{
-			plan.m_loop[corner] = face.m_vertices[corner];
-		}
+		plan.m_loop = face.m_vertices;
 		plan.m_diagonal = face.m_diagonal;
 
 		const auto reversedFound = oldReversedByFace.find( faceId );
@@ -794,12 +818,11 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 		               && !reversedFound->second.empty()
 		               && reversedFound->second.front();
 
-		plan.m_midpoints = {
-			midpointFor( plan.m_loop[0], plan.m_loop[1] ),
-			midpointFor( plan.m_loop[1], plan.m_loop[2] ),
-			midpointFor( plan.m_loop[2], plan.m_loop[3] ),
-			midpointFor( plan.m_loop[3], plan.m_loop[0] ),
-		};
+		plan.m_midpoints.resize( corners );
+		for ( std::size_t corner = 0; corner != corners; ++corner )
+		{
+			plan.m_midpoints[corner] = midpointFor( plan.m_loop[corner], plan.m_loop[( corner + 1 ) % corners] );
+		}
 
 		Vector3 center( 0, 0, 0 );
 		for ( const TriSoupId id : plan.m_loop )
@@ -807,14 +830,15 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 			vector3_add( center, vertexPosition( id ) );
 		}
 		plan.m_center = m_nextId++;
-		m_vertices.emplace_back( plan.m_center, vector3_scaled( center, 0.25 ) );
+		m_vertices.emplace_back( plan.m_center, vector3_scaled( center, 1.0 / static_cast<double>( corners ) ) );
 
-		for ( std::size_t child = 0; child != 4; ++child )
+		plan.m_children.resize( corners );
+		for ( std::size_t child = 0; child != corners; ++child )
 		{
 			plan.m_children[child] = m_nextId++;
 		}
 
-		plans.push_back( plan );
+		plans.push_back( std::move( plan ) );
 	}
 
 	if ( plans.empty() ) {
@@ -838,13 +862,16 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 		}
 
 		const Plan& plan = *planFound->second;
-		const std::array<TriSoupId, 4>& loop = plan.m_loop;
-		const std::array<TriSoupId, 4>& midpoint = plan.m_midpoints;
-		const TriSoupId center = plan.m_center;
-		faces.emplace_back( plan.m_children[0], std::vector<TriSoupId>{ loop[0], midpoint[0], center, midpoint[3] }, plan.m_diagonal );
-		faces.emplace_back( plan.m_children[1], std::vector<TriSoupId>{ loop[1], midpoint[1], center, midpoint[0] }, plan.m_diagonal );
-		faces.emplace_back( plan.m_children[2], std::vector<TriSoupId>{ loop[2], midpoint[2], center, midpoint[1] }, plan.m_diagonal );
-		faces.emplace_back( plan.m_children[3], std::vector<TriSoupId>{ loop[3], midpoint[3], center, midpoint[2] }, plan.m_diagonal );
+		const std::size_t corners = plan.m_loop.size();
+		for ( std::size_t corner = 0; corner != corners; ++corner )
+		{
+			const TriSoupId previousMidpoint = plan.m_midpoints[( corner + corners - 1 ) % corners];
+			faces.emplace_back(
+				plan.m_children[corner],
+				std::vector<TriSoupId>{ plan.m_loop[corner], plan.m_midpoints[corner], plan.m_center, previousMidpoint },
+				plan.m_diagonal
+			);
+		}
 	}
 	m_faces = std::move( faces );
 
@@ -867,7 +894,7 @@ std::size_t TriSoup::subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoup
 
 	for ( const Plan& plan : plans )
 	{
-		createdFaces.emplace( plan.m_id, std::vector<TriSoupId>( plan.m_children.begin(), plan.m_children.end() ) );
+		createdFaces.emplace( plan.m_id, plan.m_children );
 	}
 
 	return plans.size();
@@ -1350,7 +1377,7 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 }
 
 std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
-	if ( edgeKeys.size() < 2 || edgeKeys.size() > 4 ) {
+	if ( edgeKeys.size() < 2 ) {
 		return 0;
 	}
 
@@ -1510,9 +1537,9 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 		std::reverse( loop.begin(), loop.end() );
 	}
 
-	// Only triangles and quads are authored. A four-edge open chain would need a
-	// pentagon and is rejected by design.
-	if ( loop.size() < 3 || loop.size() > 4 ) {
+	// Convex polygons of any corner count: the fan tessellator handles them as
+	// long as the apex is rotated away from collinear T-junction vertices.
+	if ( loop.size() < 3 ) {
 		return 0;
 	}
 
@@ -1525,6 +1552,9 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 	// Convex, non-self-intersecting loops only: the fan tessellator cannot
 	// represent concave or twisted faces.
 	if ( !TriSoup_hasConsistentTurning( loop, vertexPosition, normal ) ) {
+		return 0;
+	}
+	if ( !TriSoup_rotateToFanApex( loop, vertexPosition ) ) {
 		return 0;
 	}
 
@@ -1723,7 +1753,7 @@ std::size_t TriSoup::mergeVertices( const std::set<TriSoupId>& vertexIds ){
 	return vertexIds.size() - 1;
 }
 
-std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun, bool allowPolygonChildren ){
+std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun ){
 	createdFaces.clear();
 	createdEdges.clear();
 	if ( segments.empty() ) {
@@ -1825,9 +1855,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		}
 		const TriSoupFace& face = m_faces[faceFound->second];
 		const auto& loop = face.m_vertices;
-		// Five-or-more-corner loops are accepted as cut sources because
-		// shared-edge T-junction repair can leave a neighbour with a collinear
-		// corner. Result children are still restricted to triangles and quads.
+		// Five-or-more-corner loops are accepted as cut sources because shared-edge
+		// T-junction repair and Clipper trimming can leave convex n-gons; cut
+		// children are validated as convex polygons below.
 		if ( loop.size() < 3 || TriSoup_hasRepeatedVertices( loop ) ) {
 			return 0;
 		}
@@ -2002,26 +2032,8 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			// Rotate the loop so the fan apex is not part of a collinear run
 			// containing an inserted point; a degenerate fan triangle would
 			// otherwise re-add the original edge to the derived edge list.
-			std::set<TriSoupId> badApex;
-			for ( std::size_t corner = 0; corner != augmented.size(); ++corner )
-			{
-				if ( pointPositionById.find( augmented[corner] ) == pointPositionById.end() ) {
-					continue;
-				}
-				badApex.insert( augmented[corner] );
-				badApex.insert( augmented[( corner + augmented.size() - 1 ) % augmented.size()] );
-				badApex.insert( augmented[( corner + 1 ) % augmented.size()] );
-			}
-			if ( !badApex.empty() )
-			{
-				std::size_t apex = 0;
-				while ( apex != augmented.size() && badApex.find( augmented[apex] ) != badApex.end() )
-				{
-					++apex;
-				}
-				if ( apex != augmented.size() && apex != 0 ) {
-					std::rotate( augmented.begin(), augmented.begin() + apex, augmented.end() );
-				}
+			if ( !TriSoup_rotateToFanApex( augmented, plannedPosition ) ) {
+				return 0;
 			}
 
 			// Inserting a collinear point cannot change the face's turning, and a
@@ -2077,46 +2089,16 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			if ( loop.size() < 3 || TriSoup_hasRepeatedVertices( loop ) ) {
 				return 0;
 			}
-			// Children may be pentagons that only exist because a collinear
-			// T-junction vertex was inserted into one of the edges. Measure the
-			// real corner count instead of the vertex count so those cuts stay
-			// usable while genuine n-gons are still refused for path cuts.
-			// Plane trimming allows convex n-gon children: cutting a quad
-			// across two adjacent edges necessarily leaves a pentagon on one
-			// side, and the fan tessellator renders convex polygons anyway.
-			const std::size_t corners = TriSoup_effectiveCornerCount( loop, plannedPosition );
-			if ( corners < 3 || ( !allowPolygonChildren && corners > 4 ) ) {
+			// Children may be pentagons or larger convex polygons, either
+			// genuinely (cutting a quad across adjacent edges) or because a
+			// collinear T-junction vertex was inserted into an edge. The fan
+			// tessellator handles any convex polygon as long as the apex is not
+			// next to a collinear vertex.
+			if ( loop.size() < 3 ) {
 				return 0;
 			}
-
-			// Rotate the loop so the fan apex is not next to a collinear
-			// vertex. Otherwise the fan emits a zero-area triangle that
-			// re-adds the original, longer edge to the derived edge list.
-			std::set<std::size_t> badApex;
-			for ( std::size_t corner = 0; corner != loop.size(); ++corner )
-			{
-				const std::size_t previous = ( corner + loop.size() - 1 ) % loop.size();
-				const std::size_t next = ( corner + 1 ) % loop.size();
-				const Vector3 incoming = vector3_subtracted( plannedPosition( loop[corner] ), plannedPosition( loop[previous] ) );
-				const Vector3 outgoing = vector3_subtracted( plannedPosition( loop[next] ), plannedPosition( loop[corner] ) );
-				const Vector3 cross = vector3_cross( incoming, outgoing );
-				if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
-					continue;
-				}
-				badApex.insert( corner );
-				badApex.insert( previous );
-				badApex.insert( next );
-			}
-			if ( !badApex.empty() )
-			{
-				std::size_t apex = 0;
-				while ( apex != loop.size() && badApex.find( apex ) != badApex.end() )
-				{
-					++apex;
-				}
-				if ( apex != loop.size() && apex != 0 ) {
-					std::rotate( loop.begin(), loop.begin() + apex, loop.end() );
-				}
+			if ( !TriSoup_rotateToFanApex( loop, plannedPosition ) ) {
+				return 0;
 			}
 
 			const Vector3 normal = TriSoup_loopNormal( loop, plannedPosition );
@@ -2357,7 +2339,7 @@ bool TriSoup::sliceByPlane( const Plane3& plane, bool split, TriSoupPlaneSliceRe
 	{
 		TriSoupCreatedFaces dryCreated;
 		TriSoupCreatedEdges dryEdges;
-		if ( splitFaces( segments, dryCreated, dryEdges, true, true ) == 0 ) {
+		if ( splitFaces( segments, dryCreated, dryEdges, true ) == 0 ) {
 			return false;
 		}
 	}
@@ -2369,7 +2351,7 @@ bool TriSoup::sliceByPlane( const Plane3& plane, bool split, TriSoupPlaneSliceRe
 	if ( !segments.empty() )
 	{
 		TriSoupCreatedEdges createdEdges;
-		if ( splitFaces( segments, createdFaces, createdEdges, false, true ) == 0 ) {
+		if ( splitFaces( segments, createdFaces, createdEdges ) == 0 ) {
 			return false;
 		}
 		result.m_cutFaces = createdFaces.size();

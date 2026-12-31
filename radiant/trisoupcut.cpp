@@ -150,7 +150,7 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 		case SegmentReject::SegmentOnSharedEdge:
 			return "Cut Faces: that segment lies on an existing edge; cut across the face instead";
 		case SegmentReject::Geometry:
-			return "Cut Faces: that cut would leave a face with more than four corners";
+			return "Cut Faces: that cut would leave a degenerate face; choose another edge or vertex";
 		case SegmentReject::FaceAlreadyCut:
 			return "Cut Faces: a face can only be cut once per path; press Enter to apply";
 		default:
@@ -172,9 +172,9 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 			const Vector3 incoming = vector3_subtracted( p1, p0 );
 			const Vector3 outgoing = vector3_subtracted( p2, p1 );
 			const Vector3 cross = vector3_cross( incoming, outgoing );
-			// Collinear T-junction vertices do not count against the
-			// triangle/quad limit; they exist only to stay watertight with a
-			// neighbouring face that was cut earlier.
+			// Collinear T-junction vertices are not real corners; they exist
+			// only to stay watertight with a neighbouring face that was cut
+			// earlier and must not make a three-corner child look degenerate.
 			if ( vector3_length_squared( cross ) > 1e-12 * vector3_length_squared( incoming ) * vector3_length_squared( outgoing ) + 1e-18 ) {
 				++corners;
 			}
@@ -259,7 +259,7 @@ class TriSoupCutManipulatorImpl final : public TriSoupCutManipulator
 				return false;
 			}
 			const std::size_t corners = effectiveCornerCount( child );
-			if ( corners < 3 || corners > 4 ) {
+			if ( corners < 3 ) {
 				return false;
 			}
 		}
@@ -718,7 +718,7 @@ public:
 
 		if ( !m_first.m_valid ) {
 			m_first = point;
-			Sys_Status( "Cut Face: choose the second endpoint; adjacent quad edge-to-edge cuts are not allowed" );
+			Sys_Status( "Cut Face: choose the second endpoint on another edge or vertex" );
 			return;
 		}
 		TriSoupId face = 0;

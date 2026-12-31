@@ -270,7 +270,7 @@ public:
 		triSoup->undoSave();
 
 		TriSoupCreatedFaces createdFaces;
-		if ( triSoup->subdivideQuads( faces, createdFaces ) == 0 ) {
+		if ( triSoup->subdivideFaces( faces, createdFaces ) == 0 ) {
 			return true;
 		}
 

@@ -436,12 +436,12 @@ public:
 	}
 	bool flipFaceDiagonal( TriSoupId faceId );
 	std::size_t deleteFaces( const std::set<TriSoupId>& faceIds );
-	std::size_t subdivideQuads( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );
+	std::size_t subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoupCreatedFaces& createdFaces );
 	std::size_t extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKeys, TriSoupCreatedEdges& createdEdges, float offset );
 	std::size_t extrudeFaces( const std::set<TriSoupId>& faceIds, float offset );
 	std::size_t fillEdges( const std::set<std::uint64_t>& edgeKeys );
 	std::size_t mergeVertices( const std::set<TriSoupId>& vertexIds );
-	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun = false, bool allowPolygonChildren = false );
+	std::size_t splitFaces( const std::vector<TriSoupCutSegment>& segments, TriSoupCreatedFaces& createdFaces, TriSoupCreatedEdges& createdEdges, bool dryRun = false );
 	// Clipper plane slicing, in the trisoup's local space (see
 	// TriSoup_worldPlaneToLocal). `split` keeps both sides; clip (!split) keeps
 	// the back/on plane side and removes the front side, matching brush

@@ -101,5 +101,7 @@ inline constexpr char kSetMcpDeveloperMode[] = "set_mcp_developer_mode";
 // Trisoup branch only (catalog entries are __has_include-guarded).
 inline constexpr char kGetTrisoup[]            = "get_trisoup";
 inline constexpr char kSelectTrisoupVertices[] = "select_trisoup_vertices";
+inline constexpr char kSelectTrisoupFaces[]    = "select_trisoup_faces";
+inline constexpr char kSelectTrisoupEdges[]    = "select_trisoup_edges";
 
 } // namespace McpTools
