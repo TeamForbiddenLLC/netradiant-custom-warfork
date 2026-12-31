@@ -85,6 +85,8 @@
 #include "groupdialog.h"
 #include "brush.h"
 #include "patch.h"
+#include "trisoup.h"
+#include "trisoupmanip.h"
 #include "selection_.h"
 #include "commands.h"
 #include "stream/stringstream.h"
@@ -386,8 +388,57 @@ class SurfaceTextureView final : public QOpenGLWidget
 		}
 		return !patches.empty();
 	}
+	// Read-only UV overlay of the selected trisoup faces: their stored per-corner
+	// UVs. Every face of each selected trisoup whose shader matches the preview
+	// is shown, or only the selected face components when a trisoup face
+	// selection exists. No editing handles are offered for trisoups in this phase.
+	bool GetSelectedTriSoupPolygons( std::vector<std::vector<Vector2>>& polygons, const void** anchor = nullptr ) const {
+		polygons.clear();
+		if ( anchor != nullptr ) {
+			*anchor = nullptr;
+		}
+		if ( m_shaderName.empty() ) {
+			return false;
+		}
+		bool shaderConflict = false;
+		Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+			TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
+			if ( triSoup == nullptr ) {
+				return;
+			}
+			if ( !shader_equal( triSoup->GetShader(), m_shaderName.c_str() ) ) {
+				shaderConflict = true;
+				return;
+			}
+			if ( anchor != nullptr && *anchor == nullptr ) {
+				*anchor = triSoup;
+			}
+			const std::set<TriSoupId> selectedFaces = instance.selectedFaceIds();
+			const bool faceFilter = !selectedFaces.empty();
+			for ( std::size_t i = 0; i != triSoup->polygonCount(); ++i )
+			{
+				const TriSoupFace& face = triSoup->polygon( i );
+				if ( faceFilter && selectedFaces.find( face.m_id ) == selectedFaces.end() ) {
+					continue;
+				}
+				if ( !face.hasUVs() || face.m_uvs.size() < 3 ) {
+					continue;
+				}
+				polygons.push_back( face.m_uvs );
+			}
+		} );
+		if ( shaderConflict ) {
+			polygons.clear();
+			if ( anchor != nullptr ) {
+				*anchor = nullptr;
+			}
+			return false;
+		}
+		return !polygons.empty();
+	}
 	static bool ComputeOverlayBounds( const std::vector<std::vector<Vector2>>& polygons,
-	                                  const std::vector<PatchUVOverlay>& patches, OverlayBounds& bounds ){
+	                                  const std::vector<PatchUVOverlay>& patches, OverlayBounds& bounds,
+	                                  const std::vector<std::vector<Vector2>>* extraPolygons = nullptr ){
 		OverlayBounds b;
 		b.minU = b.minV = 1e30f;
 		b.maxU = b.maxV = -1e30f;
@@ -402,6 +453,13 @@ class SurfaceTextureView final : public QOpenGLWidget
 		for ( const auto& polygon : polygons ) {
 			for ( const Vector2& p : polygon ) {
 				add( p );
+			}
+		}
+		if ( extraPolygons != nullptr ) {
+			for ( const auto& polygon : *extraPolygons ) {
+				for ( const Vector2& p : polygon ) {
+					add( p );
+				}
 			}
 		}
 		for ( const auto& patch : patches ) {
@@ -469,15 +527,17 @@ class SurfaceTextureView final : public QOpenGLWidget
 		result.y() = snapAxis( startBounds.minV, startBounds.maxV, rawDelta.y(), m_scaleY );
 		return result;
 	}
-	bool GetOverlayBounds( OverlayBounds& bounds ) const {
+	bool GetOverlayBounds( OverlayBounds& bounds, bool includeTriSoup = false ) const {
 		std::vector<std::vector<Vector2>> polygons;
 		std::vector<PatchUVOverlay> patches;
+		std::vector<std::vector<Vector2>> trisoupPolygons;
 		const bool hasFaces = GetSelectedFacePolygons( polygons );
 		const bool hasPatches = GetSelectedPatchUVs( patches );
-		if ( !hasFaces && !hasPatches ) {
+		const bool hasTriSoup = includeTriSoup && GetSelectedTriSoupPolygons( trisoupPolygons );
+		if ( !hasFaces && !hasPatches && !hasTriSoup ) {
 			return false;
 		}
-		return ComputeOverlayBounds( polygons, patches, bounds );
+		return ComputeOverlayBounds( polygons, patches, bounds, hasTriSoup ? &trisoupPolygons : nullptr );
 	}
 	// rotation is performed in texel (screen) space, not in normalized UV space: the panel
 	// maps one UV unit in U to textureWidth px and one in V to textureHeight px, so for
@@ -1103,9 +1163,13 @@ protected:
 
 		std::vector<std::vector<Vector2>> overlayPolygons;
 		std::vector<PatchUVOverlay> overlayPatches;
+		std::vector<std::vector<Vector2>> overlayTriSoup;
+		const void* triSoupAnchor = nullptr;
 		const bool hasFaceOverlay = textureNumber != 0 && GetSelectedFacePolygons( overlayPolygons );
 		const bool hasPatchOverlay = textureNumber != 0 && GetSelectedPatchUVs( overlayPatches );
-		const bool hasOverlay = hasFaceOverlay || hasPatchOverlay;
+		const bool hasTriSoupOverlay = textureNumber != 0 && GetSelectedTriSoupPolygons( overlayTriSoup, &triSoupAnchor );
+		const bool hasEditableOverlay = hasFaceOverlay || hasPatchOverlay;
+		const bool hasOverlay = hasEditableOverlay || hasTriSoupOverlay;
 		PrunePointSelection( overlayPatches );
 		if ( hasOverlay && m_width > 0 && m_height > 0 ) {
 			// on a new surface, place the transformation origin at the true center of the
@@ -1118,10 +1182,13 @@ protected:
 			else if ( hasPatchOverlay ) {
 				anchor = overlayPatches.back().patch;
 			}
+			else if ( hasTriSoupOverlay ) {
+				anchor = triSoupAnchor;
+			}
 			if ( anchor != nullptr && anchor != m_originAnchor ) {
 				m_originAnchor = anchor;
 				OverlayBounds bounds;
-				if ( ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
+				if ( ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds, hasTriSoupOverlay ? &overlayTriSoup : nullptr ) ) {
 					m_origin = Vector2( bounds.MidU(), bounds.MidV() );
 					FitViewToBounds( bounds.minU, bounds.minV, bounds.maxU, bounds.maxV, textureWidth, textureHeight );
 				}
@@ -1341,12 +1408,36 @@ protected:
 					}
 				}
 
+				// Read-only trisoup UV figure: stored per-corner UVs of the selected
+				// trisoup faces (all faces, or selected face components). Drawn in a
+				// cool colour to distinguish the read-only overlay from the editable
+				// brush-face figure; no handles or drag gestures are offered.
+				if ( !overlayTriSoup.empty() ) {
+					gl().glColor4f( 0.3f, 0.8f, 1.0f, 0.14f );
+					for ( const auto& polygon : overlayTriSoup ) {
+						gl().glBegin( GL_TRIANGLE_FAN );
+						for ( const Vector2& p : polygon ) {
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						gl().glEnd();
+					}
+					gl().glColor4f( 0.35f, 0.85f, 1.0f, 0.95f );
+					gl().glLineWidth( 1.0f );
+					for ( const auto& polygon : overlayTriSoup ) {
+						gl().glBegin( GL_LINE_LOOP );
+						for ( const Vector2& p : polygon ) {
+							gl().glVertex2f( toScreenX( p.x() ), toScreenY( p.y() ) );
+						}
+						gl().glEnd();
+					}
+				}
+
 				// UV shape handles (screen-space sized): four edge squares for scaling
 				// in U or V about the origin, and a rotation knob above the top edge.
-				// UV shape handles apply to the whole selected figure, brush faces and
-				// patches alike (whole-patch transforms in 4b)
+				// Handles apply to the editable figure (brush faces and patches);
+				// a read-only trisoup-only overlay has no handles.
 				OverlayBounds bounds;
-				if ( hasOverlay && ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
+				if ( hasEditableOverlay && ComputeOverlayBounds( overlayPolygons, overlayPatches, bounds ) ) {
 					const float s = static_cast<float>( m_scale );
 					const auto drawQuad = [&]( const QPointF& center, float half ){
 						const float x = static_cast<float>( center.x() );
@@ -1836,7 +1927,14 @@ protected:
 		// reset to one centered texture tile
 		const float oldZoom = m_zoom;
 		OverlayBounds bounds;
-		if ( GetOverlayBounds( bounds ) ) {
+		std::vector<std::vector<Vector2>> facePolygons;
+		std::vector<PatchUVOverlay> patches;
+		std::vector<std::vector<Vector2>> trisoupPolygons;
+		const bool hasFaces = GetSelectedFacePolygons( facePolygons );
+		const bool hasPatches = GetSelectedPatchUVs( patches );
+		const bool hasTriSoup = GetSelectedTriSoupPolygons( trisoupPolygons );
+		if ( ( hasFaces || hasPatches || hasTriSoup )
+		     && ComputeOverlayBounds( facePolygons, patches, bounds, hasTriSoup ? &trisoupPolygons : nullptr ) ) {
 			FitViewToBounds( bounds.minU, bounds.minV, bounds.maxU, bounds.maxV, m_textureWidth, m_textureHeight );
 		}
 		else {
@@ -2055,6 +2153,7 @@ void SurfaceInspector_SetSelectedFlags( const ContentsFlagsValue& flags ){
 
 static bool s_texture_selection_dirty = false;
 static bool s_patch_mode = false;
+static bool s_trisoup_mode = false;
 
 void SurfaceInspector_updateSelection(){
 	s_texture_selection_dirty = true;
@@ -2070,6 +2169,7 @@ void SurfaceInspector_SetCurrent_FromSelected(){
 		s_texture_selection_dirty = false;
 		if ( !g_SelectedFaceInstances.empty() ) {
 			s_patch_mode = false;
+			s_trisoup_mode = false;
 			TextureProjection projection;
 //This *may* be the point before it fucks up... Let's see!
 //Yep, there was a call to removeScale in there...
@@ -2092,9 +2192,23 @@ void SurfaceInspector_SetCurrent_FromSelected(){
 			TextureProjection projection;
 			CopiedString name;
 			s_patch_mode = false;
-			if( !Scene_BrushGetShaderTexdef_Selected( GlobalSceneGraph(), name, projection ) )
-				if( Scene_PatchGetShaderTexdef_Selected( GlobalSceneGraph(), name, projection ) )
+			s_trisoup_mode = false;
+			bool found = Scene_BrushGetShaderTexdef_Selected( GlobalSceneGraph(), name, projection );
+			if ( !found ) {
+				found = Scene_PatchGetShaderTexdef_Selected( GlobalSceneGraph(), name, projection );
+				if ( found ) {
 					s_patch_mode = true;
+				}
+			}
+			if ( !found ) {
+				// One shader per trisoup surface: the Surface Inspector previews
+				// that shader and its per-corner UV layout read-only.
+				found = Scene_TriSoupGetShader_Selected( GlobalSceneGraph(), name );
+				if ( found ) {
+					s_trisoup_mode = true;
+					projection = TextureProjection();
+				}
+			}
 			SurfaceInspector_SetSelectedTexdef( projection );
 			if ( !name.empty() ) {
 				SurfaceInspector_SetSelectedShader( name.c_str() );
@@ -2733,10 +2847,10 @@ void SurfaceInspector::Update(){
 	}
 
 	if ( m_textureView != nullptr ) {
-		// preview only when an actual surface component is selected (brush face or
-		// patch); a whole-brush selection only reports an arbitrary first face, which
-		// is usually caulk
-		const bool surfaceSelected = !g_SelectedFaceInstances.empty() || s_patch_mode;
+		// preview only when an actual surface component is selected (brush face,
+		// patch or trisoup); a whole-brush selection only reports an arbitrary
+		// first face, which is usually caulk
+		const bool surfaceSelected = !g_SelectedFaceInstances.empty() || s_patch_mode || s_trisoup_mode;
 		m_textureView->SetShader( ( surfaceSelected && !string_empty( name ) && shader_is_texture( name ) ) ? name : "" );
 	}
 
@@ -3588,6 +3702,7 @@ void SurfaceInspector_Construct(){
 	typedef FreeCaller<void(), SurfaceInspector_updateSelection> SurfaceInspectorUpdateSelectionCaller;
 	Brush_addTextureChangedCallback( SurfaceInspectorUpdateSelectionCaller() );
 	Patch_addTextureChangedCallback( SurfaceInspectorUpdateSelectionCaller() );
+	TriSoup_addTextureChangedCallback( SurfaceInspectorUpdateSelectionCaller() );
 
 	SurfaceInspector_registerPreferencesPage();
 }

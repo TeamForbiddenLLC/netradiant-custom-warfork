@@ -38,6 +38,7 @@ bool g_trisoupShowTrianglesOverlay = false;
 #include "tools.h"
 #include "trisoup.h"
 #include "trisoupcut.h"
+#include "texwindow.h"
 #include "xywindow.h"
 
 namespace
@@ -91,6 +92,7 @@ void Scene_TriSoupConstructPrefab( scene::Graph& graph, const AABB& aabb, ETriSo
 	Node_getTraversable( path.top() )->insert( node );
 
 	TriSoup* triSoup = Node_getTriSoup( node );
+	triSoup->initShader( TextureBrowser_GetSelectedShader() );
 	triSoup->constructPrefab( aabb, prefab, axis );
 	triSoup->geometryChanged();
 
@@ -688,6 +690,94 @@ void TriSoup_AutoUVPlanarFace(){
 	GlobalSceneGraph().traverse( TriSoupAutoUVPlanarFaceWalker() );
 }
 
+class TriSoupAutoUVPlanarAxisWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+
+		if ( triSoup->generatePlanarAxisUVs( true, -1, 1.0f, 1.0f ) == 0 ) {
+			return true;
+		}
+		triSoup->undoSave();
+		triSoup->generatePlanarAxisUVs( false, -1, 1.0f, 1.0f );
+		return true;
+	}
+};
+
+void TriSoup_AutoUVPlanarAxis(){
+	UndoableCommand undo( "trisoupAutoUVPlanarAxis" );
+	GlobalSceneGraph().traverse( TriSoupAutoUVPlanarAxisWalker() );
+}
+
+class TriSoupSetShaderWalker final : public scene::Graph::Walker
+{
+	const char* m_shader;
+public:
+	explicit TriSoupSetShaderWalker( const char* shader ) : m_shader( shader ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		if ( TriSoup* triSoup = Node_getTriSoup( path.top().get() ) ) {
+			triSoup->SetShader( m_shader );
+		}
+		return true;
+	}
+};
+
+void TriSoup_SetShaderSelected_Internal( scene::Graph& graph, const char* name ){
+	if ( name == nullptr || string_empty( name ) ) {
+		return;
+	}
+	graph.traverse( TriSoupSetShaderWalker( name ) );
+}
+
+class TriSoupGetShaderWalker final : public scene::Graph::Walker
+{
+	CopiedString& m_name;
+public:
+	explicit TriSoupGetShaderWalker( CopiedString& name ) : m_name( name ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !m_name.empty() || !path.top().get().visible() ) {
+			return !m_name.empty();
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		if ( TriSoup* triSoup = Node_getTriSoup( path.top().get() ) ) {
+			m_name = triSoup->GetShader();
+			return false;
+		}
+		return true;
+	}
+};
+
+bool TriSoup_GetShaderSelected_Internal( scene::Graph& graph, CopiedString& name ){
+	name = "";
+	graph.traverse( TriSoupGetShaderWalker( name ) );
+	return !name.empty();
+}
+
 class TriSoupSliceByPlaneWalker final : public scene::Graph::Walker
 {
 	const Plane3& m_plane;
@@ -933,6 +1023,14 @@ ComponentSelectionState TriSoup_remapFaceChildrenSelection( TriSoup& triSoup, co
 	return TriSoup_remapFaceChildrenSelectionImpl( triSoup, selection, createdFaces );
 }
 
+void Scene_TriSoupSetShader_Selected( scene::Graph& graph, const char* name ){
+	TriSoup_SetShaderSelected_Internal( graph, name );
+}
+
+bool Scene_TriSoupGetShader_Selected( scene::Graph& graph, CopiedString& name ){
+	return TriSoup_GetShaderSelected_Internal( graph, name );
+}
+
 bool TriSoup_DeleteSelectedFaces(){
 	bool deleted = false;
 	GlobalSceneGraph().traverse( TriSoupDeleteFacesWalker( deleted ) );
@@ -984,6 +1082,7 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupDeleteFaces", makeCallbackF( TriSoup_DeleteFaces ) );
 	GlobalCommands_insert( "TriSoupDeleteUnusedVertices", makeCallbackF( TriSoup_DeleteUnusedVertices ) );
 	GlobalCommands_insert( "TriSoupAutoUVPlanarFace", makeCallbackF( TriSoup_AutoUVPlanarFace ) );
+	GlobalCommands_insert( "TriSoupAutoUVPlanarAxis", makeCallbackF( TriSoup_AutoUVPlanarAxis ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -1004,6 +1103,7 @@ void TriSoup_constructMenu( QMenu* menu ){
 	{
 		QMenu* uvMenu = menu->addMenu( "Auto UV" );
 		create_menu_item_with_mnemonic( uvMenu, "Planar (Face)", "TriSoupAutoUVPlanarFace" );
+		create_menu_item_with_mnemonic( uvMenu, "Planar (World Axis)", "TriSoupAutoUVPlanarAxis" );
 	}
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

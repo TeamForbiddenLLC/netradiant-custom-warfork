@@ -353,6 +353,10 @@ inline constexpr ToolDef kTools[] = {
 	  "Select trisoup polygon edges by edge index (get_trisoup edges order) in component edge mode; use them with TriSoupExtrudeEdges and TriSoupFill. Without add, previous component selection is replaced. Trisoup branch only.",
 	  R"({"type":"object","properties":{"handle":{"type":"string"},"indices":{"type":"array","items":{"type":"integer"}},"add":{"type":"boolean"}},"required":["handle","indices"],"additionalProperties":false})",
 	  false, false, false },
+	{ McpTools::kTrisoupAutoUV, "Auto UV trisoup",
+	  "Generate automatic UVs for the selected trisoup primitive(s), or the given handle/path. mode planar_face = face-aligned planar projection (default); planar_axis = world-axis projection with axis auto/dominant or x/y/z. scale = scalar or [u,v] multiplier over the default texture scale. Undoable; returns trisoups_updated and faces_updated. Trisoup branch only.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"mode":{"type":"string","enum":["planar_face","planar_axis"]},"axis":{"type":"string","enum":["auto","dominant","x","y","z"]},"scale":{}},"additionalProperties":false})",
+	  false, false, false },
 #endif
 };
 

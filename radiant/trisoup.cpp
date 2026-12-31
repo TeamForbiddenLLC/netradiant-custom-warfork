@@ -22,6 +22,7 @@
 #include "trisoup.h"
 
 #include "brush_primit.h"
+#include "signal/signal.h"
 #include "texturelib.h"
 
 #include <algorithm>
@@ -33,6 +34,20 @@
 namespace
 {
 constexpr const char* g_triSoupColour = "(0.5 0.5 0.5)";
+}
+
+Signal0 g_triSoupTextureChangedCallbacks;
+
+void TriSoup_addTextureChangedCallback( const SignalHandler& handler ){
+	g_triSoupTextureChangedCallbacks.connectLast( handler );
+}
+
+void TriSoup_textureChanged(){
+	g_triSoupTextureChangedCallbacks();
+}
+
+namespace
+{
 
 // Same outward winding as aabb_draw_flatshade() and aabb_testselect().
 const unsigned int g_triSoupBoxQuads[6][4] = {
@@ -140,6 +155,46 @@ void TriSoup_copyUVGenerator( TriSoupFace& destination, const TriSoupFace& sourc
 	destination.m_uvAxis = source.m_uvAxis;
 	destination.m_uvScaleU = source.m_uvScaleU;
 	destination.m_uvScaleV = source.m_uvScaleV;
+}
+
+std::uint8_t TriSoup_faceDominantAxis( const TriSoupFace& face, const std::vector<TriSoupVertex>& vertices,
+                                       const std::map<TriSoupId, std::size_t>& lookup ){
+	const std::size_t count = face.m_vertices.size();
+	if ( count < 3 ) {
+		return 2;
+	}
+	std::vector<Vector3> points;
+	points.reserve( count );
+	for ( const TriSoupId id : face.m_vertices )
+	{
+		const auto found = lookup.find( id );
+		if ( found == lookup.end() ) {
+			return 2;
+		}
+		points.push_back( vertices[found->second].m_position );
+	}
+	Vector3 normal( 0, 0, 0 );
+	for ( std::size_t i = 0; i != count; ++i )
+	{
+		const Vector3& point = points[i];
+		const Vector3& next = points[( i + 1 ) % count];
+		normal.x() += ( point.y() - next.y() ) * ( point.z() + next.z() );
+		normal.y() += ( point.z() - next.z() ) * ( point.x() + next.x() );
+		normal.z() += ( point.x() - next.x() ) * ( point.y() + next.y() );
+	}
+	if ( vector3_length_squared( normal ) < 1e-12 ) {
+		return 2;
+	}
+	const float ax = std::fabs( normal.x() );
+	const float ay = std::fabs( normal.y() );
+	const float az = std::fabs( normal.z() );
+	if ( ax >= ay && ax >= az ) {
+		return 0;
+	}
+	if ( ay >= ax && ay >= az ) {
+		return 1;
+	}
+	return 2;
 }
 
 // Returns the offset of the first loop corner whose fan has no degenerate
@@ -642,10 +697,21 @@ bool TriSoup::computePlanarFaceUVs( const TriSoupFace& face, std::vector<Vector2
 	if ( vector3_length_squared( normal ) < 1e-12 ) {
 		return false;
 	}
-	Vector3 normalised = normal;
-	vector3_normalise( normalised );
 	Vector3 basisS, basisT;
-	ComputeAxisBase( normalised, basisS, basisT );
+	if ( face.m_uvMode == TriSoupUVMode::PlanarAxis ) {
+		// World-axis projection: fixed world basis for the projection axis; the
+		// face's own normal does not steer the basis (oblique faces stretch).
+		const std::uint8_t axis = face.m_uvAxis < 3 ? face.m_uvAxis : 2;
+		Vector3 referenceNormal( 0, 0, 0 );
+		referenceNormal[axis] = 1;
+		ComputeAxisBase( referenceNormal, basisS, basisT );
+	}
+	else
+	{
+		Vector3 normalised = normal;
+		vector3_normalise( normalised );
+		ComputeAxisBase( normalised, basisS, basisT );
+	}
 
 	double texWidth = 64.0;
 	double texHeight = 64.0;
@@ -691,29 +757,43 @@ bool TriSoup::applyPlanarFaceUVToFace( TriSoupFace& face ){
 	return true;
 }
 
-std::size_t TriSoup::generatePlanarFaceUVs( bool dryRun ){
+namespace {
+bool TriSoup_planarUVsDiffer( const TriSoupFace& face, const std::vector<Vector2>& desired ){
+	if ( face.m_uvs.size() != desired.size() ) {
+		return true;
+	}
+	for ( std::size_t i = 0; i != desired.size(); ++i )
+	{
+		if ( !TriSoup_uvNear( face.m_uvs[i], desired[i] ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+}
+
+std::size_t TriSoup::generatePlanarFaceUVs( bool dryRun, float scaleU, float scaleV ){
+	const float useScaleU = scaleU > 0.0f ? scaleU : 1.0f;
+	const float useScaleV = scaleV > 0.0f ? scaleV : 1.0f;
 	std::size_t changed = 0;
 	for ( TriSoupFace& face : m_faces )
 	{
+		TriSoupFace probe = face;
+		probe.m_uvMode = TriSoupUVMode::PlanarFace;
+		probe.m_uvAxis = 0;
+		probe.m_uvScaleU = useScaleU;
+		probe.m_uvScaleV = useScaleV;
 		std::vector<Vector2> desired;
-		const bool valid = computePlanarFaceUVs( face, desired );
+		const bool valid = computePlanarFaceUVs( probe, desired );
 		bool differs = false;
 		if ( !valid ) {
 			differs = !face.m_uvs.empty() || face.m_uvMode != TriSoupUVMode::Unset;
 		}
 		else if ( face.m_uvMode != TriSoupUVMode::PlanarFace || face.m_uvAxis != 0
-		       || face.m_uvs.size() != desired.size() ) {
+		       || std::fabs( face.m_uvScaleU - useScaleU ) > 1e-6f
+		       || std::fabs( face.m_uvScaleV - useScaleV ) > 1e-6f
+		       || TriSoup_planarUVsDiffer( face, desired ) ) {
 			differs = true;
-		}
-		else
-		{
-			for ( std::size_t i = 0; i != desired.size(); ++i )
-			{
-				if ( !TriSoup_uvNear( face.m_uvs[i], desired[i] ) ) {
-					differs = true;
-					break;
-				}
-			}
 		}
 		if ( !differs ) {
 			continue;
@@ -724,12 +804,8 @@ std::size_t TriSoup::generatePlanarFaceUVs( bool dryRun ){
 				face.m_uvs = std::move( desired );
 				face.m_uvMode = TriSoupUVMode::PlanarFace;
 				face.m_uvAxis = 0;
-				if ( !( face.m_uvScaleU > 0.0f ) ) {
-					face.m_uvScaleU = 1.0f;
-				}
-				if ( !( face.m_uvScaleV > 0.0f ) ) {
-					face.m_uvScaleV = 1.0f;
-				}
+				face.m_uvScaleU = useScaleU;
+				face.m_uvScaleV = useScaleV;
 			}
 			else
 			{
@@ -743,22 +819,124 @@ std::size_t TriSoup::generatePlanarFaceUVs( bool dryRun ){
 	return changed;
 }
 
-TriSoupUVMode TriSoup::defaultNewFaceUVMode() const {
+std::size_t TriSoup::generatePlanarAxisUVs( bool dryRun, int axis, float scaleU, float scaleV ){
+	const float useScaleU = scaleU > 0.0f ? scaleU : 1.0f;
+	const float useScaleV = scaleV > 0.0f ? scaleV : 1.0f;
+	const bool explicitAxis = axis >= 0 && axis <= 2;
+	std::size_t changed = 0;
+	for ( TriSoupFace& face : m_faces )
+	{
+		const std::uint8_t faceAxis = explicitAxis ? static_cast<std::uint8_t>( axis )
+		                                           : TriSoup_faceDominantAxis( face, m_vertices, m_vertexIndices );
+		TriSoupFace probe = face;
+		probe.m_uvMode = TriSoupUVMode::PlanarAxis;
+		probe.m_uvAxis = faceAxis;
+		probe.m_uvScaleU = useScaleU;
+		probe.m_uvScaleV = useScaleV;
+		std::vector<Vector2> desired;
+		const bool valid = computePlanarFaceUVs( probe, desired );
+		bool differs = false;
+		if ( !valid ) {
+			differs = !face.m_uvs.empty() || face.m_uvMode != TriSoupUVMode::Unset;
+		}
+		else if ( face.m_uvMode != TriSoupUVMode::PlanarAxis || face.m_uvAxis != faceAxis
+		       || std::fabs( face.m_uvScaleU - useScaleU ) > 1e-6f
+		       || std::fabs( face.m_uvScaleV - useScaleV ) > 1e-6f
+		       || TriSoup_planarUVsDiffer( face, desired ) ) {
+			differs = true;
+		}
+		if ( !differs ) {
+			continue;
+		}
+		++changed;
+		if ( !dryRun ) {
+			if ( valid ) {
+				face.m_uvs = std::move( desired );
+				face.m_uvMode = TriSoupUVMode::PlanarAxis;
+				face.m_uvAxis = faceAxis;
+				face.m_uvScaleU = useScaleU;
+				face.m_uvScaleV = useScaleV;
+			}
+			else
+			{
+				face.clearUVs();
+			}
+		}
+	}
+	if ( !dryRun && changed != 0 ) {
+		refreshUVData();
+	}
+	return changed;
+}
+
+TriSoup::UVGeneratorSettings TriSoup::defaultNewFaceUVSettings() const {
+	UVGeneratorSettings settings;
 	bool any = false;
-	bool allAtlas = true;
+	std::size_t atlasCount = 0;
+	std::size_t axisCount = 0;
+	std::size_t planarFaceCount = 0;
 	for ( const TriSoupFace& face : m_faces )
 	{
 		any = true;
-		if ( face.m_uvMode != TriSoupUVMode::Atlas ) {
-			allAtlas = false;
+		switch ( face.m_uvMode )
+		{
+		case TriSoupUVMode::Atlas:
+			++atlasCount;
+			break;
+		case TriSoupUVMode::PlanarAxis:
+			++axisCount;
+			break;
+		case TriSoupUVMode::PlanarFace:
+			++planarFaceCount;
+			break;
+		default:
+			break;
 		}
 	}
-	return ( any && allAtlas ) ? TriSoupUVMode::Unset : TriSoupUVMode::PlanarFace;
+	if ( !any || atlasCount == m_faces.size() ) {
+		settings.mode = TriSoupUVMode::Unset;
+		return settings;
+	}
+	if ( axisCount > 0 && planarFaceCount == 0 ) {
+		settings.mode = TriSoupUVMode::PlanarAxis;
+		settings.axis = 0xFF; // dominant normal axis per new face
+		for ( const TriSoupFace& face : m_faces )
+		{
+			if ( face.m_uvMode == TriSoupUVMode::PlanarAxis ) {
+				settings.scaleU = face.m_uvScaleU > 0.0f ? face.m_uvScaleU : 1.0f;
+				settings.scaleV = face.m_uvScaleV > 0.0f ? face.m_uvScaleV : 1.0f;
+				break;
+			}
+		}
+		return settings;
+	}
+	settings.mode = TriSoupUVMode::PlanarFace;
+	for ( const TriSoupFace& face : m_faces )
+	{
+		if ( face.m_uvMode == TriSoupUVMode::PlanarFace ) {
+			settings.scaleU = face.m_uvScaleU > 0.0f ? face.m_uvScaleU : 1.0f;
+			settings.scaleV = face.m_uvScaleV > 0.0f ? face.m_uvScaleV : 1.0f;
+			break;
+		}
+	}
+	return settings;
 }
 
-void TriSoup::assignDefaultNewFaceUV( TriSoupFace& face ){
-	if ( defaultNewFaceUVMode() == TriSoupUVMode::PlanarFace ) {
-		applyPlanarFaceUVToFace( face );
+void TriSoup::applyUVSettingsToFace( TriSoupFace& face, const UVGeneratorSettings& settings ) const {
+	if ( settings.mode == TriSoupUVMode::Unset || settings.mode == TriSoupUVMode::Atlas ) {
+		face.clearUVs();
+		return;
+	}
+	face.m_uvMode = settings.mode;
+	face.m_uvAxis = settings.axis;
+	if ( settings.mode == TriSoupUVMode::PlanarAxis && face.m_uvAxis >= 3 ) {
+		face.m_uvAxis = TriSoup_faceDominantAxis( face, m_vertices, m_vertexIndices );
+	}
+	face.m_uvScaleU = settings.scaleU > 0.0f ? settings.scaleU : 1.0f;
+	face.m_uvScaleV = settings.scaleV > 0.0f ? settings.scaleV : 1.0f;
+	std::vector<Vector2> uvs;
+	if ( computePlanarFaceUVs( face, uvs ) ) {
+		face.m_uvs = std::move( uvs );
 	}
 	else
 	{
@@ -775,7 +953,7 @@ void TriSoup::refreshPlanarUVsForTextureChange(){
 	std::size_t changed = 0;
 	for ( TriSoupFace& face : m_faces )
 	{
-		if ( face.m_uvMode != TriSoupUVMode::PlanarFace ) {
+		if ( face.m_uvMode != TriSoupUVMode::PlanarFace && face.m_uvMode != TriSoupUVMode::PlanarAxis ) {
 			continue;
 		}
 		std::vector<Vector2> desired;
@@ -1466,7 +1644,7 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 		return occurrenceDuplicates.at( std::make_pair( plan, vertex ) );
 	};
 
-	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
+	const UVGeneratorSettings newFaceUV = defaultNewFaceUVSettings();
 	std::map<TriSoupId, bool> newFaceReversed;
 	const std::size_t wallFaceStart = m_faces.size();
 	for ( std::size_t planIndex = 0; planIndex != plans.size(); ++planIndex )
@@ -1484,13 +1662,7 @@ std::size_t TriSoup::extrudeBoundaryEdges( const std::set<std::uint64_t>& edgeKe
 	rebuildVertexLookup();
 	for ( std::size_t i = wallFaceStart; i < m_faces.size(); ++i )
 	{
-		if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
-			applyPlanarFaceUVToFace( m_faces[i] );
-		}
-		else
-		{
-			m_faces[i].clearUVs();
-		}
+		applyUVSettingsToFace( m_faces[i], newFaceUV );
 	}
 	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
 
@@ -1776,7 +1948,7 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 
 	// Add a wall along every boundary edge. The cap moved, so the wall runs the
 	// opposite way from the edge-extrusion case: { a, b, b', a' }.
-	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
+	const UVGeneratorSettings newFaceUV = defaultNewFaceUVSettings();
 	std::map<TriSoupId, bool> newFaceReversed;
 	const std::size_t wallFaceStart = m_faces.size();
 	for ( const auto& entry : edgeRecords )
@@ -1796,13 +1968,7 @@ std::size_t TriSoup::extrudeFaces( const std::set<TriSoupId>& faceIds, float off
 	rebuildVertexLookup();
 	for ( std::size_t i = wallFaceStart; i < m_faces.size(); ++i )
 	{
-		if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
-			applyPlanarFaceUVToFace( m_faces[i] );
-		}
-		else
-		{
-			m_faces[i].clearUVs();
-		}
+		applyUVSettingsToFace( m_faces[i], newFaceUV );
 	}
 	tessellatePreservingWinding( oldReversedByFace, newFaceReversed );
 
@@ -1996,13 +2162,11 @@ std::size_t TriSoup::fillEdges( const std::set<std::uint64_t>& edgeKeys ){
 	}
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
-	const TriSoupUVMode newFaceUVMode = defaultNewFaceUVMode();
+	const UVGeneratorSettings newFaceUV = defaultNewFaceUVSettings();
 
 	const TriSoupId face = m_nextId++;
 	m_faces.emplace_back( face, loop );
-	if ( newFaceUVMode == TriSoupUVMode::PlanarFace ) {
-		applyPlanarFaceUVToFace( m_faces.back() );
-	}
+	applyUVSettingsToFace( m_faces.back(), newFaceUV );
 
 	std::map<TriSoupId, bool> newFaceReversed;
 	newFaceReversed.emplace( face, reversed );

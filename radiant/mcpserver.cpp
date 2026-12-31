@@ -1333,6 +1333,7 @@ private:
 		m_handlers.insert( { McpTools::kSelectTrisoupVertices, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupVertices( args ); } } );
 		m_handlers.insert( { McpTools::kSelectTrisoupFaces, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupFaces( args ); } } );
 		m_handlers.insert( { McpTools::kSelectTrisoupEdges, [this]( const QJsonObject& args, CallCtx& ){ return toolSelectTrisoupEdges( args ); } } );
+		m_handlers.insert( { McpTools::kTrisoupAutoUV, [this]( const QJsonObject& args, CallCtx& ){ return toolTrisoupAutoUV( args ); } } );
 #endif
 		m_handlers.insert( { "_bridge_info", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeInfo( args ); } } );
 		m_handlers.insert( { "_bridge_trace", [this]( const QJsonObject& args, CallCtx& ){ return toolBridgeTrace( args ); } } );
@@ -1393,6 +1394,7 @@ private:
 			{ "TriSoupDeleteFaces", { true, "deletes selected trisoup faces" } },
 			{ "TriSoupDeleteUnusedVertices", { true, "removes vertices no face references" } },
 			{ "TriSoupAutoUVPlanarFace", { true, "generates face-aligned planar UVs for selected trisoups" } },
+			{ "TriSoupAutoUVPlanarAxis", { true, "generates world-axis planar UVs for selected trisoups" } },
 			{ "TriSoupCutFace", { true, "midpoint-cuts the selected trisoup face between two selected edges; otherwise starts the interactive cut tool" } },
 #endif
 		};
@@ -4230,6 +4232,119 @@ private:
 		}
 		data["edges"] = edges;
 		data["edges_truncated"] = static_cast<double>( edgeTotal ) > static_cast<double>( edges.size() );
+		return okReply( data );
+	}
+
+	QJsonObject toolTrisoupAutoUV( const QJsonObject& args ){
+		std::vector<TriSoup*> targets;
+		if ( args.contains( "handle" ) || args.contains( "path" ) ){
+			QJsonObject errorReply;
+			scene::Instance* instance = resolveTarget( args, errorReply );
+			if ( instance == nullptr ){
+				return errorReply;
+			}
+			TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( *instance );
+			if ( triSoupInstance == nullptr ){
+				return errReply( "precondition", "handle does not refer to a trisoup" );
+			}
+			TriSoup* triSoup = Node_getTriSoup( instance->path().top().get() );
+			if ( triSoup == nullptr ){
+				return errReply( "internal", "trisoup instance has no mesh" );
+			}
+			targets.push_back( triSoup );
+		} else {
+			Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+				if ( !instance.path().top().get().visible() ){
+					return;
+				}
+				if ( TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() ) ){
+					if ( std::find( targets.begin(), targets.end(), triSoup ) == targets.end() ){
+						targets.push_back( triSoup );
+					}
+				}
+			} );
+			if ( targets.empty() ){
+				return errReply( "precondition", "no trisoup selected and no handle given" );
+			}
+		}
+
+		const QString mode = args["mode"].toString( "planar_face" );
+		bool axisMode = false;
+		if ( mode == QLatin1String( "planar_face" ) ){
+			axisMode = false;
+		} else if ( mode == QLatin1String( "planar_axis" ) ){
+			axisMode = true;
+		} else {
+			return errReply( "invalid_args", QStringLiteral( "unknown mode: %1 (use planar_face or planar_axis)" ).arg( mode ) );
+		}
+
+		const QString axisName = args["axis"].toString( "auto" );
+		int axisValue = -1;
+		if ( axisName.isEmpty() || axisName == QLatin1String( "auto" ) || axisName == QLatin1String( "dominant" ) ){
+			axisValue = -1;
+		} else if ( axisName == QLatin1String( "x" ) ){
+			axisValue = 0;
+		} else if ( axisName == QLatin1String( "y" ) ){
+			axisValue = 1;
+		} else if ( axisName == QLatin1String( "z" ) ){
+			axisValue = 2;
+		} else {
+			return errReply( "invalid_args", QStringLiteral( "unknown axis: %1 (use auto, x, y or z)" ).arg( axisName ) );
+		}
+
+		float scaleU = 1.0f;
+		float scaleV = 1.0f;
+		if ( args.contains( "scale" ) ){
+			const QJsonValue scale = args["scale"];
+			if ( scale.isDouble() ){
+				scaleU = scaleV = static_cast<float>( scale.toDouble() );
+			} else if ( scale.isArray() && scale.toArray().size() == 2 ){
+				scaleU = static_cast<float>( scale.toArray()[0].toDouble() );
+				scaleV = static_cast<float>( scale.toArray()[1].toDouble() );
+			} else {
+				return errReply( "invalid_args", "scale must be a number or [u,v]" );
+			}
+			if ( !( scaleU > 0.0f ) || !( scaleV > 0.0f ) ){
+				return errReply( "invalid_args", "scale values must be positive" );
+			}
+		}
+
+		QJsonObject data = withUndo( McpTools::kTrisoupAutoUV, [&]() -> QJsonObject {
+			std::size_t trisoupsUpdated = 0;
+			std::size_t facesUpdated = 0;
+			for ( TriSoup* triSoup : targets ){
+				const std::size_t dryCount = axisMode
+				    ? triSoup->generatePlanarAxisUVs( true, axisValue, scaleU, scaleV )
+				    : triSoup->generatePlanarFaceUVs( true, scaleU, scaleV );
+				if ( dryCount == 0 ){
+					continue;
+				}
+				triSoup->undoSave();
+				if ( axisMode ){
+					triSoup->generatePlanarAxisUVs( false, axisValue, scaleU, scaleV );
+				} else {
+					triSoup->generatePlanarFaceUVs( false, scaleU, scaleV );
+				}
+				++trisoupsUpdated;
+				facesUpdated += dryCount;
+			}
+			SceneChangeNotify();
+			QJsonObject out;
+			out["mode"] = mode;
+			if ( axisMode ){
+				out["axis"] = axisName.isEmpty() ? QStringLiteral( "auto" ) : axisName;
+			}
+			QJsonArray scale;
+			scale.append( static_cast<double>( scaleU ) );
+			scale.append( static_cast<double>( scaleV ) );
+			out["scale"] = scale;
+			out["trisoups_updated"] = static_cast<double>( trisoupsUpdated );
+			out["faces_updated"] = static_cast<double>( facesUpdated );
+			return out;
+		} );
+		if ( data.contains( "__error" ) ){
+			return data["__error"].toObject();
+		}
 		return okReply( data );
 	}
 

@@ -493,6 +493,9 @@ void Select_SetShader( const char* shader ){
 		Scene_PatchSetShader_Selected( GlobalSceneGraph(), shader );
 	}
 	Scene_BrushSetShader_Component_Selected( GlobalSceneGraph(), shader );
+	// One shader per trisoup surface: applies to selected trisoup primitives
+	// in every selection mode.
+	Scene_TriSoupSetShader_Selected( GlobalSceneGraph(), shader );
 }
 
 void Select_SetShader_Undo( const char* shader ){

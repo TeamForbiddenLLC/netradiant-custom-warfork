@@ -39,6 +39,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <vector>
@@ -53,10 +54,14 @@
 #include "scenelib.h"
 #include "selectionlib.h"
 #include "shaderlib.h"
+#include "signal/signalfwd.h"
 #include "string/string.h"
 #include "transformlib.h"
 
 class TriSoupInstance;
+
+void TriSoup_addTextureChangedCallback( const SignalHandler& handler );
+void TriSoup_textureChanged();
 
 enum class ETriSoupPrefab
 {
@@ -585,6 +590,12 @@ public:
 		}
 	}
 
+	// Sets the initial material on a freshly created node without an undo snapshot.
+	void initShader( const char* name ){
+		if ( name != nullptr && !string_empty( name ) ) {
+			assignShader( name );
+		}
+	}
 	const char* GetShader() const {
 		return m_shader.c_str();
 	}
@@ -596,6 +607,7 @@ public:
 		undoSave();
 		assignShader( name );
 		refreshPlanarUVsForTextureChange();
+		TriSoup_textureChanged();
 		SceneChangeNotify();
 	}
 	Shader* getShaderState() const {
@@ -779,6 +791,7 @@ public:
 		undoSave();
 
 		const SavedState& other = *static_cast<const SavedState*>( state );
+		const bool shaderChanged = !shader_equal( m_shader.c_str(), other.m_shader.c_str() );
 		assignShader( other.m_shader.c_str() );
 		m_vertices = other.m_vertices;
 		m_faces = other.m_faces;
@@ -790,6 +803,9 @@ public:
 		rebuildEdges();
 		topologyChanged();
 		geometryChanged();
+		if ( shaderChanged ) {
+			TriSoup_textureChanged();
+		}
 	}
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );
@@ -803,25 +819,39 @@ public:
 	void UpdateCachedData();
 
 	// --- Planar UV generation -------------------------------------------------
-	// Computes face-aligned planar UVs for `face` from its current loop and the
-	// primitive's texture size/default scale. Returns false for degenerate
-	// zero-area faces or missing vertices.
+	struct UVGeneratorSettings
+	{
+		TriSoupUVMode mode = TriSoupUVMode::Unset;
+		std::uint8_t axis = 0; // PlanarAxis: 0=X, 1=Y, 2=Z, 0xFF=dominant normal axis per face
+		float scaleU = 1.0f;
+		float scaleV = 1.0f;
+	};
+	// Computes planar UVs for `face` from its current loop, generator metadata
+	// (PlanarFace basis or PlanarAxis projection) and the primitive's texture
+	// size/default scale. Returns false for degenerate zero-area faces or
+	// missing vertices.
 	bool computePlanarFaceUVs( const TriSoupFace& face, std::vector<Vector2>& uvs ) const;
 	// Computes and stores face-aligned planar UVs for `face`. Returns false
 	// (and clears UVs + metadata) for degenerate faces or missing vertices.
 	bool applyPlanarFaceUVToFace( TriSoupFace& face );
-	// Regenerates PlanarFace UVs for every face. With dryRun only counts faces
-	// whose UVs/metadata would change. Apply refreshes cached render data.
-	std::size_t generatePlanarFaceUVs( bool dryRun = false );
-	// Generator mode for faces newly created by topology operations: PlanarFace
-	// unless every existing face is Atlas-mapped (then new geometry is stale).
-	TriSoupUVMode defaultNewFaceUVMode() const;
-	// Assigns default planar UVs to a newly created face (empty in atlas mode).
-	void assignDefaultNewFaceUV( TriSoupFace& face );
+	// Regenerates PlanarFace UVs for every face (scale multipliers over the
+	// default texture scale). With dryRun only counts faces whose UVs/metadata
+	// would change. Apply refreshes cached render data.
+	std::size_t generatePlanarFaceUVs( bool dryRun = false, float scaleU = 1.0f, float scaleV = 1.0f );
+	// Regenerates world-axis planar UVs. `axis`: -1 = dominant normal axis per
+	// face, 0/1/2 = explicit X/Y/Z projection axis.
+	std::size_t generatePlanarAxisUVs( bool dryRun, int axis, float scaleU = 1.0f, float scaleV = 1.0f );
+	// Generator settings for faces newly created by topology operations:
+	// inherits the primitive's planar mode (PlanarFace or PlanarAxis with
+	// dominant axis selection) unless every existing face is Atlas-mapped
+	// (then new geometry is stale/unset).
+	UVGeneratorSettings defaultNewFaceUVSettings() const;
+	// Assigns planar UVs (or clears UVs for Unset/Atlas) on a newly created face.
+	void applyUVSettingsToFace( TriSoupFace& face, const UVGeneratorSettings& settings ) const;
 	// Rebuild cached render data after UV-only changes.
 	void refreshUVData();
-	// Face-aligned planar UVs depend on the texture's pixel size; regenerate
-	// them for PlanarFace faces when the primitive's shader changes.
+	// Face-aligned/world-axis planar UVs depend on the texture's pixel size;
+	// regenerate them for planar-mapped faces when the shader changes.
 	void refreshPlanarUVsForTextureChange();
 };
 
@@ -2103,5 +2133,26 @@ inline TriSoup* Node_getTriSoup( scene::Node& node ){
 	return NodeTypeCast<TriSoup>::cast( node );
 }
 
+class TriSoupSelectedVisitor : public SelectionSystem::Visitor
+{
+	const std::function<void( TriSoupInstance& )>& m_functor;
+public:
+	explicit TriSoupSelectedVisitor( const std::function<void( TriSoupInstance& )>& functor ) : m_functor( functor ){
+	}
+	void visit( scene::Instance& instance ) const override {
+		if ( TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance ) ) {
+			m_functor( *triSoupInstance );
+		}
+	}
+};
+
+template<typename Functor>
+inline void Scene_forEachSelectedTriSoupInstance( const Functor& functor ){
+	const std::function<void( TriSoupInstance& )> callback( functor );
+	GlobalSelectionSystem().foreachSelected( TriSoupSelectedVisitor( callback ) );
+}
+
+void TriSoup_addTextureChangedCallback( const SignalHandler& handler );
+void TriSoup_textureChanged();
 void TriSoup_Construct();
 void TriSoup_Destroy();
