@@ -2620,9 +2620,9 @@ class SurfaceInspector
 	QWidget* m_page = nullptr;     // scroll area tab page in GroupDlg
 	NonModalEntry *m_textureEntry = nullptr;
 
-	// Controls that only apply to brush/patch texdefs and are greyed out while
-	// a trisoup surface is the selection, and trisoup-only Auto UV controls
-	// that are enabled only in that mode.
+	// Brush/patch-only controls (numeric texdef block, Texturing buttons,
+	// flags) are hidden while a trisoup is selected, and trisoup-only Auto UV
+	// controls are hidden otherwise; only the texture preview + entry are shared.
 	std::vector<QWidget*> m_nonTriSoupControls;
 	std::vector<QWidget*> m_triSoupOnlyControls;
 	QComboBox* m_triSoupAxis = nullptr;
@@ -3193,13 +3193,14 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				const int m_colLabel;
 				const int m_colField;
 				int m_row = 0;
-				void addRow( QWidget *label, QWidget *field ){
+				QWidget* addRow( QWidget *label, QWidget *field ){
 					m_grid->addWidget( label, m_row, m_colLabel );
 					m_grid->addWidget( field, m_row, m_colField );
 					++m_row;
+					return label;
 				}
-				void addRow( const char *label, QWidget *field ){
-					addRow( new QLabel( label ), field );
+				QWidget* addRow( const char *label, QWidget *field ){
+					return addRow( new QLabel( label ), field );
 				}
 			};
 
@@ -3211,21 +3212,21 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 					spin->setCallbacks( ApplyTexdef_HShiftCaller( *this ), UpdateCaller( *this ) );
 					m_hshiftIncrement.m_spin = spin;
 					m_nonTriSoupControls.push_back( spin );
-					adder.addRow( new SpinBoxLabel( "Horizontal shift", spin ), spin );
+					m_nonTriSoupControls.push_back( adder.addRow( new SpinBoxLabel( "Horizontal shift", spin ), spin ) );
 				}
 				{
 					auto *spin = new NonModalSpinner( -8192, 8192, 0, 2, 2 );
 					spin->setCallbacks( ApplyTexdef_VShiftCaller( *this ), UpdateCaller( *this ) );
 					m_vshiftIncrement.m_spin = spin;
 					m_nonTriSoupControls.push_back( spin );
-					adder.addRow( new SpinBoxLabel( "Vertical shift", spin ), spin );
+					m_nonTriSoupControls.push_back( adder.addRow( new SpinBoxLabel( "Vertical shift", spin ), spin ) );
 				}
 				{
 					auto *spin = new NonModalSpinner( -8192, 8192, .5, 5, .5 );
 					spin->setCallbacks( ApplyTexdef_HScaleCaller( *this ), UpdateCaller( *this ) );
 					m_hscaleIncrement.m_spin = spin;
 					m_nonTriSoupControls.push_back( spin );
-					adder.addRow( new SpinBoxLabel( "Horizontal stretch", spin ), spin );
+					m_nonTriSoupControls.push_back( adder.addRow( new SpinBoxLabel( "Horizontal stretch", spin ), spin ) );
 
 					auto *b = new QToolButton;
 					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
@@ -3238,7 +3239,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 					spin->setCallbacks( ApplyTexdef_VScaleCaller( *this ), UpdateCaller( *this ) );
 					m_vscaleIncrement.m_spin = spin;
 					m_nonTriSoupControls.push_back( spin );
-					adder.addRow( new SpinBoxLabel( "Vertical stretch", spin ), spin );
+					m_nonTriSoupControls.push_back( adder.addRow( new SpinBoxLabel( "Vertical stretch", spin ), spin ) );
 
 					auto *b = new QToolButton;
 					adder.m_grid->addWidget( b, adder.m_row - 1, adder.m_colLabel + 1 );
@@ -3251,7 +3252,7 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 					spin->setCallbacks( ApplyTexdef_RotationCaller( *this ), UpdateCaller( *this ) );
 					m_rotateIncrement.m_spin = spin;
 					m_nonTriSoupControls.push_back( spin );
-					adder.addRow( new SpinBoxLabel( "Rotate", spin ), spin );
+					m_nonTriSoupControls.push_back( adder.addRow( new SpinBoxLabel( "Rotate", spin ), spin ) );
 				}
 			}
 			{
@@ -3260,31 +3261,31 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hshiftIncrement ), Increment::CancelCaller( m_hshiftIncrement ) );
 					m_hshiftIncrement.m_entry = entry;
 					m_nonTriSoupControls.push_back( entry );
-					adder.addRow( "Step", entry );
+					m_nonTriSoupControls.push_back( adder.addRow( "Step", entry ) );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vshiftIncrement ), Increment::CancelCaller( m_vshiftIncrement ) );
 					m_vshiftIncrement.m_entry = entry;
 					m_nonTriSoupControls.push_back( entry );
-					adder.addRow( "Step", entry );
+					m_nonTriSoupControls.push_back( adder.addRow( "Step", entry ) );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_hscaleIncrement ), Increment::CancelCaller( m_hscaleIncrement ) );
 					m_hscaleIncrement.m_entry = entry;
 					m_nonTriSoupControls.push_back( entry );
-					adder.addRow( "Step", entry );
+					m_nonTriSoupControls.push_back( adder.addRow( "Step", entry ) );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_vscaleIncrement ), Increment::CancelCaller( m_vscaleIncrement ) );
 					m_vscaleIncrement.m_entry = entry;
 					m_nonTriSoupControls.push_back( entry );
-					adder.addRow( "Step", entry );
+					m_nonTriSoupControls.push_back( adder.addRow( "Step", entry ) );
 				}
 				{
 					auto *entry = new NonModalEntry( Increment::ApplyCaller( m_rotateIncrement ), Increment::CancelCaller( m_rotateIncrement ) );
 					m_rotateIncrement.m_entry = entry;
 					m_nonTriSoupControls.push_back( entry );
-					adder.addRow( "Step", entry );
+					m_nonTriSoupControls.push_back( adder.addRow( "Step", entry ) );
 				}
 			}
 		}
@@ -3350,7 +3351,9 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				                  [this]( double value ){ m_fitVertical = static_cast<float>( value ); } );
 			}
 			{
-				grid->addWidget( new QLabel( "Project:" ), 2, 0 );
+				auto *projectLabel = new QLabel( "Project:" );
+				grid->addWidget( projectLabel, 2, 0 );
+				m_nonTriSoupControls.push_back( projectLabel );
 			}
 			{
 				auto *b = new QPushButton( "Axial" );
@@ -3377,7 +3380,9 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				QObject::connect( b, &QAbstractButton::clicked, [](){ SurfaceInspector_ProjectTexture( eProjectCam, true ); } );
 			}
 			{
-				grid->addWidget( new QLabel( "Patch:" ), 3, 0 );
+				auto *patchLabel = new QLabel( "Patch:" );
+				grid->addWidget( patchLabel, 3, 0 );
+				m_nonTriSoupControls.push_back( patchLabel );
 			}
 			{
 				auto *b = new QPushButton( "Natural" );
@@ -3387,12 +3392,16 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				QObject::connect( b, &QAbstractButton::clicked, Patch_NaturalTexture );
 			}
 			if ( g_pGameDescription->mGameType == "doom3" ){
-				grid->addWidget( patch_tesselation_create(), 3, 2, 1, 2 );
+				auto *tesselation = patch_tesselation_create();
+				grid->addWidget( tesselation, 3, 2, 1, 2 );
+				m_nonTriSoupControls.push_back( tesselation );
 			}
 			// Trisoup Auto UV controls: same compact button row as the patch
 			// Natural button, with axis and scale options for planars.
 			{
-				grid->addWidget( new QLabel( "Trisoup:" ), 4, 0 );
+				auto *trisoupLabel = new QLabel( "Trisoup:" );
+				grid->addWidget( trisoupLabel, 4, 0 );
+				m_triSoupOnlyControls.push_back( trisoupLabel );
 			}
 			{
 				auto *b = new QPushButton( "Planar" );
@@ -3422,7 +3431,9 @@ void SurfaceInspector::BuildPage( QWidget* content ){
 				m_triSoupOnlyControls.push_back( combo );
 			}
 			{
-				grid->addWidget( new QLabel( "UV scale:" ), 5, 0 );
+				auto *uvScaleLabel = new QLabel( "UV scale:" );
+				grid->addWidget( uvScaleLabel, 5, 0 );
+				m_triSoupOnlyControls.push_back( uvScaleLabel );
 			}
 			{
 				auto *spin = new DoubleSpinBox( 0.01, 1000, 1.0, 3, 0.25 );
@@ -3612,19 +3623,19 @@ void SurfaceInspector::Update(){
 		}
 	}
 
-	// A trisoup surface has baked per-corner UVs, not a texdef projection or
-	// face flags: grey out the controls that cannot affect it and enable the
-	// trisoup Auto UV controls only for a trisoup selection.
+	// Brush/patch and trisoup surfaces share almost nothing (only the texture
+	// preview + entry): hide the brush/patch block while a trisoup is selected
+	// and the trisoup block otherwise.
 	for ( QWidget* widget : m_nonTriSoupControls )
 	{
 		if ( widget != nullptr ) {
-			widget->setEnabled( !s_trisoup_mode );
+			widget->setVisible( !s_trisoup_mode );
 		}
 	}
 	for ( QWidget* widget : m_triSoupOnlyControls )
 	{
 		if ( widget != nullptr ) {
-			widget->setEnabled( s_trisoup_mode );
+			widget->setVisible( s_trisoup_mode );
 		}
 	}
 }
