@@ -108,10 +108,6 @@ public:
 			return false;
 		}
 
-		if ( Node_isTriSoup( node ) ) {
-			return true; // temporary primitive: nothing is serialized yet
-		}
-
 		Entity* entity = Node_getEntity( node );
 		if ( entity != 0 ) {
 			if( entity->isContainer() && Node_getTraversable( node )->empty() && !string_equal( entity->getClassName(), "worldspawn" )

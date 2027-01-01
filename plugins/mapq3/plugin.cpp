@@ -24,6 +24,7 @@
 #include "iscriplib.h"
 #include "ibrush.h"
 #include "ipatch.h"
+#include "itrisoup.h"
 #include "ifiletypes.h"
 #include "ieclass.h"
 #include "qerplugin.h"
@@ -213,6 +214,7 @@ class MapDependencies :
 	public GlobalRadiantModuleRef,
 	public GlobalBrushModuleRef,
 	public GlobalPatchModuleRef,
+	public GlobalTriSoupModuleRef,
 	public GlobalFiletypesModuleRef,
 	public GlobalScripLibModuleRef,
 	public GlobalEntityClassManagerModuleRef,
@@ -247,6 +249,9 @@ public:
 		if ( primitive != 0 ) {
 			if ( string_equal( primitive, "patchDef2" ) ) {
 				return GlobalPatchModule::getTable().createPatch();
+			}
+			if ( string_equal( primitive, "trisoupDef" ) ) {
+				return GlobalTriSoupCreator().createTriSoup();
 			}
 			if( !m_formatDetected ){
 				EBrushType detectedFormat;

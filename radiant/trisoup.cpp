@@ -22,14 +22,28 @@
 #include "trisoup.h"
 
 #include "brush_primit.h"
+#include "iscriplib.h"
 #include "signal/signal.h"
+#include "stringio.h"
 #include "texturelib.h"
+#include "itrisoup.h"
+
+#include "modulesystem/moduleregistry.h"
+#include "modulesystem/singletonmodule.h"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <set>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -3782,4 +3796,982 @@ void TriSoup::UpdateCachedData(){
 	if ( !m_transformChanged ) {
 		SceneChangeNotify();
 	}
+}
+
+// ---------------------------------------------------------------------------
+// trisoupDef map serialization (spec: docs/extended-map-specs/trisoupDef.md)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+struct TriSoupImportFace
+{
+	std::vector<TriSoupId> m_vertices;
+	std::vector<Vector2> m_uvs;
+	std::vector<Vector3> m_normals;
+	std::uint8_t m_diagonal = 0;
+	TriSoupUVMode m_uvMode = TriSoupUVMode::Unset;
+	std::uint8_t m_uvAxis = 0;
+	float m_uvScaleU = 1.0f;
+	float m_uvScaleV = 1.0f;
+	std::vector<bool> m_reversed;
+};
+
+struct TriSoupImportExtensionEntry
+{
+	std::size_t m_line = 0;
+	int m_faceIndex = 0;
+	std::vector<std::string> m_tokens;
+};
+
+bool TriSoup_importParseSignedInt( const char* token, int& out ){
+	if ( token == 0 || *token == '\0' ) {
+		return false;
+	}
+	const char* p = token;
+	if ( *p == '+' || *p == '-' ) {
+		++p;
+	}
+	if ( *p == '\0' ) {
+		return false;
+	}
+	for ( ; *p != '\0'; ++p )
+	{
+		if ( *p < '0' || *p > '9' ) {
+			return false;
+		}
+	}
+	errno = 0;
+	char* end = 0;
+	const long long value = std::strtoll( token, &end, 10 );
+	if ( end == token || *end != '\0' || errno == ERANGE || value < INT_MIN || value > INT_MAX ) {
+		return false;
+	}
+	out = static_cast<int>( value );
+	return true;
+}
+
+bool TriSoup_importParsePositiveIndex( const char* token, std::size_t limit, std::size_t& out ){
+	if ( token == 0 || *token == '\0' ) {
+		return false;
+	}
+	unsigned long long value = 0;
+	for ( const char* p = token; *p != '\0'; ++p )
+	{
+		if ( *p < '0' || *p > '9' ) {
+			return false;
+		}
+		const unsigned int digit = static_cast<unsigned int>( *p - '0' );
+		if ( value > ( std::numeric_limits<unsigned long long>::max() - digit ) / 10 ) {
+			return false;
+		}
+		value = value * 10 + digit;
+	}
+	if ( value == 0 || value > limit ) {
+		return false;
+	}
+	out = static_cast<std::size_t>( value - 1 );
+	return true;
+}
+
+bool TriSoup_importParseFloat( const char* token, float& out ){
+	if ( token == 0 || *token == '\0' ) {
+		return false;
+	}
+	for ( const char* p = token; *p != '\0'; ++p )
+	{
+		const char c = *p;
+		const bool allowed = ( c >= '0' && c <= '9' ) || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E';
+		if ( !allowed ) {
+			return false;
+		}
+	}
+	errno = 0;
+	char* end = 0;
+	const double value = std::strtod( token, &end );
+	if ( end == token || *end != '\0' || errno == ERANGE || !std::isfinite( value ) ) {
+		return false;
+	}
+	const float result = static_cast<float>( value );
+	if ( !std::isfinite( result ) ) {
+		return false;
+	}
+	out = result;
+	return true;
+}
+
+std::string TriSoup_formatFloatToken( float value ){
+	if ( value == 0.0f ) {
+		return std::string( "0" );
+	}
+	char buffer[64];
+	std::snprintf( buffer, sizeof( buffer ), "%.9g", static_cast<double>( value ) );
+	return std::string( buffer );
+}
+
+void TriSoup_exportFloatToken( TokenWriter& writer, float value ){
+	writer.writeToken( TriSoup_formatFloatToken( value ).c_str() );
+}
+
+const char* TriSoup_uvModeName( TriSoupUVMode mode ){
+	switch ( mode )
+	{
+	case TriSoupUVMode::Unset:
+		return "unset";
+	case TriSoupUVMode::PlanarFace:
+		return "planar_face";
+	case TriSoupUVMode::PlanarAxis:
+		return "planar_axis";
+	case TriSoupUVMode::Atlas:
+		return "atlas";
+	case TriSoupUVMode::Custom:
+		return "custom";
+	}
+	return "unset";
+}
+
+bool TriSoup_importParseUVMode( const char* value, TriSoupUVMode& mode ){
+	if ( std::strcmp( value, "unset" ) == 0 ) {
+		mode = TriSoupUVMode::Unset;
+	}
+	else if ( std::strcmp( value, "planar_face" ) == 0 ) {
+		mode = TriSoupUVMode::PlanarFace;
+	}
+	else if ( std::strcmp( value, "planar_axis" ) == 0 ) {
+		mode = TriSoupUVMode::PlanarAxis;
+	}
+	else if ( std::strcmp( value, "atlas" ) == 0 ) {
+		mode = TriSoupUVMode::Atlas;
+	}
+	else if ( std::strcmp( value, "custom" ) == 0 ) {
+		mode = TriSoupUVMode::Custom;
+	}
+	else
+	{
+		return false;
+	}
+	return true;
+}
+
+std::size_t TriSoup_faceTriangleCountForCorners( std::size_t corners ){
+	if ( corners == 3 ) {
+		return 1;
+	}
+	if ( corners == 4 ) {
+		return 2;
+	}
+	if ( corners >= 5 ) {
+		return corners - 2;
+	}
+	return 0;
+}
+
+void TriSoup_importWarnLine( std::size_t line, const std::string& message ){
+	globalWarningStream() << line << ": trisoupDef: " << message << '\n';
+}
+
+void TriSoup_importApplyExtensionEntry( TriSoupImportFace& face, const TriSoupImportExtensionEntry& entry ){
+	const std::size_t line = entry.m_line;
+	for ( const std::string& token : entry.m_tokens )
+	{
+		const std::size_t equals = token.find( '=' );
+		if ( equals == std::string::npos || equals == 0 ) {
+			TriSoup_importWarnLine( line, "ignoring malformed trisoup-face token '" + token + "'" );
+			continue;
+		}
+		const std::string key = token.substr( 0, equals );
+		const std::string value = token.substr( equals + 1 );
+		if ( key == "diagonal" ) {
+			int diagonal = 0;
+			if ( !TriSoup_importParseSignedInt( value.c_str(), diagonal ) || ( diagonal != 0 && diagonal != 1 ) ) {
+				TriSoup_importWarnLine( line, "ignoring invalid diagonal value '" + value + "'" );
+				continue;
+			}
+			face.m_diagonal = ( face.m_vertices.size() == 4 && diagonal == 1 ) ? 1 : 0;
+		}
+		else if ( key == "uv_mode" ) {
+			TriSoupUVMode mode = TriSoupUVMode::Unset;
+			if ( !TriSoup_importParseUVMode( value.c_str(), mode ) ) {
+				TriSoup_importWarnLine( line, "unknown uv_mode '" + value + "', using unset" );
+				face.m_uvMode = TriSoupUVMode::Unset;
+				continue;
+			}
+			face.m_uvMode = mode;
+		}
+		else if ( key == "uv_axis" ) {
+			int axis = 0;
+			if ( !TriSoup_importParseSignedInt( value.c_str(), axis ) || axis < 0 || axis > 2 ) {
+				TriSoup_importWarnLine( line, "invalid uv_axis '" + value + "', using 0" );
+				face.m_uvAxis = 0;
+				continue;
+			}
+			face.m_uvAxis = static_cast<std::uint8_t>( axis );
+		}
+		else if ( key == "uv_scale" ) {
+			const std::size_t comma = value.find( ',' );
+			if ( comma == std::string::npos || value.find( ',', comma + 1 ) != std::string::npos || comma == 0 || comma + 1 >= value.size() ) {
+				TriSoup_importWarnLine( line, "ignoring malformed uv_scale '" + value + "'" );
+				continue;
+			}
+			const std::string first = value.substr( 0, comma );
+			const std::string second = value.substr( comma + 1 );
+			float scaleU = 1.0f;
+			float scaleV = 1.0f;
+			if ( !TriSoup_importParseFloat( first.c_str(), scaleU ) || !TriSoup_importParseFloat( second.c_str(), scaleV ) ) {
+				TriSoup_importWarnLine( line, "ignoring malformed uv_scale '" + value + "'" );
+				continue;
+			}
+			if ( !( scaleU > 0.0f ) || !( scaleV > 0.0f ) ) {
+				TriSoup_importWarnLine( line, "non-positive uv_scale '" + value + "', using 1,1" );
+				scaleU = 1.0f;
+				scaleV = 1.0f;
+			}
+			face.m_uvScaleU = scaleU;
+			face.m_uvScaleV = scaleV;
+		}
+		else if ( key == "reversed" ) {
+			std::vector<bool> bits;
+			bool valid = true;
+			std::size_t start = 0;
+			while ( start <= value.size() )
+			{
+				const std::size_t comma = value.find( ',', start );
+				const std::string part = comma == std::string::npos ? value.substr( start ) : value.substr( start, comma - start );
+				if ( part == "0" ) {
+					bits.push_back( false );
+				}
+				else if ( part == "1" ) {
+					bits.push_back( true );
+				}
+				else
+				{
+					valid = false;
+					break;
+				}
+				if ( comma == std::string::npos ) {
+					break;
+				}
+				start = comma + 1;
+				if ( start == value.size() ) {
+					valid = false; // trailing comma
+					break;
+				}
+			}
+			const std::size_t expected = TriSoup_faceTriangleCountForCorners( face.m_vertices.size() );
+			if ( !valid || bits.size() != expected ) {
+				TriSoup_importWarnLine( line, "ignoring malformed reversed mask '" + value + "'" );
+				continue;
+			}
+			face.m_reversed = std::move( bits );
+		}
+		else
+		{
+			// Unknown keys are ignored for forward compatibility.
+		}
+	}
+	if ( face.m_uvMode != TriSoupUVMode::PlanarAxis ) {
+		face.m_uvAxis = 0;
+	}
+}
+}
+
+bool TriSoup::importTokens( Tokeniser& tokeniser ){
+	tokeniser.nextLine();
+	RETURN_FALSE_IF_FAIL( Tokeniser_parseToken( tokeniser, "{" ) );
+
+	// Header: shader, contents, surfaceFlags, collisionType on one line.
+	tokeniser.nextLine();
+	const char* shaderTokenRaw = tokeniser.getToken();
+	if ( shaderTokenRaw == 0 ) {
+		Tokeniser_unexpectedError( tokeniser, shaderTokenRaw, "#trisoup-shader" );
+		return false;
+	}
+	const std::string shaderToken( shaderTokenRaw );
+	const std::size_t headerLine = tokeniser.getLine();
+	int headerInts[3] = { 0, 0, 4 };
+	for ( std::size_t i = 0; i != 3; ++i )
+	{
+		const char* token = tokeniser.getToken();
+		if ( token == 0 || tokeniser.getLine() != headerLine ) {
+			Tokeniser_unexpectedError( tokeniser, token, "#trisoup-header-integer" );
+			return false;
+		}
+		if ( !TriSoup_importParseSignedInt( token, headerInts[i] ) ) {
+			Tokeniser_unexpectedError( tokeniser, token, "#integer" );
+			return false;
+		}
+	}
+	if ( Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+		globalErrorStream() << headerLine << ": trisoupDef: extra token on header line\n";
+		return false;
+	}
+
+	int collisionType = headerInts[2];
+	if ( collisionType < 0 || collisionType > 6 ) {
+		globalWarningStream() << headerLine << ": trisoupDef: collision type " << collisionType
+		                      << " out of range, using Extrude (4)\n";
+		collisionType = 4;
+	}
+
+	std::vector<Vector3> positions;
+	std::vector<Vector2> texcoords;
+	std::vector<Vector3> normals;
+	std::vector<TriSoupImportFace> faces;
+	std::vector<TriSoupImportExtensionEntry> extensions;
+	bool sawO = false;
+	bool sawVersion = false;
+	bool readError = false;
+
+	auto tokenOnLine = [&]( const std::size_t line, const char* expected ) -> const char* {
+		if ( !Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+			Tokeniser_unexpectedError( tokeniser, 0, expected );
+			return 0;
+		}
+		const char* token = tokeniser.getToken();
+		if ( token == 0 ) {
+			Tokeniser_unexpectedError( tokeniser, token, expected );
+			return 0;
+		}
+		return token;
+	};
+
+	for (;; )
+	{
+		tokeniser.nextLine();
+		const char* statementRaw = tokeniser.getToken();
+		if ( statementRaw == 0 ) {
+			Tokeniser_unexpectedError( tokeniser, statementRaw, "#trisoupDef-statement" );
+			readError = true;
+			break;
+		}
+		const std::size_t line = tokeniser.getLine();
+		const std::string statement( statementRaw );
+
+		if ( statement == "}" ) {
+			tokeniser.nextLine();
+			if ( !Tokeniser_parseToken( tokeniser, "}" ) ) {
+				readError = true;
+			}
+			break;
+		}
+		if ( statement[0] == '#' ) {
+			Tokeniser_skipToNextLine( tokeniser );
+			continue;
+		}
+		if ( statement == "trisoupDef" ) {
+			if ( sawVersion ) {
+				globalErrorStream() << line << ": trisoupDef: duplicate version line\n";
+				readError = true;
+				break;
+			}
+			sawVersion = true;
+			const char* versionToken = tokenOnLine( line, "#trisoupDef-version" );
+			if ( versionToken == 0 ) {
+				readError = true;
+				break;
+			}
+			int version = 0;
+			if ( !TriSoup_importParseSignedInt( versionToken, version ) ) {
+				Tokeniser_unexpectedError( tokeniser, versionToken, "#integer" );
+				readError = true;
+				break;
+			}
+			Tokeniser_skipToNextLine( tokeniser );
+			if ( version != 1 ) {
+				globalErrorStream() << line << ": trisoupDef: unsupported version " << version << '\n';
+				readError = true;
+				break;
+			}
+			continue;
+		}
+		if ( statement == "o" ) {
+			if ( sawO ) {
+				globalErrorStream() << line << ": trisoupDef: second mesh object 'o' is not supported in version 1\n";
+				readError = true;
+				break;
+			}
+			sawO = true;
+			const char* name = tokenOnLine( line, "#object-name" );
+			if ( name == 0 ) {
+				readError = true;
+				break;
+			}
+			Tokeniser_skipToNextLine( tokeniser );
+			continue;
+		}
+		if ( statement == "usemtl" ) {
+			// Informational dead data; the header shader is authoritative.
+			Tokeniser_skipToNextLine( tokeniser );
+			continue;
+		}
+		if ( statement == "v" ) {
+			float values[3];
+			bool ok = true;
+			for ( std::size_t i = 0; i != 3; ++i )
+			{
+				const char* token = tokenOnLine( line, "#vertex-coordinate" );
+				if ( token == 0 ) {
+					ok = false;
+					break;
+				}
+				if ( !TriSoup_importParseFloat( token, values[i] ) ) {
+					Tokeniser_unexpectedError( tokeniser, token, "#number" );
+					ok = false;
+					break;
+				}
+			}
+			if ( !ok ) {
+				readError = true;
+				break;
+			}
+			if ( Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+				globalErrorStream() << line << ": trisoupDef: extra token on 'v' line\n";
+				readError = true;
+				break;
+			}
+			positions.emplace_back( values[0], values[1], values[2] );
+			continue;
+		}
+		if ( statement == "vt" ) {
+			float values[2];
+			bool ok = true;
+			for ( std::size_t i = 0; i != 2; ++i )
+			{
+				const char* token = tokenOnLine( line, "#texture-coordinate" );
+				if ( token == 0 ) {
+					ok = false;
+					break;
+				}
+				if ( !TriSoup_importParseFloat( token, values[i] ) ) {
+					Tokeniser_unexpectedError( tokeniser, token, "#number" );
+					ok = false;
+					break;
+				}
+			}
+			if ( !ok ) {
+				readError = true;
+				break;
+			}
+			if ( Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+				globalErrorStream() << line << ": trisoupDef: extra token on 'vt' line\n";
+				readError = true;
+				break;
+			}
+			texcoords.emplace_back( values[0], values[1] );
+			continue;
+		}
+		if ( statement == "vn" ) {
+			float values[3];
+			bool ok = true;
+			for ( std::size_t i = 0; i != 3; ++i )
+			{
+				const char* token = tokenOnLine( line, "#normal-coordinate" );
+				if ( token == 0 ) {
+					ok = false;
+					break;
+				}
+				if ( !TriSoup_importParseFloat( token, values[i] ) ) {
+					Tokeniser_unexpectedError( tokeniser, token, "#number" );
+					ok = false;
+					break;
+				}
+			}
+			if ( !ok ) {
+				readError = true;
+				break;
+			}
+			if ( Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+				globalErrorStream() << line << ": trisoupDef: extra token on 'vn' line\n";
+				readError = true;
+				break;
+			}
+			const double length = std::sqrt( static_cast<double>( values[0] ) * values[0]
+			                               + static_cast<double>( values[1] ) * values[1]
+			                               + static_cast<double>( values[2] ) * values[2] );
+			if ( !( length > 0.0 ) || !std::isfinite( length ) ) {
+				globalErrorStream() << line << ": trisoupDef: zero-length normal\n";
+				readError = true;
+				break;
+			}
+			const Vector3 normal(
+				static_cast<float>( values[0] / length ),
+				static_cast<float>( values[1] / length ),
+				static_cast<float>( values[2] / length )
+			);
+			if ( !std::isfinite( normal.x() ) || !std::isfinite( normal.y() ) || !std::isfinite( normal.z() ) ) {
+				globalErrorStream() << line << ": trisoupDef: invalid normal\n";
+				readError = true;
+				break;
+			}
+			normals.push_back( normal );
+			continue;
+		}
+		if ( statement == "f" ) {
+			TriSoupImportFace face;
+			std::set<std::size_t> usedPositions;
+			bool hasUV = false;
+			bool hasNormal = false;
+			bool patternSet = false;
+			bool ok = true;
+			while ( Tokeniser_inlineTokenAvailable( tokeniser ) )
+			{
+				const char* cornerRaw = tokeniser.getToken();
+				if ( cornerRaw == 0 || tokeniser.getLine() != line ) {
+					ok = false;
+					break;
+				}
+				const std::string corner( cornerRaw );
+				std::vector<std::string> parts;
+				std::size_t start = 0;
+				for (;; )
+				{
+					const std::size_t slash = corner.find( '/', start );
+					if ( slash == std::string::npos ) {
+						parts.push_back( corner.substr( start ) );
+						break;
+					}
+					parts.push_back( corner.substr( start, slash - start ) );
+					start = slash + 1;
+				}
+				if ( parts.empty() || parts.size() > 3 || parts[0].empty() ) {
+					Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner" );
+					ok = false;
+					break;
+				}
+				std::size_t positionIndex = 0;
+				if ( !TriSoup_importParsePositiveIndex( parts[0].c_str(), positions.size(), positionIndex ) ) {
+					Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-vertex" );
+					ok = false;
+					break;
+				}
+				bool cornerHasUV = false;
+				bool cornerHasNormal = false;
+				std::size_t uvIndex = 0;
+				std::size_t normalIndex = 0;
+				if ( parts.size() == 2 ) {
+					if ( parts[1].empty() ) {
+						Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-uv" );
+						ok = false;
+						break;
+					}
+					if ( !TriSoup_importParsePositiveIndex( parts[1].c_str(), texcoords.size(), uvIndex ) ) {
+						Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-uv" );
+						ok = false;
+						break;
+					}
+					cornerHasUV = true;
+				}
+				else if ( parts.size() == 3 ) {
+					if ( parts[2].empty() ) {
+						Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-normal" );
+						ok = false;
+						break;
+					}
+					if ( !TriSoup_importParsePositiveIndex( parts[2].c_str(), normals.size(), normalIndex ) ) {
+						Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-normal" );
+						ok = false;
+						break;
+					}
+					cornerHasNormal = true;
+					if ( !parts[1].empty() ) {
+						if ( !TriSoup_importParsePositiveIndex( parts[1].c_str(), texcoords.size(), uvIndex ) ) {
+							Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-uv" );
+							ok = false;
+							break;
+						}
+						cornerHasUV = true;
+					}
+				}
+				if ( !patternSet ) {
+					patternSet = true;
+					hasUV = cornerHasUV;
+					hasNormal = cornerHasNormal;
+				}
+				else if ( hasUV != cornerHasUV || hasNormal != cornerHasNormal ) {
+					Tokeniser_unexpectedError( tokeniser, corner.c_str(), "#face-corner-pattern" );
+					ok = false;
+					break;
+				}
+				if ( !usedPositions.insert( positionIndex ).second ) {
+					globalErrorStream() << line << ": trisoupDef: repeated vertex index within one face\n";
+					ok = false;
+					break;
+				}
+				face.m_vertices.push_back( static_cast<TriSoupId>( positionIndex ) );
+				if ( hasUV ) {
+					face.m_uvs.push_back( texcoords[uvIndex] );
+				}
+				if ( hasNormal ) {
+					face.m_normals.push_back( normals[normalIndex] );
+				}
+			}
+			if ( !ok ) {
+				readError = true;
+				break;
+			}
+			if ( face.m_vertices.size() < 3 ) {
+				globalErrorStream() << line << ": trisoupDef: face has fewer than 3 corners\n";
+				readError = true;
+				break;
+			}
+			faces.push_back( std::move( face ) );
+			continue;
+		}
+		if ( statement == "trisoup-face" ) {
+			if ( !Tokeniser_inlineTokenAvailable( tokeniser ) ) {
+				TriSoup_importWarnLine( line, "ignoring trisoup-face entry without face index" );
+				continue;
+			}
+			const char* indexToken = tokeniser.getToken();
+			if ( indexToken == 0 || tokeniser.getLine() != line ) {
+				TriSoup_importWarnLine( line, "ignoring trisoup-face entry without face index" );
+				continue;
+			}
+			int faceIndex = 0;
+			if ( !TriSoup_importParseSignedInt( indexToken, faceIndex ) || faceIndex < 1 ) {
+				TriSoup_importWarnLine( line, "ignoring trisoup-face entry with invalid face index" );
+				Tokeniser_skipToNextLine( tokeniser );
+				continue;
+			}
+			TriSoupImportExtensionEntry entry;
+			entry.m_line = line;
+			entry.m_faceIndex = faceIndex;
+			while ( Tokeniser_inlineTokenAvailable( tokeniser ) )
+			{
+				const char* keyToken = tokeniser.getToken();
+				if ( keyToken == 0 || tokeniser.getLine() != line ) {
+					break;
+				}
+				entry.m_tokens.emplace_back( keyToken );
+			}
+			extensions.push_back( std::move( entry ) );
+			continue;
+		}
+
+		// Unknown statements (including unknown cheat comments) are skipped
+		// line-wise for forward compatibility.
+		Tokeniser_skipToNextLine( tokeniser );
+	}
+
+	if ( readError ) {
+		return false;
+	}
+
+	for ( const TriSoupImportExtensionEntry& entry : extensions )
+	{
+		if ( entry.m_faceIndex < 1 || static_cast<std::size_t>( entry.m_faceIndex ) > faces.size() ) {
+			TriSoup_importWarnLine( entry.m_line, "ignoring trisoup-face entry for out-of-range face " + std::to_string( entry.m_faceIndex ) );
+			continue;
+		}
+		TriSoup_importApplyExtensionEntry( faces[static_cast<std::size_t>( entry.m_faceIndex - 1 )], entry );
+	}
+
+	const std::size_t vertexCount = positions.size();
+	const std::size_t faceCount = faces.size();
+	if ( vertexCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() )
+	  || faceCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() )
+	  || vertexCount + faceCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() ) ) {
+		globalErrorStream() << "trisoupDef: mesh has too many elements\n";
+		return false;
+	}
+
+	std::string fullShader;
+	if ( shaderToken == "NULL" ) {
+		fullShader = texdef_name_default();
+	}
+	else
+	{
+		fullShader = GlobalTexturePrefix_get();
+		fullShader += shaderToken;
+	}
+	initShader( fullShader.c_str() );
+	m_contentFlags = headerInts[0];
+	m_surfaceFlags = headerInts[1];
+	m_collisionType = collisionType;
+
+	m_vertices.clear();
+	m_vertices.reserve( vertexCount );
+	for ( std::size_t i = 0; i != vertexCount; ++i )
+	{
+		m_vertices.emplace_back( static_cast<TriSoupId>( i ), positions[i] );
+	}
+	m_faces.clear();
+	m_faces.reserve( faceCount );
+	for ( std::size_t i = 0; i != faceCount; ++i )
+	{
+		TriSoupImportFace& imported = faces[i];
+		TriSoupFace face( static_cast<TriSoupId>( vertexCount + i ), imported.m_vertices, imported.m_diagonal );
+		face.m_uvs = std::move( imported.m_uvs );
+		face.m_normals = std::move( imported.m_normals );
+		face.m_uvMode = imported.m_uvMode;
+		face.m_uvAxis = imported.m_uvAxis;
+		face.m_uvScaleU = imported.m_uvScaleU;
+		face.m_uvScaleV = imported.m_uvScaleV;
+		m_faces.push_back( std::move( face ) );
+	}
+	m_nextId = static_cast<TriSoupId>( vertexCount + faceCount );
+	rebuildVertexLookup();
+
+	tessellate();
+	rebuildTriangleLookup();
+	for ( std::size_t i = 0; i != faceCount; ++i )
+	{
+		if ( faces[i].m_reversed.empty() ) {
+			continue;
+		}
+		const TriSoupId faceId = m_faces[i].m_id;
+		const auto found = m_faceTriangles.find( faceId );
+		if ( found == m_faceTriangles.end() ) {
+			continue;
+		}
+		for ( std::size_t local = 0; local != found->second.size() && local < faces[i].m_reversed.size(); ++local )
+		{
+			m_triangles[found->second[local]].m_reversed = faces[i].m_reversed[local];
+		}
+	}
+	TriSoup_buildIndices( m_triangles, m_indices );
+	rebuildTriangleLookup();
+	topologyChanged();
+	geometryChanged();
+	return true;
+}
+
+void TriSoup::exportTokens( TokenWriter& writer ) const {
+	writer.writeToken( "{" );
+	writer.nextLine();
+	writer.writeToken( "trisoupDef" );
+	writer.nextLine();
+	writer.writeToken( "{" );
+	writer.nextLine();
+
+	const char* textureName = shader_get_textureName( m_shader.c_str() );
+	const char* shaderToken = string_empty( textureName ) ? "NULL" : textureName;
+
+	writer.writeToken( shaderToken );
+	writer.writeInteger( m_contentFlags );
+	writer.writeInteger( m_surfaceFlags );
+	writer.writeInteger( m_collisionType );
+	writer.nextLine();
+
+	writer.writeToken( "//@$&" );
+	writer.writeToken( "trisoupDef" );
+	writer.writeUnsigned( 1 );
+	writer.nextLine();
+
+	writer.writeToken( "o" );
+	writer.writeToken( "trisoup" );
+	writer.nextLine();
+	writer.writeToken( "usemtl" );
+	writer.writeToken( shaderToken );
+	writer.nextLine();
+
+	for ( const TriSoupVertex& vertex : m_vertices )
+	{
+		writer.writeToken( "v" );
+		TriSoup_exportFloatToken( writer, vertex.m_position.x() );
+		TriSoup_exportFloatToken( writer, vertex.m_position.y() );
+		TriSoup_exportFloatToken( writer, vertex.m_position.z() );
+		writer.nextLine();
+	}
+
+	typedef std::map<std::pair<float, float>, std::size_t> UVIndexMap;
+	typedef std::map<std::array<float, 3>, std::size_t> NormalIndexMap;
+	std::vector<Vector2> vtList;
+	std::vector<Vector3> vnList;
+	UVIndexMap vtLookup;
+	NormalIndexMap vnLookup;
+	std::vector<std::vector<std::size_t>> faceVTIndices( m_faces.size() );
+	std::vector<std::vector<std::size_t>> faceVNIndices( m_faces.size() );
+
+	for ( std::size_t faceIndex = 0; faceIndex != m_faces.size(); ++faceIndex )
+	{
+		const TriSoupFace& face = m_faces[faceIndex];
+		if ( face.hasUVs() ) {
+			for ( const Vector2& uv : face.m_uvs )
+			{
+				const auto key = std::make_pair( uv.x(), uv.y() );
+				auto found = vtLookup.find( key );
+				if ( found == vtLookup.end() ) {
+					const std::size_t index = vtList.size();
+					vtList.push_back( uv );
+					found = vtLookup.emplace( key, index ).first;
+				}
+				faceVTIndices[faceIndex].push_back( found->second + 1 );
+			}
+		}
+		if ( face.hasNormals() ) {
+			for ( const Vector3& normal : face.m_normals )
+			{
+				const std::array<float, 3> key = { { normal.x(), normal.y(), normal.z() } };
+				auto found = vnLookup.find( key );
+				if ( found == vnLookup.end() ) {
+					const std::size_t index = vnList.size();
+					vnList.push_back( normal );
+					found = vnLookup.emplace( key, index ).first;
+				}
+				faceVNIndices[faceIndex].push_back( found->second + 1 );
+			}
+		}
+	}
+
+	for ( const Vector2& uv : vtList )
+	{
+		writer.writeToken( "vt" );
+		TriSoup_exportFloatToken( writer, uv.x() );
+		TriSoup_exportFloatToken( writer, uv.y() );
+		writer.nextLine();
+	}
+	for ( const Vector3& normal : vnList )
+	{
+		writer.writeToken( "vn" );
+		TriSoup_exportFloatToken( writer, normal.x() );
+		TriSoup_exportFloatToken( writer, normal.y() );
+		TriSoup_exportFloatToken( writer, normal.z() );
+		writer.nextLine();
+	}
+
+	for ( std::size_t faceIndex = 0; faceIndex != m_faces.size(); ++faceIndex )
+	{
+		const TriSoupFace& face = m_faces[faceIndex];
+		const bool hasUVs = face.hasUVs();
+		const bool hasNormals = face.hasNormals();
+		writer.writeToken( "f" );
+		for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner )
+		{
+			const auto vertexFound = m_vertexIndices.find( face.m_vertices[corner] );
+			const std::size_t vertexIndex = vertexFound != m_vertexIndices.end() ? vertexFound->second + 1 : 1;
+			std::string token = std::to_string( vertexIndex );
+			if ( hasUVs && hasNormals ) {
+				token += "/" + std::to_string( faceVTIndices[faceIndex][corner] )
+				      + "/" + std::to_string( faceVNIndices[faceIndex][corner] );
+			}
+			else if ( hasUVs ) {
+				token += "/" + std::to_string( faceVTIndices[faceIndex][corner] );
+			}
+			else if ( hasNormals ) {
+				token += "//" + std::to_string( faceVNIndices[faceIndex][corner] );
+			}
+			writer.writeToken( token.c_str() );
+		}
+		writer.nextLine();
+	}
+
+	const TriSoupWindingOverrides windingOverrides = captureWindingOverrides();
+	std::vector<std::vector<std::string>> extensionLines;
+	for ( std::size_t faceIndex = 0; faceIndex != m_faces.size(); ++faceIndex )
+	{
+		const TriSoupFace& face = m_faces[faceIndex];
+		const bool diagonal = face.m_vertices.size() == 4 && face.m_diagonal != 0;
+		const bool customMode = face.m_uvMode != TriSoupUVMode::Unset;
+		const bool customAxis = face.m_uvMode == TriSoupUVMode::PlanarAxis && face.m_uvAxis != 0;
+		const bool customScale = face.m_uvScaleU != 1.0f || face.m_uvScaleV != 1.0f;
+		std::vector<bool> reversed;
+		const auto overrideFound = windingOverrides.find( face.m_id );
+		if ( overrideFound != windingOverrides.end() ) {
+			reversed = overrideFound->second;
+		}
+		bool anyReversed = false;
+		for ( const bool bit : reversed )
+		{
+			anyReversed = anyReversed || bit;
+		}
+		if ( !diagonal && !customMode && !customAxis && !customScale && !anyReversed ) {
+			continue;
+		}
+
+		std::vector<std::string> tokens;
+		tokens.push_back( "//@$&" );
+		tokens.push_back( "trisoup-face" );
+		tokens.push_back( std::to_string( faceIndex + 1 ) );
+		if ( diagonal ) {
+			tokens.push_back( "diagonal=1" );
+		}
+		if ( customMode ) {
+			tokens.push_back( std::string( "uv_mode=" ) + TriSoup_uvModeName( face.m_uvMode ) );
+		}
+		if ( customAxis ) {
+			tokens.push_back( "uv_axis=" + std::to_string( static_cast<unsigned int>( face.m_uvAxis ) ) );
+		}
+		if ( customScale ) {
+			tokens.push_back( "uv_scale=" + TriSoup_formatFloatToken( face.m_uvScaleU ) + "," + TriSoup_formatFloatToken( face.m_uvScaleV ) );
+		}
+		if ( anyReversed ) {
+			const std::size_t triangleCount = TriSoup_faceTriangleCountForCorners( face.m_vertices.size() );
+			std::string mask = "reversed=";
+			for ( std::size_t i = 0; i != triangleCount; ++i )
+			{
+				if ( i != 0 ) {
+					mask += ",";
+				}
+				const bool bit = i < reversed.size() ? reversed[i] : false;
+				mask += bit ? "1" : "0";
+			}
+			tokens.push_back( mask );
+		}
+		extensionLines.push_back( std::move( tokens ) );
+	}
+
+	if ( !extensionLines.empty() ) {
+		writer.writeToken( "//" );
+		writer.writeToken( "trisoupDef" );
+		writer.writeToken( "expansion" );
+		writer.writeToken( "(not" );
+		writer.writeToken( "part" );
+		writer.writeToken( "of" );
+		writer.writeToken( "OBJ:" );
+		writer.writeToken( "per-face" );
+		writer.writeToken( "diagonal," );
+		writer.writeToken( "winding" );
+		writer.writeToken( "overrides," );
+		writer.writeToken( "UV" );
+		writer.writeToken( "metadata)" );
+		writer.nextLine();
+		for ( const std::vector<std::string>& lineTokens : extensionLines )
+		{
+			for ( const std::string& token : lineTokens )
+			{
+				writer.writeToken( token.c_str() );
+			}
+			writer.nextLine();
+		}
+	}
+
+	writer.writeToken( "}" );
+	writer.nextLine();
+	writer.writeToken( "}" );
+	writer.nextLine();
+}
+
+namespace
+{
+class TriSoupCreatorImpl final : public TriSoupCreator
+{
+public:
+	scene::Node& createTriSoup() override {
+		return ( new TriSoupNode() )->node();
+	}
+};
+
+TriSoupCreatorImpl g_triSoupCreator;
+
+class TriSoupAPI final : public TypeSystemRef
+{
+	TriSoupCreator* m_creator;
+public:
+	typedef TriSoupCreator Type;
+	STRING_CONSTANT( Name, "*" );
+
+	TriSoupAPI(){
+		m_creator = &g_triSoupCreator;
+	}
+	~TriSoupAPI(){
+	}
+	TriSoupCreator* getTable(){
+		return m_creator;
+	}
+};
+
+typedef SingletonModule<TriSoupAPI, NullDependencies> TriSoupModule;
+typedef Static<TriSoupModule> StaticTriSoupModule;
+StaticRegisterModule staticRegisterTriSoup( StaticTriSoupModule::instance() );
 }

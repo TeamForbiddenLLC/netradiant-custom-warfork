@@ -15,7 +15,7 @@ The hook loads the host map normally, inspects the live scene, writes PASS/FAIL 
 - `C:\Users\German\Documents\My Games\Warfork 2.1\basewf\models\mapobjects\wdm16\source\*.map` contains standard prefab source candidates; matching `.ase` files are in `...\wdm16\*.ase`.
 - `studies/prefab-test/` (local, ignored) contains generated host maps used during development: single/multiple prefab instances, rotations/uniform scale, missing sources, and `pairs_host.map` with all 26 matching `.map`/`.ase` pairs.
 - `studies/prefab-filtered-keys.md` lists the keys currently dropped by the v1 import allowlist (for later review).
-- `studies/prefab-makebsp-guide.md` is the handoff guide for implementing `misc_prefab` import in `makebsp`.
+- `docs/extended-map-specs/misc_prefab.md` is the import specification for implementing `misc_prefab` expansion in `makebsp`.
 
 ## Important comparison notes
 

@@ -6,7 +6,8 @@
 
 - Bundled `makebsp`/`makelight` with build-menu integration.
 - Added `RunGame` and `NoAutoRun` build menu macros to launch games from compilation entries.
-- Added map prefabs (`misc_prefab`): reusable external prefab maps with instancing, unit transforms, light support, and namespaced contents.
+- Added map prefabs (`misc_prefab`): reusable external prefab maps with instancing, unit transforms, light support, and namespaced contents ([import specification](docs/extended-map-specs/misc_prefab.md)).
+- Added the `trisoupDef` extended map primitive for polygon-mesh surfaces ([format specification](docs/extended-map-specs/trisoupDef.md)).
 - Added the Prefab Browser with geometry previews and a dedicated display filter.
 - Added centered `Save Selected as Prefab`, `Open Prefab Map`, and `Convert Prefab to Primitives` preserving transforms and `nosolid`/`forcedetail`.
 - Added viewport context menu actions: Make detail/structural, Caulk selection, Copy/Paste/Open shader, Display submenu, Move selection to layer, Select vertex row/column, Convert Prefab to Primitives, and Open Prefab Map.

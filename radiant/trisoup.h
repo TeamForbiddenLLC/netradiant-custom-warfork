@@ -317,6 +317,7 @@ public:
 };
 
 class TriSoup final :
+	public MapImporter,
 	public MapExporter,
 	public XMLExporter,
 	public TransformNode,
@@ -781,10 +782,9 @@ public:
 	void detach( const NameCallback& callback ) override {
 	}
 
-	// Stage A deliberately has no serialization. The map writers also skip this
-	// node explicitly so these placeholders cannot leave empty map constructs.
-	void exportTokens( TokenWriter& writer ) const override {
-	}
+	// trisoupDef map serialization (see docs/extended-map-specs/trisoupDef.md).
+	bool importTokens( Tokeniser& tokeniser ) override;
+	void exportTokens( TokenWriter& writer ) const override;
 	void exportXML( XMLImporter& importer ) override {
 	}
 
@@ -2209,6 +2209,7 @@ class TriSoupNode final :
 			NodeContainedCast<TriSoupNode, TransformNode>::install( m_casts );
 			NodeContainedCast<TriSoupNode, TriSoup>::install( m_casts );
 			NodeContainedCast<TriSoupNode, XMLExporter>::install( m_casts );
+			NodeContainedCast<TriSoupNode, MapImporter>::install( m_casts );
 			NodeContainedCast<TriSoupNode, MapExporter>::install( m_casts );
 			NodeContainedCast<TriSoupNode, Nameable>::install( m_casts );
 		}
@@ -2234,6 +2235,9 @@ public:
 		return m_triSoup;
 	}
 	XMLExporter& get( NullType<XMLExporter> ){
+		return m_triSoup;
+	}
+	MapImporter& get( NullType<MapImporter> ){
 		return m_triSoup;
 	}
 	MapExporter& get( NullType<MapExporter> ){
