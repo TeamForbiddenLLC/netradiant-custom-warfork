@@ -22,6 +22,7 @@
 #include "trisoup.h"
 
 #include "brush_primit.h"
+#include "ifilesystem.h"
 #include "iscriplib.h"
 #include "signal/signal.h"
 #include "stringio.h"
@@ -1247,6 +1248,79 @@ void TriSoup::constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis
 	}
 	tessellate();
 	topologyChanged();
+}
+
+void TriSoup::setMesh( const std::vector<Vector3>& positions,
+                       const std::vector<TriSoupMeshFaceInput>& faces,
+                       const char* shaderName,
+                       int contentFlags, int surfaceFlags, int collisionType ){
+	if ( shaderName != nullptr && !string_empty( shaderName ) ) {
+		initShader( shaderName );
+	}
+	m_contentFlags = contentFlags;
+	m_surfaceFlags = surfaceFlags;
+	m_collisionType = collisionType;
+
+	const std::size_t vertexCount = positions.size();
+	const std::size_t faceCount = faces.size();
+	if ( vertexCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() )
+	  || faceCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() )
+	  || vertexCount + faceCount > static_cast<std::size_t>( std::numeric_limits<TriSoupId>::max() ) ) {
+		return;
+	}
+
+	m_vertices.clear();
+	m_vertices.reserve( vertexCount );
+	for ( std::size_t i = 0; i != vertexCount; ++i )
+	{
+		m_vertices.emplace_back( static_cast<TriSoupId>( i ), positions[i] );
+	}
+	m_faces.clear();
+	m_faces.reserve( faceCount );
+	for ( std::size_t i = 0; i != faceCount; ++i )
+	{
+		const TriSoupMeshFaceInput& input = faces[i];
+		if ( input.m_vertices.size() < 3 ) {
+			continue;
+		}
+		bool valid = true;
+		for ( const TriSoupId index : input.m_vertices ) {
+			if ( index >= vertexCount ) {
+				valid = false;
+				break;
+			}
+		}
+		if ( !valid ) {
+			continue;
+		}
+		TriSoupFace face( static_cast<TriSoupId>( vertexCount + m_faces.size() ), input.m_vertices, 0 );
+		if ( input.m_uvs.size() == input.m_vertices.size() ) {
+			face.m_uvs = input.m_uvs;
+			face.m_uvMode = TriSoupUVMode::Custom;
+		}
+		if ( input.m_normals.size() == input.m_vertices.size() ) {
+			std::vector<Vector3> normals;
+			normals.reserve( input.m_normals.size() );
+			for ( const Vector3& normal : input.m_normals )
+			{
+				Vector3 unit = normal;
+				if ( vector3_length_squared( unit ) <= 1e-18 ) {
+					normals.clear();
+					break;
+				}
+				vector3_normalise( unit );
+				normals.push_back( unit );
+			}
+			face.m_normals = std::move( normals );
+		}
+		m_faces.push_back( std::move( face ) );
+	}
+	m_nextId = static_cast<TriSoupId>( vertexCount + m_faces.size() );
+	rebuildVertexLookup();
+	tessellate();
+	rebuildTriangleLookup();
+	topologyChanged();
+	geometryChanged();
 }
 
 bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
@@ -3804,6 +3878,59 @@ void TriSoup::UpdateCachedData(){
 
 namespace
 {
+// Resolves a trisoupDef header shader token to a full editor shader name.
+// Legacy tokens are texture names relative to the textures/ prefix, but
+// shaders may also live anywhere in the game directory (e.g. model shaders
+// such as models/mapmodels/container-crate/skin, defined by a .shader file
+// or a loose texture). The token is used verbatim when it already carries
+// the prefix, when a shader definition exists for it, or when a loose
+// texture file exists at that game path; otherwise the prefix is prepended.
+// Mirrors makebsp's ShaderExists-based resolution in q3map/trisoup.c.
+bool TriSoup_shaderDefinitionExists( const std::string& name ){
+	struct Visitor
+	{
+		using func = void(const char*);
+		bool m_found = false;
+		const std::string& m_name;
+		explicit Visitor( const std::string& name ) : m_name( name ){
+		}
+		void operator()( const char* candidate ) const {
+			if ( shader_equal( candidate, m_name.c_str() ) ) {
+				const_cast<Visitor*>( this )->m_found = true;
+			}
+		}
+	};
+	Visitor visitor( name );
+	GlobalShaderSystem().foreachShaderName( makeCallback( visitor ) );
+	return visitor.m_found;
+}
+
+bool TriSoup_textureFileExists( const std::string& name ){
+	static const char* const extensions[] = { ".tga", ".jpg", ".jpeg", ".png", ".pcx", ".bmp", ".dds" };
+	for ( const char* extension : extensions )
+	{
+		if ( !string_empty( GlobalFileSystem().findFile( ( name + extension ).c_str() ) ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+std::string TriSoup_resolveShaderToken( const std::string& token ){
+	if ( token == "NULL" ) {
+		return texdef_name_default();
+	}
+	if ( shader_is_texture( token.c_str() ) ) {
+		return token;
+	}
+	if ( TriSoup_shaderDefinitionExists( token ) || TriSoup_textureFileExists( token ) ) {
+		return token;
+	}
+	std::string fullShader = GlobalTexturePrefix_get();
+	fullShader += token;
+	return fullShader;
+}
+
 struct TriSoupImportFace
 {
 	std::vector<TriSoupId> m_vertices;
@@ -4475,16 +4602,7 @@ bool TriSoup::importTokens( Tokeniser& tokeniser ){
 		return false;
 	}
 
-	std::string fullShader;
-	if ( shaderToken == "NULL" ) {
-		fullShader = texdef_name_default();
-	}
-	else
-	{
-		fullShader = GlobalTexturePrefix_get();
-		fullShader += shaderToken;
-	}
-	initShader( fullShader.c_str() );
+	initShader( TriSoup_resolveShaderToken( shaderToken ).c_str() );
 	m_contentFlags = headerInts[0];
 	m_surfaceFlags = headerInts[1];
 	m_collisionType = collisionType;
@@ -4544,7 +4662,7 @@ void TriSoup::exportTokens( TokenWriter& writer ) const {
 	writer.writeToken( "{" );
 	writer.nextLine();
 
-	const char* textureName = shader_get_textureName( m_shader.c_str() );
+	const char* textureName = shader_is_texture( m_shader.c_str() ) ? shader_get_textureName( m_shader.c_str() ) : m_shader.c_str();
 	const char* shaderToken = string_empty( textureName ) ? "NULL" : textureName;
 
 	writer.writeToken( shaderToken );

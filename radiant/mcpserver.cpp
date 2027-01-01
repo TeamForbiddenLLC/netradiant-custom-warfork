@@ -1408,6 +1408,7 @@ private:
 			{ "TriSoupCollisionObjectDetail", { true, "sets selected trisoups collision type to Object Detail" } },
 			{ "TriSoupCollisionWrapDetail", { true, "sets selected trisoups collision type to Wrap Detail" } },
 			{ "TriSoupCutFace", { true, "midpoint-cuts the selected trisoup face between two selected edges; otherwise starts the interactive cut tool" } },
+			{ "ConvertMiscModelToTrisoups", { true, "bakes selected misc_model entities into func_group(s) of trisoup primitives" } },
 #endif
 		};
 		return policy;

@@ -60,6 +60,9 @@
 #include "xywindow.h"
 #include "mainframe.h"
 #include "trisoupcut.h"
+#include "trisoup.h"
+#include "imodelmesh.h"
+#include "modelskin.h"
 #include "preferences.h"
 #include "referencecache.h"
 #include "mru.h"
@@ -69,6 +72,10 @@
 #include "brush.h"
 #include "patch.h"
 #include "grid.h"
+
+#include <array>
+#include <map>
+#include <string>
 
 class NameObserver
 {
@@ -2799,6 +2806,350 @@ void ConvertSelectedPrefabsToPrimitives(){
 }
 
 
+namespace
+{
+struct MiscModelBakeEntry
+{
+	scene::Node* m_node;
+	scene::Node* m_parent;
+	Matrix4 m_matrix;
+};
+
+class CollectSelectedMiscModels : public SelectionSystem::Visitor
+{
+public:
+	std::vector<MiscModelBakeEntry> m_entries;
+
+	void visit( scene::Instance& instance ) const override {
+		scene::Node& node = instance.path().top().get();
+		Entity* entity = Node_getEntity( node );
+		if ( entity == 0 || !string_equal( entity->getClassName(), "misc_model" ) ) {
+			return;
+		}
+		scene::Node* parent = instance.parent() != 0 ? &instance.parent()->path().top().get() : 0;
+		if ( parent == 0 ) {
+			return;
+		}
+		MiscModelBakeEntry entry;
+		entry.m_node = &node;
+		entry.m_parent = parent;
+		entry.m_matrix = instance.localToWorld();
+		const_cast<CollectSelectedMiscModels*>( this )->m_entries.push_back( entry );
+	}
+};
+
+class MiscModelFirstChildFinder : public scene::Traversable::Walker
+{
+public:
+	scene::Node* m_node;
+
+	MiscModelFirstChildFinder() : m_node( 0 ){
+	}
+	bool pre( scene::Node& node ) const override {
+		if ( m_node == 0 ) {
+			const_cast<MiscModelFirstChildFinder*>( this )->m_node = &node;
+		}
+		return false;
+	}
+	void post( scene::Node& ) const override {
+	}
+};
+
+int miscModelBakeCollisionType( const Entity& entity ){
+	if ( prefab_key_enabled( entity, "nosolid" ) || prefab_key_enabled( entity, "nonsolid" ) ) {
+		return static_cast<int>( TriSoupCollisionType::None );
+	}
+	const char* value = entity.getKeyValue( "collisiontype" );
+	if ( string_empty( value ) ) {
+		return static_cast<int>( TriSoupCollisionType::Extrude );
+	}
+	if ( string_equal_nocase( value, "object" ) ) return static_cast<int>( TriSoupCollisionType::Object );
+	if ( string_equal_nocase( value, "wrap" ) ) return static_cast<int>( TriSoupCollisionType::Wrap );
+	if ( string_equal_nocase( value, "terrain" ) ) return static_cast<int>( TriSoupCollisionType::Terrain );
+	if ( string_equal_nocase( value, "extrude" ) ) return static_cast<int>( TriSoupCollisionType::Extrude );
+	if ( string_equal_nocase( value, "objectdetail" ) ) return static_cast<int>( TriSoupCollisionType::ObjectDetail );
+	if ( string_equal_nocase( value, "wrapdetail" ) ) return static_cast<int>( TriSoupCollisionType::WrapDetail );
+	if ( string_equal_nocase( value, "none" ) || string_equal_nocase( value, "nosolid" )
+	  || string_equal_nocase( value, "nonsolid" ) || string_equal( value, "0" ) ) {
+		return static_cast<int>( TriSoupCollisionType::None );
+	}
+	globalWarningStream() << "WARNING: misc_model collisiontype '" << value
+	                      << "' is not recognised; baked trisoups use Extrude\n";
+	return static_cast<int>( TriSoupCollisionType::Extrude );
+}
+
+class MiscModelBakeCopyKeys : public Entity::Visitor
+{
+	Entity& m_entity;
+public:
+	explicit MiscModelBakeCopyKeys( Entity& entity ) : m_entity( entity ){
+	}
+	static bool skipKey( const char* key ){
+		static const char* const skipped[] = {
+			"classname", "model", "origin", "angles", "angle", "modelscale", "modelscale_vec", "collisiontype"
+		};
+		for ( const char* name : skipped )
+		{
+			if ( string_equal_nocase( key, name ) ) {
+				return true;
+			}
+		}
+		return string_equal_prefix_nocase( key, "_remap" );
+	}
+	void visit( const char* key, const char* value ) override {
+		if ( !skipKey( key ) ) {
+			m_entity.setKeyValue( key, value );
+		}
+	}
+};
+
+struct BakedTrisoupGroup
+{
+	std::string m_shader;
+	std::vector<Vector3> m_positions;
+	std::map<std::array<float, 3>, TriSoupId> m_positionLookup;
+	std::vector<TriSoupMeshFaceInput> m_faces;
+};
+
+TriSoupId bakedTrisoupVertex( BakedTrisoupGroup& group, const Vector3& position ){
+	const std::array<float, 3> key = { { position[0], position[1], position[2] } };
+	const auto found = group.m_positionLookup.find( key );
+	if ( found != group.m_positionLookup.end() ) {
+		return found->second;
+	}
+	const TriSoupId id = static_cast<TriSoupId>( group.m_positions.size() );
+	group.m_positions.push_back( position );
+	group.m_positionLookup.emplace( key, id );
+	return id;
+}
+
+struct BakedTrisoupCorner
+{
+	Vector3 m_position;
+	Vector3 m_normal;
+	Vector2 m_uv;
+	bool m_hasNormal = false;
+};
+}
+
+void ConvertSelectedMiscModelsToTrisoups(){
+	CollectSelectedMiscModels collector;
+	GlobalSelectionSystem().foreachSelected( collector );
+	if ( collector.m_entries.empty() ) {
+		return;
+	}
+
+	UndoableCommand undo( "convertMiscModelToTrisoups" );
+
+	const std::vector<MiscModelBakeEntry> entries = collector.m_entries;
+	GlobalSelectionSystem().setSelectedAll( false );
+
+	std::vector<scene::Node*> convertedGroups;
+	for ( const MiscModelBakeEntry& entry : entries )
+	{
+		NodeSmartReference oldRef( *entry.m_node );
+		scene::Node& oldNode = *entry.m_node;
+		Entity* oldEntity = Node_getEntity( oldNode );
+		if ( oldEntity == 0 ) {
+			continue;
+		}
+
+		scene::Traversable* oldTraverse = Node_getTraversable( oldNode );
+		MiscModelFirstChildFinder childFinder;
+		if ( oldTraverse != 0 ) {
+			oldTraverse->traverse( childFinder );
+		}
+		ModelMesh* mesh = childFinder.m_node != 0 ? NodeTypeCast<ModelMesh>::cast( *childFinder.m_node ) : 0;
+		if ( mesh == 0 ) {
+			globalWarningStream() << "WARNING: misc_model `" << oldEntity->getKeyValue( "model" )
+			                      << "` has no extractable mesh; left unchanged\n";
+			continue;
+		}
+
+		ModelSkin* skin = NodeTypeCast<ModelSkin>::cast( oldNode );
+		const bool hasSkinRemap = skin != 0 && skin->realised();
+		const Matrix4& matrix = entry.m_matrix;
+		const bool mirrored = matrix4_handedness( matrix ) == MATRIX4_LEFTHANDED;
+		const Matrix4 normalMatrix = matrix4_for_normal_transform( matrix );
+
+		std::vector<BakedTrisoupGroup> groups;
+		std::map<std::string, std::size_t> groupByShader;
+
+		const std::size_t surfaceCount = mesh->meshSurfaceCount();
+		for ( std::size_t surface = 0; surface < surfaceCount; ++surface )
+		{
+			const char* baseShader = mesh->meshSurfaceShader( surface );
+			if ( baseShader == 0 ) {
+				baseShader = "";
+			}
+			if ( string_equal_nocase( baseShader, "nomodel" ) ) {
+				// assmodel's placeholder box for a model that failed to load.
+				continue;
+			}
+			std::string effectiveShader = baseShader;
+			if ( hasSkinRemap ) {
+				const char* remap = skin->getRemap( baseShader );
+				if ( !string_empty( remap ) ) {
+					effectiveShader = remap;
+				}
+			}
+			// Store the effective shader verbatim (e.g. a model shader living
+			// outside textures/): the trisoupDef writer strips the textures/
+			// prefix for in-textures shaders and writes external names as-is,
+			// and both readers resolve such tokens by existence.
+
+			ModelMeshSurfaceData data;
+			mesh->meshSurfaceGeometry( surface, data );
+			if ( data.m_vertices.empty() || data.m_indices.size() < 3 ) {
+				continue;
+			}
+
+			std::size_t groupIndex = 0;
+			const auto groupFound = groupByShader.find( effectiveShader );
+			if ( groupFound == groupByShader.end() ) {
+				groupIndex = groups.size();
+				BakedTrisoupGroup group;
+				group.m_shader = effectiveShader;
+				groups.push_back( std::move( group ) );
+				groupByShader.emplace( effectiveShader, groupIndex );
+			}
+			else
+			{
+				groupIndex = groupFound->second;
+			}
+			BakedTrisoupGroup& group = groups[groupIndex];
+
+			const std::size_t triangleCount = data.m_indices.size() / 3;
+			for ( std::size_t triangle = 0; triangle < triangleCount; ++triangle )
+			{
+				BakedTrisoupCorner corners[3];
+				bool valid = true;
+				for ( std::size_t k = 0; k < 3; ++k )
+				{
+					const std::size_t index = data.m_indices[triangle * 3 + k];
+					if ( index >= data.m_vertices.size() ) {
+						valid = false;
+						break;
+					}
+					const ModelMeshVertex& source = data.m_vertices[index];
+					BakedTrisoupCorner& corner = corners[k];
+					corner.m_position = Vector3( source.m_position[0], source.m_position[1], source.m_position[2] );
+					matrix4_transform_point( matrix, corner.m_position );
+					corner.m_uv = Vector2( source.m_texcoord[0], source.m_texcoord[1] );
+					if ( data.m_hasNormals ) {
+						const Vector3 localNormal( source.m_normal[0], source.m_normal[1], source.m_normal[2] );
+						if ( vector3_length_squared( localNormal ) > 1e-18f ) {
+							Vector3 normal = matrix4_transformed_direction( normalMatrix, localNormal );
+							if ( vector3_length_squared( normal ) > 1e-18f ) {
+								vector3_normalise( normal );
+								corner.m_normal = normal;
+								corner.m_hasNormal = true;
+							}
+						}
+					}
+				}
+				if ( !valid ) {
+					continue;
+				}
+				if ( mirrored ) {
+					std::swap( corners[1], corners[2] );
+				}
+				const Vector3 edge1 = vector3_subtracted( corners[1].m_position, corners[0].m_position );
+				const Vector3 edge2 = vector3_subtracted( corners[2].m_position, corners[0].m_position );
+				if ( vector3_length_squared( vector3_cross( edge1, edge2 ) ) <= 1e-12f ) {
+					continue;
+				}
+
+				TriSoupMeshFaceInput face;
+				face.m_vertices.reserve( 3 );
+				bool allPositionsValid = true;
+				for ( std::size_t k = 0; k < 3; ++k ) {
+					face.m_vertices.push_back( bakedTrisoupVertex( group, corners[k].m_position ) );
+				}
+				if ( face.m_vertices[0] == face.m_vertices[1]
+				  || face.m_vertices[1] == face.m_vertices[2]
+				  || face.m_vertices[2] == face.m_vertices[0] ) {
+					allPositionsValid = false;
+				}
+				if ( !allPositionsValid ) {
+					continue;
+				}
+				if ( data.m_hasTexCoords ) {
+					face.m_uvs.reserve( 3 );
+					for ( std::size_t k = 0; k < 3; ++k ) {
+						face.m_uvs.push_back( corners[k].m_uv );
+					}
+				}
+				if ( data.m_hasNormals && corners[0].m_hasNormal && corners[1].m_hasNormal && corners[2].m_hasNormal ) {
+					face.m_normals.reserve( 3 );
+					for ( std::size_t k = 0; k < 3; ++k ) {
+						face.m_normals.push_back( corners[k].m_normal );
+					}
+				}
+				group.m_faces.push_back( std::move( face ) );
+			}
+		}
+
+		std::size_t nonEmptyGroups = 0;
+		for ( const BakedTrisoupGroup& group : groups ) {
+			if ( !group.m_faces.empty() ) {
+				++nonEmptyGroups;
+			}
+		}
+		if ( nonEmptyGroups == 0 ) {
+			globalWarningStream() << "WARNING: misc_model `" << oldEntity->getKeyValue( "model" )
+			                      << "` has no triangles to bake; left unchanged\n";
+			continue;
+		}
+
+		scene::Traversable* parentTraverse = Node_getTraversable( *entry.m_parent );
+		if ( parentTraverse == 0 ) {
+			continue;
+		}
+		EntityClass* groupClass = GlobalEntityClassManager().findOrInsert( "func_group", false );
+		if ( groupClass == 0 ) {
+			continue;
+		}
+		NodeSmartReference groupNode( GlobalEntityCreator().createEntity( groupClass ) );
+		Entity* groupEntity = Node_getEntity( groupNode.get() );
+		scene::Traversable* groupTraverse = Node_getTraversable( groupNode.get() );
+		if ( groupEntity == 0 || groupTraverse == 0 ) {
+			continue;
+		}
+		Layer* layer = oldNode.m_layer;
+		MiscModelBakeCopyKeys copyKeys( *groupEntity );
+		oldEntity->forEachKeyValue( copyKeys );
+		groupNode.get().m_layer = layer;
+
+		const int collisionType = miscModelBakeCollisionType( *oldEntity );
+
+		parentTraverse->insert( groupNode );
+		for ( const BakedTrisoupGroup& group : groups )
+		{
+			if ( group.m_faces.empty() ) {
+				continue;
+			}
+			NodeSmartReference triSoupNode( ( new TriSoupNode() )->node() );
+			triSoupNode.get().m_layer = layer;
+			groupTraverse->insert( triSoupNode );
+			TriSoup* triSoup = Node_getTriSoup( triSoupNode.get() );
+			if ( triSoup == 0 ) {
+				groupTraverse->erase( triSoupNode.get() );
+				continue;
+			}
+			triSoup->setMesh( group.m_positions, group.m_faces, group.m_shader.c_str(), 0, 0, collisionType );
+		}
+		parentTraverse->erase( oldNode );
+		convertedGroups.push_back( &groupNode.get() );
+	}
+
+	for ( scene::Node* group : convertedGroups ) {
+		selectConvertedNode( *group );
+	}
+	SceneChangeNotify();
+}
+
+
 void RegionOff(){
 	Map_RegionOff();
 	SceneChangeNotify();
@@ -3329,6 +3680,7 @@ void Map_Construct(){
 	GlobalCommands_insert( "SaveSelectedAsPrefab", makeCallbackF( SaveSelectedAsPrefab ) );
 	GlobalCommands_insert( "ReloadPrefabs", makeCallbackF( ReloadPrefabs ) );
 	GlobalCommands_insert( "ConvertPrefabToPrimitives", makeCallbackF( ConvertSelectedPrefabsToPrimitives ) );
+	GlobalCommands_insert( "ConvertMiscModelToTrisoups", makeCallbackF( ConvertSelectedMiscModelsToTrisoups ) );
 	GlobalCommands_insert( "OpenPrefabMap", makeCallbackF( OpenPrefabMap ) );
 	GlobalCommands_insert( "SaveMap", makeCallbackF( SaveMap ), QKeySequence( "Ctrl+S" ) );
 	GlobalCommands_insert( "SaveMapAs", makeCallbackF( SaveMapAs ) );

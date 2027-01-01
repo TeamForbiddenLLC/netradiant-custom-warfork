@@ -25,6 +25,7 @@
 #include "idatastream.h"
 #include "ientity.h"
 #include "imodel.h"
+#include "imodelmesh.h"
 #include "modelskin.h"
 
 #include "cullable.h"
@@ -88,14 +89,20 @@ class PicoSurface final :
 
 	Array<ArbitraryMeshVertex> m_vertices;
 	Array<RenderIndex> m_indices;
+	bool m_hasNormals;
+	bool m_hasTexCoords;
 
 public:
 
 	PicoSurface(){
+		m_hasNormals = true;
+		m_hasTexCoords = true;
 		constructNull();
 		CaptureShader();
 	}
 	PicoSurface( const AssScene scene, const aiMesh* mesh ){
+		m_hasNormals = false;
+		m_hasTexCoords = false;
 		CopyPicoSurface( scene, mesh );
 		CaptureShader();
 	}
@@ -175,6 +182,24 @@ public:
 	}
 	Shader* getState() const {
 		return m_state;
+	}
+	std::size_t vertexCount() const {
+		return m_vertices.size();
+	}
+	std::size_t indexCount() const {
+		return m_indices.size();
+	}
+	const ArbitraryMeshVertex& vertex( std::size_t index ) const {
+		return m_vertices[index];
+	}
+	RenderIndex index( std::size_t index ) const {
+		return m_indices[index];
+	}
+	bool hasNormals() const {
+		return m_hasNormals;
+	}
+	bool hasTexCoords() const {
+		return m_hasTexCoords;
 	}
 
 private:
@@ -265,6 +290,8 @@ private:
 				globalOutputStream() << "substituting: " << oldShader << " -> " << m_shader << '\n';
 		}
 
+		m_hasNormals = mesh->HasNormals();
+		m_hasTexCoords = mesh->HasTextureCoords( 0 );
 		m_vertices.resize( mesh->mNumVertices );
 		m_indices.resize( mesh->mNumFaces * 3 );
 
@@ -366,7 +393,8 @@ private:
 
 class PicoModel :
 	public Cullable,
-	public Bounded
+	public Bounded,
+	public ModelMesh
 {
 	typedef std::vector<PicoSurface*> surfaces_t;
 	surfaces_t m_surfaces;
@@ -397,6 +425,44 @@ public:
 	}
 	std::size_t size() const {
 		return m_surfaces.size();
+	}
+
+	std::size_t meshSurfaceCount() const override {
+		return m_surfaces.size();
+	}
+	const char* meshSurfaceShader( std::size_t index ) const override {
+		return index < m_surfaces.size() ? m_surfaces[index]->getShader() : "";
+	}
+	void meshSurfaceGeometry( std::size_t index, ModelMeshSurfaceData& out ) const override {
+		out.m_vertices.clear();
+		out.m_indices.clear();
+		out.m_hasNormals = false;
+		out.m_hasTexCoords = false;
+		if ( index >= m_surfaces.size() ) {
+			return;
+		}
+		const PicoSurface& surface = *m_surfaces[index];
+		out.m_hasNormals = surface.hasNormals();
+		out.m_hasTexCoords = surface.hasTexCoords();
+		out.m_vertices.resize( surface.vertexCount() );
+		for ( std::size_t i = 0; i < surface.vertexCount(); ++i )
+		{
+			const ArbitraryMeshVertex& vertex = surface.vertex( i );
+			ModelMeshVertex& dst = out.m_vertices[i];
+			dst.m_position[0] = vertex.vertex.x();
+			dst.m_position[1] = vertex.vertex.y();
+			dst.m_position[2] = vertex.vertex.z();
+			dst.m_normal[0] = vertex.normal.x();
+			dst.m_normal[1] = vertex.normal.y();
+			dst.m_normal[2] = vertex.normal.z();
+			dst.m_texcoord[0] = vertex.texcoord.x();
+			dst.m_texcoord[1] = vertex.texcoord.y();
+		}
+		out.m_indices.resize( surface.indexCount() );
+		for ( std::size_t i = 0; i < surface.indexCount(); ++i )
+		{
+			out.m_indices[i] = static_cast<unsigned int>( surface.index( i ) );
+		}
 	}
 
 	VolumeIntersectionValue intersectVolume( const VolumeTest& test, const Matrix4& localToWorld ) const override {
@@ -638,6 +704,7 @@ class PicoModelNode final : public scene::Node::Symbiot, public scene::Instantia
 	public:
 		TypeCasts(){
 			NodeStaticCast<PicoModelNode, scene::Instantiable>::install( m_casts );
+			NodeContainedCast<PicoModelNode, ModelMesh>::install( m_casts );
 		}
 		NodeTypeCastTable& get(){
 			return m_casts;
@@ -662,6 +729,9 @@ public:
 	}
 	scene::Node& node(){
 		return m_node;
+	}
+	ModelMesh& get( NullType<ModelMesh> ){
+		return m_picomodel;
 	}
 
 	scene::Instance* create( const scene::Path& path, scene::Instance* parent ) override {

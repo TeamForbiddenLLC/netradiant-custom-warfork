@@ -178,6 +178,16 @@ struct TriSoupFace
 	}
 };
 
+// Plain mesh input for TriSoup::setMesh (editor-side model baking): a face is
+// a loop of indices into the position array plus optional per-corner UVs and
+// normals (empty arrays or arrays matching the loop size).
+struct TriSoupMeshFaceInput
+{
+	std::vector<TriSoupId> m_vertices;
+	std::vector<Vector2> m_uvs;
+	std::vector<Vector3> m_normals;
+};
+
 struct TriSoupTriangle
 {
 	TriSoupId m_sourceFace;
@@ -961,6 +971,16 @@ public:
 	}
 
 	void constructPrefab( const AABB& aabb, ETriSoupPrefab prefab, int axis );
+	// Replaces the whole mesh from plain arrays (used by editor-side model
+	// baking). Positions are stored in the trisoup's local space; faces
+	// reference indices into them. IDs are assigned sequentially (vertices
+	// 0..V-1, faces V..V+F-1). Faces with UVs are marked Custom; without UVs
+	// Unset. Explicit corner normals are stored when provided (normalized).
+	// Caller owns undo/selection and room placement.
+	void setMesh( const std::vector<Vector3>& positions,
+	              const std::vector<TriSoupMeshFaceInput>& faces,
+	              const char* shaderName,
+	              int contentFlags, int surfaceFlags, int collisionType );
 	void tessellate();
 	TriSoupId createEdgePoint( TriSoupId first, TriSoupId second, double t, std::map<std::uint64_t, TriSoupId>& pointIds );
 	Vector3 renderedFaceNormal( TriSoupId faceId ) const;

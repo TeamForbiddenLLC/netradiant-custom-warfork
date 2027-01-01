@@ -3556,6 +3556,12 @@ void SurfaceInspector::Update(){
 	if ( shader_is_texture( name ) ) {
 		m_textureEntry->setText( shader_get_textureName( name ) );
 	}
+	else if ( !string_empty( name ) )
+	{
+		// Shaders outside textures/ (e.g. model shaders such as
+		// models/mapmodels/container-crate/skin) are shown verbatim.
+		m_textureEntry->setText( name );
+	}
 	else
 	{
 		m_textureEntry->clear();
@@ -3566,7 +3572,7 @@ void SurfaceInspector::Update(){
 		// patch or trisoup); a whole-brush selection only reports an arbitrary
 		// first face, which is usually caulk
 		const bool surfaceSelected = !g_SelectedFaceInstances.empty() || s_patch_mode || s_trisoup_mode;
-		m_textureView->SetShader( ( surfaceSelected && !string_empty( name ) && shader_is_texture( name ) ) ? name : "" );
+		m_textureView->SetShader( ( surfaceSelected && !string_empty( name ) ) ? name : "" );
 	}
 
 	texdef_t shiftScaleRotate;

@@ -30,13 +30,20 @@ trisoupDef
 }
 ```
 
-- `<shader>` is a single unquoted token (no spaces) in the same form
-  `brushDef` and `patchDef2` write: the engine texture name **without** the
-  `GlobalTexturePrefix_get()` prefix (normally `textures/`), for example
-  `concrete/baseblue0060`. A reader prepends `GlobalTexturePrefix_get()`.
-  The literal token `NULL` means the default/empty shader
-  (`texdef_name_default()`), exactly as in `brushDef`/`patchDef2`; writers
-  emit `NULL` when `shader_get_textureName()` is empty.
+- `<shader>` is a single unquoted token (no spaces). Shaders under the
+  `textures/` directory use the compact form `brushDef` and `patchDef2` write:
+  the engine texture name **without** the `GlobalTexturePrefix_get()` prefix
+  (normally `textures/`), for example `concrete/baseblue0060`. Shaders that
+  live elsewhere in the game directory (for example a model shader such as
+  `models/mapmodels/container-crate/skin`) are written **verbatim** as full
+  game-relative names. Readers resolve the token as follows: `NULL` means the
+  default/empty shader (`texdef_name_default()`), exactly as in
+  `brushDef`/`patchDef2` (writers emit `NULL` for the default shader); a
+  token already starting with the texture prefix is used as-is; a token for
+  which a shader definition or loose texture exists at that game path is
+  used as-is; otherwise the reader prepends the texture prefix (the legacy
+  bare-name form). Writers therefore strip the prefix only for shaders under
+  `textures/`, and write external shader names unchanged.
 - `<contents>`, `<surfaceFlags>`, `<collisionType>` are three decimal signed
   integer tokens (same token syntax as the three integers on a `brushDef`
   face after its shader name; `patchDef2` carries the same triple as the last
@@ -412,8 +419,11 @@ parser.
 ### Parsing records
 
 - Header line:
-  - Shader token: unquoted. Compose the full shader path the same way the
-    compiler does for brushes/patches (`textures/<shader>` in current makebsp).
+  - Shader token: unquoted. Resolve it with the rule in section 1: use the
+    token verbatim when it already starts with `textures/` or when
+    `ShaderExists(token)` is true (a script definition or loose image at
+    that game path, e.g. `models/mapmodels/container-crate/skin`); otherwise
+    compose `textures/<token>`. Then `ShaderInfoForShader(resolved)`.
     `NULL` follows the existing patch/brush default/unknown-shader path rather
     than being treated as a real texture name.
   - Three integers: parse decimal signed integer tokens (a non-integer token
@@ -539,8 +549,9 @@ that `vt` follows the editor convention (here `u = y / 256`,
    (compiler subtracts it, like brushes/patches).
 2. Exactly one mesh in v1 (OBJ allows many; ours is a single primitive).
 3. Header line carries shader + 3 flag ints (container style), with `usemtl`
-   repeating the shader informationally (dead data for readers); Q3
-   texture-relative shader naming with `NULL` for the default shader.
+   repeating the shader informationally (dead data for readers); Q3-style
+   shader naming (`textures/`-compact or verbatim external game paths, see
+   section 1) with `NULL` for the default shader.
 4. `//@$&` cheat-comment extension block for diagonal/winding/UV metadata
    (same signature as layerdef/layer/editor_hidecolor), preceded by a plain
    `//` human comment; sparse writer emission (only faces with non-default
