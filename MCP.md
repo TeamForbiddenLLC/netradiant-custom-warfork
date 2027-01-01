@@ -246,6 +246,15 @@ Core working rules:
 
 - Prefer the composite tools (create/transform/CSG/texture) over replaying
   UI actions through `execute_command`.
+- **Grid snapping:** interactive vertex/component drags in the editor snap
+  to the current grid size (`get_grid_size` reports it; smallest step is
+  0.125, default 16). That is desirable for most brush work, but for
+  organic trisoup modelling set a very small grid size (1 unit or below)
+  — or toggle grid snap off (`ToggleGridSnap`) — before dragging points;
+  on a coarse grid the vertices quantize to grid steps and curves come
+  out blocky/stepped. MCP `transform_selection` applies exact values
+  without grid snapping, so this mainly matters for interactive/UI
+  modelling (and for instructions you give the user in the editor).
 - After structural changes, run `validate_map`, then build.
 
 Typical mapping loop:
