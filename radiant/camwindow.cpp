@@ -159,6 +159,7 @@ struct camwindow_globals_private_t
 	int m_time_toMaxSpeed = 200;
 	int m_nScrollMoveSpeed = 100;
 	bool m_bZoomToPointer = true;
+	bool m_bMayaControls = true;
 	float m_strafeSpeed = 1;
 	float m_angleSpeed = 3;
 	bool m_bCamInverseMouse = false;
@@ -263,8 +264,14 @@ struct camera_t
 
 	bool m_strafe; // true when in strafemode toggled by the ctrl-key
 	bool m_strafe_forward; // true when in strafemode by ctrl-key and shift is pressed for forward strafing
+	bool m_strafe_reverse = false; // Maya Alt+MMB pan: invert strafe directions (standard RMB drag is unaffected)
 	bool m_strafe_forward_invert; //silly option to invert forward strafing to support old fegs
 	bool m_orbit = false;
+	bool m_zoom = false;
+	// Sticky orbit center: computed on the first orbit press and reused for
+	// later presses until the camera origin is translated (pan/zoom/move);
+	// see camera_orbit_init.
+	bool m_orbit_center_valid = false;
 	Vector3 m_orbit_center;
 	Vector3 m_orbit_initial_pos;
 	int m_orbit_offset = 0;
@@ -389,6 +396,10 @@ const Vector3& Camera_getOrigin( camera_t& camera ){
 
 void Camera_setOrigin( camera_t& camera, const Vector3& origin ){
 	camera.origin = origin;
+	// Translating the camera invalidates the sticky orbit center; the next
+	// orbit press recomputes it. (camera_orbit_scroll re-validates it,
+	// since wheel-zoom while orbiting keeps orbiting the same center.)
+	camera.m_orbit_center_valid = false;
 	Camera_updateModelview( camera );
 	camera.m_update();
 	CameraMovedNotify();
@@ -407,14 +418,24 @@ void Camera_setAngles( camera_t& camera, const Vector3& angles ){
 
 
 void Camera_FreeMove( camera_t& camera, int dx, int dy ){
-	// free strafe mode, toggled by the ctrl key with optional shift for forward movement
-	if ( camera.m_strafe ) {
+	// Maya-style Alt+RMB dolly zoom (see Camera_motionDelta)
+	if ( camera.m_zoom ) {
+		Camera_Freemove_updateAxes( camera );
 		const float speed = g_camwindow_globals_private.m_strafeSpeed;
-		camera.origin -= camera.vright * speed * dx;
+		camera.origin += camera.forward * speed * dy;
+		camera.m_orbit_center_valid = false;
+	}
+	// free strafe mode, toggled by the ctrl key with optional shift for forward movement
+	else if ( camera.m_strafe ) {
+		const float speed = g_camwindow_globals_private.m_strafeSpeed;
+		const float strafeSign = camera.m_strafe_reverse ? 1.0f : -1.0f;
+		const float upSign = camera.m_strafe_reverse ? -1.0f : 1.0f;
+		camera.origin += camera.vright * speed * strafeSign * dx;
 		if ( camera.m_strafe_forward )
 			camera.origin += camera.vpn * speed * dy * ( camera.m_strafe_forward_invert ? 1 : -1 );
 		else
-			camera.origin += camera.vup * speed * dy;
+			camera.origin += camera.vup * speed * upSign * dy;
+		camera.m_orbit_center_valid = false;
 	}
 	else // free rotation
 	{
@@ -539,8 +560,12 @@ void Cam_KeyControl( camera_t& camera, float dtime ){
 	if ( camera.movementflags & MOVE_DOWN ) {
 		camera.origin -= g_vector3_axis_z * dpos;
 	}
+	if ( camera.movementflags & ( MOVE_FORWARD | MOVE_BACK | MOVE_STRAFERIGHT | MOVE_STRAFELEFT | MOVE_UP | MOVE_DOWN ) ) {
+		camera.m_orbit_center_valid = false;
+	}
 	if ( camera.movementflags & MOVE_FOCUS ) {
 		camera.origin = Camera_getFocusPos( camera );
+		camera.m_orbit_center_valid = false;
 	}
 
 	Camera_updateModelview( camera );
@@ -741,6 +766,7 @@ public:
 	}
 	void setModelview( const Matrix4& modelview ) override {
 		m_camera.modelview = modelview;
+		m_camera.m_orbit_center_valid = false;
 		matrix4_multiply_by_matrix4( m_camera.modelview, g_radiant2opengl );
 		matrix4_affine_invert( m_camera.modelview );
 		Camera_updateVectors( m_camera );
@@ -757,6 +783,32 @@ public:
 static void Camera_motionDelta( int x, int y, const QMouseEvent *event, camera_t& cam ){
 	cam.m_mouseMove.motion_delta( x, y, event );
 	cam.m_idleDraw.queueDraw( DeferredMotionDelta2::InvokeCaller( cam.m_mouseMove ), true );
+
+	cam.m_orbit = false;
+	cam.m_zoom = false;
+	cam.m_strafe_reverse = false;
+
+	// Maya-style camera controls: Alt+LMB orbits, Alt+RMB dollies (zoom),
+	// Alt+MMB pans (strafe). When disabled, Alt+RMB keeps the legacy orbit.
+	if( g_camwindow_globals_private.m_bMayaControls && ( event->modifiers() & Qt::KeyboardModifier::AltModifier ) ){
+		if( event->buttons() & Qt::MouseButton::LeftButton ){
+			cam.m_orbit = true;
+			cam.m_strafe = false;
+			return;
+		}
+		if( event->buttons() & Qt::MouseButton::RightButton ){
+			cam.m_zoom = true;
+			cam.m_strafe = false;
+			return;
+		}
+		if( event->buttons() & Qt::MouseButton::MiddleButton ){
+			cam.m_strafe = true;
+			cam.m_strafe_forward = false;
+			cam.m_strafe_forward_invert = false;
+			cam.m_strafe_reverse = true;
+			return;
+		}
+	}
 
 	cam.m_orbit = ( event->modifiers() & Qt::KeyboardModifier::AltModifier ) && ( event->buttons() & Qt::MouseButton::RightButton );
 	if( cam.m_orbit ){
@@ -1171,7 +1223,14 @@ void camera_orbit_init( camera_t& cam, Vector2 xy ){
 
 	const Vector2 epsilon( 8.f / cam.width, 8.f / cam.height ); //device epsilon
 
-	Scene_Intersect( *cam.m_view, xy, epsilon, cam.m_orbit_center );
+	if ( !cam.m_orbit_center_valid ) {
+		// Trace the press ray: orbit around the hit point, or around the
+		// fallback point 256 units along the ray when nothing is hit
+		// (Scene_Intersect writes that fallback on a miss). The center
+		// then sticks until the camera origin is translated.
+		Scene_Intersect( *cam.m_view, xy, epsilon, cam.m_orbit_center );
+		cam.m_orbit_center_valid = true;
+	}
 
 	cam.m_orbit_initial_pos = cam.origin;
 	cam.m_orbit_offset = 0;
@@ -1179,14 +1238,27 @@ void camera_orbit_init( camera_t& cam, Vector2 xy ){
 }
 
 inline bool ORBIT_EVENT( const QMouseEvent& event ){
-	return event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt;
+	// Legacy: Alt+RMB orbits. Maya style: Alt+LMB orbits.
+	return g_camwindow_globals_private.m_bMayaControls
+	     ? ( event.button() == Qt::MouseButton::LeftButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt )
+	     : ( event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt );
+}
+inline bool ZOOM_EVENT( const QMouseEvent& event ){
+	// Maya style only: Alt+RMB dollies (zooms) the camera.
+	return g_camwindow_globals_private.m_bMayaControls
+	    && event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt;
+}
+inline bool PAN_EVENT( const QMouseEvent& event ){
+	// Maya style only: Alt+MMB pans (strafe/pan) the camera.
+	return g_camwindow_globals_private.m_bMayaControls
+	    && event.button() == Qt::MouseButton::MiddleButton && modifiers_for_state( event.modifiers() ) == c_modifierAlt;
 }
 inline bool M2_EVENT( const QMouseEvent& event ){
 	return event.button() == Qt::MouseButton::RightButton && modifiers_for_state( event.modifiers() ) == c_modifierNone;
 }
 
 static bool rmb_camera_event( const QMouseEvent& event ){
-	return M2_EVENT( event ) || ORBIT_EVENT( event );
+	return M2_EVENT( event ) || ORBIT_EVENT( event ) || ZOOM_EVENT( event ) || PAN_EVENT( event );
 }
 
 static void begin_rmb_pending( const QMouseEvent& event, CamWnd& camwnd ){
@@ -1215,6 +1287,7 @@ static void activate_rmb_pending( const QPoint& pos, CamWnd& camwnd ){
 static void disable_freelook_button_release( const QMouseEvent& event, CamWnd& camwnd ){
 	if ( rmb_camera_event( event ) ) {
 		camwnd.getCamera().m_orbit = false;
+		camwnd.getCamera().m_zoom = false;
 		const int elapsed = camwnd.m_rightClickTimer.elapsed_msec();
 		const int holdDelayMs = g_camwindow_globals.m_contextMenuHoldDelayMs;
 		const bool quickClick = elapsed < holdDelayMs && camwnd.m_rightClickMove < 56;
@@ -1236,7 +1309,7 @@ void camwnd_update_xor_rectangle( CamWnd& self, rect_t area ){
 
 
 static void selection_button_press( const QMouseEvent& event, WindowObserver* observer ){
-	if( !ORBIT_EVENT( event ) )
+	if( !rmb_camera_event( event ) )
 		observer->onMouseDown( WindowVector( event.x(), event.y() ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
@@ -1255,7 +1328,7 @@ inline WindowVector windowvector_for_widget_centre( const QWidget* widget ){
 }
 
 static void selection_button_press_freemove( QWidget* widget, const QMouseEvent& event, WindowObserver* observer ){
-	if( !ORBIT_EVENT( event ) )
+	if( !rmb_camera_event( event ) )
 		observer->onMouseDown( windowvector_for_widget_centre( widget ), button_for_button( event.button() ), modifiers_for_state( event.modifiers() ) );
 }
 
@@ -1287,6 +1360,7 @@ void camera_orbit_scroll( camera_t& camera ){
 		offset -= offset * off / 8;
 	}
 	Camera_setOrigin( camera, camera.m_orbit_center - viewvector * offset );
+	camera.m_orbit_center_valid = true; // wheel-zoom while orbiting keeps the same center
 }
 
 /*
@@ -1697,7 +1771,7 @@ protected:
 			if( m_camwnd.m_rmbPending ){
 				const QMouseEvent ev = scaledEvent( event );
 				const QPoint delta = ev.pos() - m_camwnd.m_rmbPendingPressPos;
-				if( ( ev.buttons() & Qt::MouseButton::RightButton )
+				if( ( ev.buttons() != Qt::MouseButton::NoButton )
 				 && delta.manhattanLength() > 2 ){
 					activate_rmb_pending( ev.pos(), m_camwnd );
 				}
@@ -2547,6 +2621,7 @@ void Camera_constructPreferences( PreferencesPage& page ){
 	page.appendSpinner( "Mouse Sensitivity", g_camwindow_globals_private.m_angleSpeed, 0.1, 30 );
 	page.appendCheckBox( "", "Invert mouse vertical axis", g_camwindow_globals_private.m_bCamInverseMouse );
 	page.appendCheckBox( "", "Zoom to Mouse pointer", g_camwindow_globals_private.m_bZoomToPointer );
+	page.appendCheckBox( "", "Use Maya-style camera controls", g_camwindow_globals_private.m_bMayaControls );
 	page.appendCheckBox(
 	    "", "Discrete movement",
 	    FreeCaller<void(bool), CamWnd_Move_Discrete_Import>(),
@@ -2722,6 +2797,7 @@ void CamWnd_Construct(){
 	GlobalPreferenceSystem().registerPreference( "CameraDisplayVertexColors", BoolImportStringCaller( g_camwindow_globals_private.m_displayVertexColors ), BoolExportStringCaller( g_camwindow_globals_private.m_displayVertexColors ) );
 	GlobalPreferenceSystem().registerPreference( "TextureBrightness", TextureBrightnessImportStringCaller(), FloatExportStringCaller( g_camwindow_globals_private.m_textureBrightness ) );
 	GlobalPreferenceSystem().registerPreference( "3DZoomInToPointer", BoolImportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ), BoolExportStringCaller( g_camwindow_globals_private.m_bZoomToPointer ) );
+	GlobalPreferenceSystem().registerPreference( "CameraMayaControls", BoolImportStringCaller( g_camwindow_globals_private.m_bMayaControls ), BoolExportStringCaller( g_camwindow_globals_private.m_bMayaControls ) );
 	GlobalPreferenceSystem().registerPreference( "ContextMenuHoldDelay", IntImportStringCaller( g_camwindow_globals.m_contextMenuHoldDelayMs ), IntExportStringCaller( g_camwindow_globals.m_contextMenuHoldDelayMs ) );
 	GlobalPreferenceSystem().registerPreference( "fieldOfView", FloatImportStringCaller( camera_t::fieldOfView ), FloatExportStringCaller( camera_t::fieldOfView ) );
 	//.  HACK: always show camera from start to have at least one ogl viewport shown = ogl initialized; otherwise loading map = loading textures = crash
