@@ -150,6 +150,27 @@ bool TriSoup_uvNear( const Vector2& first, const Vector2& second ){
 	return std::fabs( first.x() - second.x() ) <= 1e-6f && std::fabs( first.y() - second.y() ) <= 1e-6f;
 }
 
+Vector3 TriSoup_lerpNormal( const Vector3& first, const Vector3& second, double t ){
+	Vector3 blended = vector3_added( vector3_scaled( first, 1.0 - t ), vector3_scaled( second, t ) );
+	if ( vector3_length_squared( blended ) <= 1e-18 ) {
+		blended = vector3_length_squared( first ) > 1e-18 ? first : second;
+	}
+	if ( vector3_length_squared( blended ) > 1e-18 ) {
+		vector3_normalise( blended );
+	}
+	return blended;
+}
+
+Vector3 TriSoup_midNormal( const Vector3& first, const Vector3& second ){
+	return TriSoup_lerpNormal( first, second, 0.5 );
+}
+
+bool TriSoup_normalNear( const Vector3& first, const Vector3& second ){
+	return std::fabs( first.x() - second.x() ) <= 1e-6f
+	    && std::fabs( first.y() - second.y() ) <= 1e-6f
+	    && std::fabs( first.z() - second.z() ) <= 1e-6f;
+}
+
 void TriSoup_copyUVGenerator( TriSoupFace& destination, const TriSoupFace& source ){
 	destination.m_uvMode = source.m_uvMode;
 	destination.m_uvAxis = source.m_uvAxis;
@@ -258,6 +279,28 @@ bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, std::vector<Vector2>
 		std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
 		if ( hadUVs ) {
 			std::rotate( uvs.begin(), uvs.begin() + offset, uvs.end() );
+		}
+	}
+	return true;
+}
+
+// Paired loop + UV + explicit-normal rotation so corner attributes never drift
+// apart. Both attribute arrays are optional (empty or mismatched = absent).
+template<typename PositionLookup>
+bool TriSoup_rotateToFanApex( std::vector<TriSoupId>& loop, std::vector<Vector2>& uvs, std::vector<Vector3>& normals, PositionLookup&& position ){
+	const bool hadUVs = uvs.size() == loop.size();
+	const bool hadNormals = normals.size() == loop.size();
+	const std::size_t offset = TriSoup_fanApexOffset( loop, position );
+	if ( offset == loop.size() ) {
+		return false;
+	}
+	if ( offset != 0 ) {
+		std::rotate( loop.begin(), loop.begin() + offset, loop.end() );
+		if ( hadUVs ) {
+			std::rotate( uvs.begin(), uvs.begin() + offset, uvs.end() );
+		}
+		if ( hadNormals ) {
+			std::rotate( normals.begin(), normals.begin() + offset, normals.end() );
 		}
 	}
 	return true;
@@ -555,6 +598,143 @@ Vector3 TriSoup::renderedFaceNormal( TriSoupId faceId ) const {
 		}
 	}
 	return normal;
+}
+
+bool TriSoup::computeFaceNormal( TriSoupId faceId, Vector3& normal ) const {
+	const auto faceFound = m_faceIndices.find( faceId );
+	if ( faceFound == m_faceIndices.end() ) {
+		return false;
+	}
+	const TriSoupFace& face = m_faces[faceFound->second];
+	// renderedFaceNormal sums the loop-oriented triangle normals; the shading
+	// normal (clockwise-front OpenGL render cross) is their negative.
+	Vector3 n = vector3_scaled( renderedFaceNormal( faceId ), -1.0 );
+	if ( vector3_length_squared( n ) <= 1e-18 ) {
+		auto vertexPosition = [this]( TriSoupId id ) -> const Vector3& {
+			return m_vertices[m_vertexIndices.at( id )].m_position;
+		};
+		n = vector3_scaled( TriSoup_loopNormal( face.m_vertices, vertexPosition ), -1.0 );
+	}
+	if ( vector3_length_squared( n ) <= 1e-18 ) {
+		return false;
+	}
+	vector3_normalise( n );
+	normal = n;
+	return true;
+}
+
+std::size_t TriSoup::setNormalsToFace( const std::set<TriSoupId>& faceIds, bool dryRun ){
+	std::vector<std::pair<std::size_t, std::vector<Vector3>>> planned;
+	for ( std::size_t i = 0; i != m_faces.size(); ++i )
+	{
+		const TriSoupFace& face = m_faces[i];
+		if ( !faceIds.empty() && faceIds.find( face.m_id ) == faceIds.end() ) {
+			continue;
+		}
+		Vector3 normal;
+		if ( !computeFaceNormal( face.m_id, normal ) ) {
+			continue;
+		}
+		std::vector<Vector3> target( face.m_vertices.size(), normal );
+		bool differs = !face.hasNormals();
+		if ( !differs ) {
+			for ( std::size_t corner = 0; corner != target.size(); ++corner )
+			{
+				if ( !TriSoup_normalNear( face.m_normals[corner], target[corner] ) ) {
+					differs = true;
+					break;
+				}
+			}
+		}
+		if ( differs ) {
+			planned.emplace_back( i, std::move( target ) );
+		}
+	}
+	if ( dryRun || planned.empty() ) {
+		return planned.size();
+	}
+	for ( auto& entry : planned )
+	{
+		m_faces[entry.first].m_normals = std::move( entry.second );
+	}
+	refreshUVData();
+	return planned.size();
+}
+
+std::size_t TriSoup::averageNormals( const std::set<TriSoupId>& faceIds, bool dryRun ){
+	struct SelectedFace
+	{
+		std::size_t m_index;
+		TriSoupId m_id;
+		Vector3 m_faceNormal;
+	};
+	std::vector<SelectedFace> selected;
+	std::map<TriSoupId, Vector3> vertexNormalSums;
+	for ( std::size_t i = 0; i != m_faces.size(); ++i )
+	{
+		const TriSoupFace& face = m_faces[i];
+		if ( !faceIds.empty() && faceIds.find( face.m_id ) == faceIds.end() ) {
+			continue;
+		}
+		Vector3 normal;
+		if ( !computeFaceNormal( face.m_id, normal ) ) {
+			continue;
+		}
+		selected.push_back( SelectedFace{ i, face.m_id, normal } );
+		for ( const TriSoupId vertex : face.m_vertices )
+		{
+			auto found = vertexNormalSums.find( vertex );
+			if ( found == vertexNormalSums.end() ) {
+				found = vertexNormalSums.emplace( vertex, Vector3( 0, 0, 0 ) ).first;
+			}
+			vector3_add( found->second, normal );
+		}
+	}
+	if ( selected.empty() ) {
+		return 0;
+	}
+	std::vector<std::pair<std::size_t, std::vector<Vector3>>> planned;
+	planned.reserve( selected.size() );
+	for ( const SelectedFace& entry : selected )
+	{
+		const TriSoupFace& face = m_faces[entry.m_index];
+		std::vector<Vector3> target;
+		target.reserve( face.m_vertices.size() );
+		for ( const TriSoupId vertex : face.m_vertices )
+		{
+			Vector3 normal = vertexNormalSums.at( vertex );
+			if ( vector3_length_squared( normal ) <= 1e-18 ) {
+				normal = entry.m_faceNormal;
+			}
+			else
+			{
+				vector3_normalise( normal );
+			}
+			target.push_back( normal );
+		}
+		bool differs = !face.hasNormals();
+		if ( !differs ) {
+			for ( std::size_t corner = 0; corner != target.size(); ++corner )
+			{
+				if ( !TriSoup_normalNear( face.m_normals[corner], target[corner] ) ) {
+					differs = true;
+					break;
+				}
+			}
+		}
+		if ( differs ) {
+			planned.emplace_back( entry.m_index, std::move( target ) );
+		}
+	}
+	if ( dryRun || planned.empty() ) {
+		return planned.size();
+	}
+	for ( auto& entry : planned )
+	{
+		m_faces[entry.first].m_normals = std::move( entry.second );
+	}
+	refreshUVData();
+	return planned.size();
 }
 
 TriSoup::TriSoupWindingOverrides TriSoup::captureWindingOverrides() const {
@@ -1108,6 +1288,10 @@ bool TriSoup::flipFaceDiagonal( TriSoupId faceId ){
 			const std::size_t offset = rotations % face.m_uvs.size();
 			std::rotate( face.m_uvs.begin(), face.m_uvs.begin() + offset, face.m_uvs.end() );
 		}
+		if ( face.hasNormals() && rotations % face.m_normals.size() != 0 ) {
+			const std::size_t offset = rotations % face.m_normals.size();
+			std::rotate( face.m_normals.begin(), face.m_normals.begin() + offset, face.m_normals.end() );
+		}
 		const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
 		tessellatePreservingWinding( oldReversedByFace, std::map<TriSoupId, bool>() );
 		rebuildEdges();
@@ -1211,6 +1395,10 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 		std::uint8_t m_uvAxis = 0;
 		float m_uvScaleU = 1.0f;
 		float m_uvScaleV = 1.0f;
+		bool m_hasNormals = false;
+		std::vector<Vector3> m_normals;
+		std::vector<Vector3> m_midpointNormals;
+		Vector3 m_centerNormal = Vector3( 0, 0, 0 );
 	};
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
@@ -1307,6 +1495,26 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 				static_cast<float>( sumV / static_cast<double>( corners ) )
 			);
 		}
+		plan.m_hasNormals = face.hasNormals();
+		if ( plan.m_hasNormals ) {
+			plan.m_normals = face.m_normals;
+			plan.m_midpointNormals.resize( corners );
+			Vector3 sum( 0, 0, 0 );
+			for ( std::size_t corner = 0; corner != corners; ++corner )
+			{
+				plan.m_midpointNormals[corner] = TriSoup_midNormal( plan.m_normals[corner], plan.m_normals[( corner + 1 ) % corners] );
+				vector3_add( sum, plan.m_normals[corner] );
+			}
+			if ( vector3_length_squared( sum ) > 1e-18 ) {
+				vector3_normalise( sum );
+				plan.m_centerNormal = sum;
+			}
+			else
+			{
+				Vector3 faceNormal;
+				plan.m_centerNormal = computeFaceNormal( faceId, faceNormal ) ? faceNormal : plan.m_normals[0];
+			}
+		}
 
 		const auto reversedFound = oldReversedByFace.find( faceId );
 		plan.m_reversed = reversedFound != oldReversedByFace.end()
@@ -1354,6 +1562,7 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 	// the neighbour stays a convex polygon.
 	std::map<TriSoupId, std::vector<TriSoupId>> neighbourLoops;
 	std::map<TriSoupId, std::vector<Vector2>> neighbourUVs;
+	std::map<TriSoupId, std::vector<Vector3>> neighbourNormals;
 	std::map<TriSoupId, bool> neighbourReversed;
 	if ( !midpointIds.empty() )
 	{
@@ -1367,11 +1576,16 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 				continue;
 			}
 			const bool neighbourHasUVs = face.hasUVs();
+			const bool neighbourHasNormals = face.hasNormals();
 			std::vector<TriSoupId> augmented;
 			std::vector<Vector2> augmentedUVs;
+			std::vector<Vector3> augmentedNormals;
 			augmented.reserve( count + 1 );
 			if ( neighbourHasUVs ) {
 				augmentedUVs.reserve( count + 1 );
+			}
+			if ( neighbourHasNormals ) {
+				augmentedNormals.reserve( count + 1 );
 			}
 			bool changed = false;
 			for ( std::size_t corner = 0; corner != count; ++corner )
@@ -1382,11 +1596,17 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 				if ( neighbourHasUVs ) {
 					augmentedUVs.push_back( face.m_uvs[corner] );
 				}
+				if ( neighbourHasNormals ) {
+					augmentedNormals.push_back( face.m_normals[corner] );
+				}
 				const auto found = midpointIds.find( TriSoup_edgeKey( first, second ) );
 				if ( found != midpointIds.end() ) {
 					augmented.push_back( found->second );
 					if ( neighbourHasUVs ) {
 						augmentedUVs.push_back( TriSoup_midUV( face.m_uvs[corner], face.m_uvs[( corner + 1 ) % count] ) );
+					}
+					if ( neighbourHasNormals ) {
+						augmentedNormals.push_back( TriSoup_midNormal( face.m_normals[corner], face.m_normals[( corner + 1 ) % count] ) );
 					}
 					changed = true;
 				}
@@ -1397,7 +1617,7 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			if ( augmented.size() < 3 || TriSoup_hasRepeatedVertices( augmented ) ) {
 				continue;
 			}
-			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, plannedPosition ) ) {
+			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, augmentedNormals, plannedPosition ) ) {
 				continue;
 			}
 			const Vector3 normal = TriSoup_loopNormal( augmented, plannedPosition );
@@ -1412,6 +1632,9 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			neighbourLoops.emplace( face.m_id, std::move( augmented ) );
 			if ( neighbourHasUVs ) {
 				neighbourUVs.emplace( face.m_id, std::move( augmentedUVs ) );
+			}
+			if ( neighbourHasNormals ) {
+				neighbourNormals.emplace( face.m_id, std::move( augmentedNormals ) );
 			}
 		}
 	}
@@ -1429,6 +1652,10 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 				const auto uvRewrites = neighbourUVs.find( face.m_id );
 				if ( uvRewrites != neighbourUVs.end() ) {
 					rewritten.m_uvs = uvRewrites->second;
+				}
+				const auto normalRewrites = neighbourNormals.find( face.m_id );
+				if ( normalRewrites != neighbourNormals.end() ) {
+					rewritten.m_normals = normalRewrites->second;
 				}
 				faces.push_back( std::move( rewritten ) );
 			}
@@ -1456,6 +1683,9 @@ std::size_t TriSoup::subdivideFaces( const std::set<TriSoupId>& faceIds, TriSoup
 			child.m_uvScaleV = plan.m_uvScaleV;
 			if ( plan.m_hasUVs ) {
 				child.m_uvs = { plan.m_uvs[corner], plan.m_midpointUVs[corner], plan.m_centerUV, plan.m_midpointUVs[previous] };
+			}
+			if ( plan.m_hasNormals ) {
+				child.m_normals = { plan.m_normals[corner], plan.m_midpointNormals[corner], plan.m_centerNormal, plan.m_midpointNormals[previous] };
 			}
 			faces.push_back( std::move( child ) );
 		}
@@ -2243,6 +2473,7 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 		bool m_affected;
 		bool m_sizeChanged;
 		bool m_reversed;
+		std::vector<Vector3> m_normals;
 	};
 
 	const TriSoupWindingOverrides oldReversedByFace = captureWindingOverrides();
@@ -2264,7 +2495,7 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 		if ( !affected ) {
 			planned.push_back( PlannedFace{ face.m_id, face.m_vertices, face.m_uvs, face.m_diagonal,
 			                               face.m_uvMode, face.m_uvAxis, face.m_uvScaleU, face.m_uvScaleV,
-			                               false, false, false } );
+			                               false, false, false, face.m_normals } );
 			continue;
 		}
 
@@ -2274,12 +2505,17 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 		// in lockstep: when a run contains the survivor's own corner its UV wins,
 		// otherwise the first corner's UV is kept.
 		const bool hadUVs = face.hasUVs();
+		const bool hadNormals = face.hasNormals();
 		std::vector<TriSoupId> loop;
 		std::vector<Vector2> loopUVs;
+		std::vector<Vector3> loopNormals;
 		std::vector<bool> loopOwn;
 		loop.reserve( face.m_vertices.size() );
 		if ( hadUVs ) {
 			loopUVs.reserve( face.m_vertices.size() );
+		}
+		if ( hadNormals ) {
+			loopNormals.reserve( face.m_vertices.size() );
 		}
 		loopOwn.reserve( face.m_vertices.size() );
 		for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner )
@@ -2288,11 +2524,15 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 			const auto replacement = replacements.find( id );
 			const TriSoupId mapped = replacement != replacements.end() ? replacement->second : id;
 			const Vector2 uv = hadUVs ? face.m_uvs[corner] : Vector2( 0, 0 );
+			const Vector3 normal = hadNormals ? face.m_normals[corner] : Vector3( 0, 0, 0 );
 			const bool own = id == mapped;
 			if ( !loop.empty() && loop.back() == mapped ) {
 				if ( own && !loopOwn.back() ) {
 					if ( hadUVs ) {
 						loopUVs.back() = uv;
+					}
+					if ( hadNormals ) {
+						loopNormals.back() = normal;
 					}
 					loopOwn.back() = true;
 				}
@@ -2302,6 +2542,9 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 			if ( hadUVs ) {
 				loopUVs.push_back( uv );
 			}
+			if ( hadNormals ) {
+				loopNormals.push_back( normal );
+			}
 			loopOwn.push_back( own );
 		}
 		if ( loop.size() > 1 && loop.front() == loop.back() ) {
@@ -2309,11 +2552,17 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 				if ( hadUVs ) {
 					loopUVs.front() = loopUVs.back();
 				}
+				if ( hadNormals ) {
+					loopNormals.front() = loopNormals.back();
+				}
 				loopOwn.front() = true;
 			}
 			loop.pop_back();
 			if ( hadUVs ) {
 				loopUVs.pop_back();
+			}
+			if ( hadNormals ) {
+				loopNormals.pop_back();
 			}
 			loopOwn.pop_back();
 		}
@@ -2346,7 +2595,8 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 
 		planned.push_back( PlannedFace{ face.m_id, std::move( loop ), hadUVs ? std::move( loopUVs ) : std::vector<Vector2>(),
 		                               face.m_diagonal, face.m_uvMode, face.m_uvAxis, face.m_uvScaleU, face.m_uvScaleV,
-		                               true, sizeChanged, reversed } );
+		                               true, sizeChanged, reversed,
+		                               hadNormals ? std::move( loopNormals ) : std::vector<Vector3>() } );
 	}
 
 	// Reject coincident result faces instead of silently deleting one of them.
@@ -2404,6 +2654,7 @@ std::size_t TriSoup::applyVertexMerge( const std::map<TriSoupId, TriSoupId>& rep
 		output.m_uvAxis = face.m_uvAxis;
 		output.m_uvScaleU = face.m_uvScaleU;
 		output.m_uvScaleV = face.m_uvScaleV;
+		output.m_normals = std::move( face.m_normals );
 		faces.push_back( std::move( output ) );
 	}
 	m_faces = std::move( faces );
@@ -2854,17 +3105,23 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		} );
 	}
 
-	// Builds the augmented loop and, when the face has UVs, a parallel UV array:
-	// existing corners keep their UVs and inserted edge points interpolate along
-	// this face's own directed edge corners.
-	auto augmentLoop = [&]( const TriSoupFace& face, std::vector<TriSoupId>& augmented, std::vector<Vector2>& augmentedUVs ){
+	// Builds the augmented loop and, when the face has UVs or explicit normals,
+	// parallel arrays: existing corners keep their attributes and inserted edge
+	// points interpolate along this face's own directed edge corners.
+	auto augmentLoop = [&]( const TriSoupFace& face, std::vector<TriSoupId>& augmented,
+	                        std::vector<Vector2>& augmentedUVs, std::vector<Vector3>& augmentedNormals ){
 		const std::vector<TriSoupId>& loop = face.m_vertices;
 		const bool hadUVs = face.hasUVs();
+		const bool hadNormals = face.hasNormals();
 		augmented.clear();
 		augmentedUVs.clear();
+		augmentedNormals.clear();
 		augmented.reserve( loop.size() + points.size() );
 		if ( hadUVs ) {
 			augmentedUVs.reserve( loop.size() + points.size() );
+		}
+		if ( hadNormals ) {
+			augmentedNormals.reserve( loop.size() + points.size() );
 		}
 		for ( std::size_t corner = 0; corner != loop.size(); ++corner )
 		{
@@ -2873,9 +3130,14 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			const TriSoupId second = loop[nextCorner];
 			const Vector2 firstUV = hadUVs ? face.m_uvs[corner] : Vector2( 0, 0 );
 			const Vector2 secondUV = hadUVs ? face.m_uvs[nextCorner] : Vector2( 0, 0 );
+			const Vector3 firstNormal = hadNormals ? face.m_normals[corner] : Vector3( 0, 0, 0 );
+			const Vector3 secondNormal = hadNormals ? face.m_normals[nextCorner] : Vector3( 0, 0, 0 );
 			augmented.push_back( first );
 			if ( hadUVs ) {
 				augmentedUVs.push_back( firstUV );
+			}
+			if ( hadNormals ) {
+				augmentedNormals.push_back( firstNormal );
 			}
 
 			const auto found = cutPointsByEdge.find( TriSoup_edgeKey( first, second ) );
@@ -2892,6 +3154,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 					if ( hadUVs ) {
 						augmentedUVs.push_back( TriSoup_lerpUV( firstUV, secondUV, points[index].m_t ) );
 					}
+					if ( hadNormals ) {
+						augmentedNormals.push_back( TriSoup_lerpNormal( firstNormal, secondNormal, points[index].m_t ) );
+					}
 				}
 			}
 			else
@@ -2901,6 +3166,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 					augmented.push_back( points[*it].m_id );
 					if ( hadUVs ) {
 						augmentedUVs.push_back( TriSoup_lerpUV( firstUV, secondUV, 1.0 - points[*it].m_t ) );
+					}
+					if ( hadNormals ) {
+						augmentedNormals.push_back( TriSoup_lerpNormal( firstNormal, secondNormal, 1.0 - points[*it].m_t ) );
 					}
 				}
 			}
@@ -2914,8 +3182,10 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 	{
 		std::vector<TriSoupId> augmented;
 		std::vector<Vector2> augmentedUVs;
-		augmentLoop( face, augmented, augmentedUVs );
+		std::vector<Vector3> augmentedNormals;
+		augmentLoop( face, augmented, augmentedUVs, augmentedNormals );
 		const bool hadUVs = face.hasUVs();
+		const bool hadNormals = face.hasNormals();
 
 		const auto segmentFound = segmentByFace.find( face.m_id );
 		if ( segmentFound == segmentByFace.end() ) {
@@ -2935,7 +3205,7 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			// containing an inserted point; a degenerate fan triangle would
 			// otherwise re-add the original edge to the derived edge list. The
 			// UV array rotates with the loop.
-			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, plannedPosition ) ) {
+			if ( !TriSoup_rotateToFanApex( augmented, augmentedUVs, augmentedNormals, plannedPosition ) ) {
 				return 0;
 			}
 
@@ -2957,6 +3227,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			if ( hadUVs ) {
 				rewritten.m_uvs = std::move( augmentedUVs );
 			}
+			if ( hadNormals ) {
+				rewritten.m_normals = std::move( augmentedNormals );
+			}
 			planned.push_back( PlannedFace{ std::move( rewritten ), true } );
 			continue;
 		}
@@ -2967,7 +3240,7 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 
 		const std::size_t firstIndex = std::find( augmented.begin(), augmented.end(), firstPoint ) - augmented.begin();
 		const std::size_t secondIndex = std::find( augmented.begin(), augmented.end(), secondPoint ) - augmented.begin();
-		auto childLoop = [&]( std::size_t begin, std::size_t end, std::vector<Vector2>& childUVs ){
+		auto childLoop = [&]( std::size_t begin, std::size_t end, std::vector<Vector2>& childUVs, std::vector<Vector3>& childNormals ){
 			std::vector<TriSoupId> child;
 			std::size_t index = begin;
 			while ( true )
@@ -2975,6 +3248,9 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 				child.push_back( augmented[index] );
 				if ( hadUVs ) {
 					childUVs.push_back( augmentedUVs[index] );
+				}
+				if ( hadNormals ) {
+					childNormals.push_back( augmentedNormals[index] );
 				}
 				if ( index == end ) {
 					break;
@@ -2985,9 +3261,10 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		};
 
 		std::vector<Vector2> childUVs[2];
+		std::vector<Vector3> childNormals[2];
 		std::vector<TriSoupId> children[2] = {
-			childLoop( firstIndex, secondIndex, childUVs[0] ),
-			childLoop( secondIndex, firstIndex, childUVs[1] ),
+			childLoop( firstIndex, secondIndex, childUVs[0], childNormals[0] ),
+			childLoop( secondIndex, firstIndex, childUVs[1], childNormals[1] ),
 		};
 
 		const Vector3 referenceNormal = renderedFaceNormal( face.m_id );
@@ -3009,7 +3286,7 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 			if ( loop.size() < 3 ) {
 				return 0;
 			}
-			if ( !TriSoup_rotateToFanApex( loop, childUVs[child], plannedPosition ) ) {
+			if ( !TriSoup_rotateToFanApex( loop, childUVs[child], childNormals[child], plannedPosition ) ) {
 				return 0;
 			}
 
@@ -3036,6 +3313,10 @@ std::size_t TriSoup::splitFaces( const std::vector<TriSoupCutSegment>& segments,
 		if ( hadUVs ) {
 			firstChild.m_uvs = std::move( childUVs[0] );
 			secondChild.m_uvs = std::move( childUVs[1] );
+		}
+		if ( hadNormals ) {
+			firstChild.m_normals = std::move( childNormals[0] );
+			secondChild.m_normals = std::move( childNormals[1] );
 		}
 		planned.push_back( PlannedFace{ std::move( firstChild ), true } );
 		planned.push_back( PlannedFace{ std::move( secondChild ), true } );
@@ -3375,7 +3656,8 @@ void TriSoup::UpdateCachedData(){
 	const Vector2 zeroUV( 0, 0 );
 	auto appendTriangle = [&]( TriSoupId i0, TriSoupId i1, TriSoupId i2,
 	                           const Vector2& uv0, const Vector2& uv1, const Vector2& uv2,
-	                           bool textured ) -> bool {
+	                           bool textured,
+	                           const Vector3* cornerNormal0, const Vector3* cornerNormal1, const Vector3* cornerNormal2 ) -> bool {
 		if ( m_vertexIndices.find( i0 ) == m_vertexIndices.end()
 		  || m_vertexIndices.find( i1 ) == m_vertexIndices.end()
 		  || m_vertexIndices.find( i2 ) == m_vertexIndices.end() ) {
@@ -3386,21 +3668,32 @@ void TriSoup::UpdateCachedData(){
 		const Vector3& p2 = vertexTransformed( i2 );
 
 		// Radiant uses clockwise OpenGL front faces, hence the reversed cross.
-		Vector3 normal = vector3_cross( vector3_subtracted( p2, p0 ), vector3_subtracted( p1, p0 ) );
-		if ( vector3_length_squared( normal ) > 1e-12 ) {
-			vector3_normalise( normal );
+		Vector3 flatNormal = vector3_cross( vector3_subtracted( p2, p0 ), vector3_subtracted( p1, p0 ) );
+		if ( vector3_length_squared( flatNormal ) > 1e-12 ) {
+			vector3_normalise( flatNormal );
 		}
 		else
 		{
-			normal = Vector3( 0, 0, 0 );
+			flatNormal = Vector3( 0, 0, 0 );
 		}
+		auto resolvedNormal = [&flatNormal]( const Vector3* explicitNormal ) -> Vector3 {
+			if ( explicitNormal != nullptr && vector3_length_squared( *explicitNormal ) > 1e-18 ) {
+				Vector3 unit = *explicitNormal;
+				vector3_normalise( unit );
+				return unit;
+			}
+			return flatNormal;
+		};
+		const Vector3 n0 = resolvedNormal( cornerNormal0 );
+		const Vector3 n1 = resolvedNormal( cornerNormal1 );
+		const Vector3 n2 = resolvedNormal( cornerNormal2 );
 
 		TriSoupRenderVertices& target = textured ? m_renderTexturedVertices : m_renderFlatVertices;
 		for ( TriSoupRenderVertices* list : { &m_renderVertices, &target } )
 		{
-			list->emplace_back( p0, normal, uv0 );
-			list->emplace_back( p1, normal, uv1 );
-			list->emplace_back( p2, normal, uv2 );
+			list->emplace_back( p0, n0, uv0 );
+			list->emplace_back( p1, n1, uv1 );
+			list->emplace_back( p2, n2, uv2 );
 		}
 		return true;
 	};
@@ -3415,6 +3708,7 @@ void TriSoup::UpdateCachedData(){
 			continue;
 		}
 		const bool textured = face.hasUVs();
+		const bool hasExplicitNormals = face.hasNormals();
 		auto cornerUV = [&]( TriSoupId id ) -> Vector2 {
 			if ( !textured ) {
 				return zeroUV;
@@ -3424,6 +3718,16 @@ void TriSoup::UpdateCachedData(){
 				return zeroUV;
 			}
 			return face.m_uvs[static_cast<std::size_t>( found - face.m_vertices.begin() )];
+		};
+		auto cornerNormal = [&]( TriSoupId id ) -> const Vector3* {
+			if ( !hasExplicitNormals ) {
+				return nullptr;
+			}
+			const auto found = std::find( face.m_vertices.begin(), face.m_vertices.end(), id );
+			if ( found == face.m_vertices.end() ) {
+				return nullptr;
+			}
+			return &face.m_normals[static_cast<std::size_t>( found - face.m_vertices.begin() )];
 		};
 		for ( const std::size_t triangleIndex : trianglesFound->second )
 		{
@@ -3440,7 +3744,8 @@ void TriSoup::UpdateCachedData(){
 			const TriSoupId i0 = triangle.m_vertices[0];
 			const TriSoupId i1 = triangle.m_vertices[triangle.m_reversed ? 2 : 1];
 			const TriSoupId i2 = triangle.m_vertices[triangle.m_reversed ? 1 : 2];
-			if ( !appendTriangle( i0, i1, i2, cornerUV( i0 ), cornerUV( i1 ), cornerUV( i2 ), textured ) ) {
+			if ( !appendTriangle( i0, i1, i2, cornerUV( i0 ), cornerUV( i1 ), cornerUV( i2 ), textured,
+			                      cornerNormal( i0 ), cornerNormal( i1 ), cornerNormal( i2 ) ) ) {
 				m_renderVertices.clear();
 				m_renderTexturedVertices.clear();
 				m_renderFlatVertices.clear();

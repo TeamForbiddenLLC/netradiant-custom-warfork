@@ -713,6 +713,66 @@ void TriSoup_AutoUVPlanarAxis(){
 	TriSoup_AutoUVSelected_Internal( true, -1, 1.0f, 1.0f );
 }
 
+class TriSoupSetNormalsToFaceWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+		const std::set<TriSoupId> faceIds = triSoupInstance->selectedFaceIds();
+		if ( triSoup->setNormalsToFace( faceIds, true ) == 0 ) {
+			return true;
+		}
+		triSoup->undoSave();
+		triSoup->setNormalsToFace( faceIds, false );
+		return true;
+	}
+};
+
+void TriSoup_SetNormalsToFace(){
+	UndoableCommand undo( "trisoupSetNormalsToFace" );
+	GlobalSceneGraph().traverse( TriSoupSetNormalsToFaceWalker() );
+}
+
+class TriSoupAverageNormalsWalker final : public scene::Graph::Walker
+{
+public:
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 ) {
+			return true;
+		}
+		const std::set<TriSoupId> faceIds = triSoupInstance->selectedFaceIds();
+		if ( triSoup->averageNormals( faceIds, true ) == 0 ) {
+			return true;
+		}
+		triSoup->undoSave();
+		triSoup->averageNormals( faceIds, false );
+		return true;
+	}
+};
+
+void TriSoup_AverageNormals(){
+	UndoableCommand undo( "trisoupAverageNormals" );
+	GlobalSceneGraph().traverse( TriSoupAverageNormalsWalker() );
+}
+
 class TriSoupSetShaderWalker final : public scene::Graph::Walker
 {
 	const char* m_shader;
@@ -1078,6 +1138,8 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupDeleteUnusedVertices", makeCallbackF( TriSoup_DeleteUnusedVertices ) );
 	GlobalCommands_insert( "TriSoupAutoUVPlanarFace", makeCallbackF( TriSoup_AutoUVPlanarFace ) );
 	GlobalCommands_insert( "TriSoupAutoUVPlanarAxis", makeCallbackF( TriSoup_AutoUVPlanarAxis ) );
+	GlobalCommands_insert( "TriSoupSetNormalsToFace", makeCallbackF( TriSoup_SetNormalsToFace ) );
+	GlobalCommands_insert( "TriSoupAverageNormals", makeCallbackF( TriSoup_AverageNormals ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -1099,6 +1161,11 @@ void TriSoup_constructMenu( QMenu* menu ){
 		QMenu* uvMenu = menu->addMenu( "Auto UV" );
 		create_menu_item_with_mnemonic( uvMenu, "Planar (Face)", "TriSoupAutoUVPlanarFace" );
 		create_menu_item_with_mnemonic( uvMenu, "Planar (World Axis)", "TriSoupAutoUVPlanarAxis" );
+	}
+	{
+		QMenu* normalsMenu = menu->addMenu( "Normals" );
+		create_menu_item_with_mnemonic( normalsMenu, "Set Normals to Face", "TriSoupSetNormalsToFace" );
+		create_menu_item_with_mnemonic( normalsMenu, "Average Normals", "TriSoupAverageNormals" );
 	}
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

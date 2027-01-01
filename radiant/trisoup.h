@@ -121,6 +121,10 @@ struct TriSoupFace
 	std::uint8_t m_uvAxis = 0; // PlanarAxis: 0 = X, 1 = Y, 2 = Z
 	float m_uvScaleU = 1.0f;
 	float m_uvScaleV = 1.0f;
+	// Explicit per-corner normals (unit length, parallel to m_vertices). Empty
+	// means flat/auto: the renderer derives face normals from the geometry.
+	// Invariant: either empty or m_normals.size() == m_vertices.size().
+	std::vector<Vector3> m_normals;
 
 	TriSoupFace( TriSoupId id, const std::vector<TriSoupId>& vertices, std::uint8_t diagonal = 0 ) :
 		m_id( id ), m_vertices( vertices ), m_diagonal( diagonal ){
@@ -130,6 +134,15 @@ struct TriSoupFace
 	}
 	bool uvValid() const {
 		return m_uvs.empty() || m_uvs.size() == m_vertices.size();
+	}
+	bool hasNormals() const {
+		return !m_normals.empty() && m_normals.size() == m_vertices.size();
+	}
+	bool normalsValid() const {
+		return m_normals.empty() || m_normals.size() == m_vertices.size();
+	}
+	void clearNormals(){
+		m_normals.clear();
 	}
 	void clearUVs(){
 		m_uvs.clear();
@@ -541,6 +554,49 @@ public:
 		face.m_uvScaleV = 1.0f;
 		return true;
 	}
+	// Replaces one polygon's explicit per-corner normals (normalized). An empty
+	// array clears explicit normals (flat/face-normal fallback). Caller
+	// refreshes with refreshUVData()/undoSave().
+	bool setPolygonNormals( std::size_t index, const std::vector<Vector3>& normals ){
+		if ( index >= m_faces.size() ) {
+			return false;
+		}
+		TriSoupFace& face = m_faces[index];
+		if ( normals.empty() ) {
+			face.m_normals.clear();
+			return true;
+		}
+		if ( normals.size() != face.m_vertices.size() ) {
+			return false;
+		}
+		std::vector<Vector3> normalized;
+		normalized.reserve( normals.size() );
+		for ( const Vector3& normal : normals )
+		{
+			if ( vector3_length_squared( normal ) <= 1e-18 ) {
+				return false;
+			}
+			Vector3 unit = normal;
+			vector3_normalise( unit );
+			normalized.push_back( unit );
+		}
+		face.m_normals = std::move( normalized );
+		return true;
+	}
+	// Normal of a face's rendered winding (unit length). Uses the derived
+	// render normals (reversed triangle cross products), matching what flat
+	// shading displays. Returns false for missing/degenerate faces.
+	bool computeFaceNormal( TriSoupId faceId, Vector3& normal ) const;
+	// Sets every corner of the selected faces to the face normal. Empty
+	// faceIds selects all faces. Returns the number of faces whose normals
+	// changed (dryRun only counts).
+	std::size_t setNormalsToFace( const std::set<TriSoupId>& faceIds, bool dryRun = false );
+	// Averages geometric face normals among the selected faces that share each
+	// mesh vertex (Maya-style Average Normals): unweighted normalized sum of
+	// the selected faces' normals at each vertex; faces outside the selection
+	// are untouched. Empty faceIds selects all faces. Returns the number of
+	// faces whose normals changed (dryRun only counts).
+	std::size_t averageNormals( const std::set<TriSoupId>& faceIds, bool dryRun = false );
 	const std::vector<TriSoupId>& polygonLoop( TriSoupId id ) const {
 		return polygon( id ).m_vertices;
 	}

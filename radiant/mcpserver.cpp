@@ -1398,6 +1398,8 @@ private:
 			{ "TriSoupDeleteUnusedVertices", { true, "removes vertices no face references" } },
 			{ "TriSoupAutoUVPlanarFace", { true, "generates face-aligned planar UVs for selected trisoups" } },
 			{ "TriSoupAutoUVPlanarAxis", { true, "generates world-axis planar UVs for selected trisoups" } },
+			{ "TriSoupSetNormalsToFace", { true, "sets selected/all trisoup face corners to face normals" } },
+			{ "TriSoupAverageNormals", { true, "averages face normals across selected/all trisoup faces" } },
 			{ "TriSoupCutFace", { true, "midpoint-cuts the selected trisoup face between two selected edges; otherwise starts the interactive cut tool" } },
 #endif
 		};
@@ -4188,6 +4190,19 @@ private:
 				uvs.append( uv );
 			}
 			polygon["uvs"] = uvs;
+			QJsonArray normals;
+			const bool hasNormals = face.hasNormals();
+			for ( std::size_t corner = 0; corner != face.m_vertices.size(); ++corner ){
+				QJsonArray normal;
+				if ( hasNormals ){
+					normal.append( static_cast<double>( face.m_normals[corner].x() ) );
+					normal.append( static_cast<double>( face.m_normals[corner].y() ) );
+					normal.append( static_cast<double>( face.m_normals[corner].z() ) );
+				}
+				normals.append( normal );
+			}
+			polygon["normals"] = normals;
+			polygon["has_normals"] = hasNormals;
 			const char* uvMode = "unset";
 			switch ( face.m_uvMode ){
 			case TriSoupUVMode::PlanarFace: uvMode = "planar_face"; break;
