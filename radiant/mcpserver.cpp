@@ -1400,6 +1400,13 @@ private:
 			{ "TriSoupAutoUVPlanarAxis", { true, "generates world-axis planar UVs for selected trisoups" } },
 			{ "TriSoupSetNormalsToFace", { true, "sets selected/all trisoup face corners to face normals" } },
 			{ "TriSoupAverageNormals", { true, "averages face normals across selected/all trisoup faces" } },
+			{ "TriSoupCollisionNone", { true, "sets selected trisoups collision type to None (render-only)" } },
+			{ "TriSoupCollisionObject", { true, "sets selected trisoups collision type to Object" } },
+			{ "TriSoupCollisionWrap", { true, "sets selected trisoups collision type to Wrap" } },
+			{ "TriSoupCollisionTerrain", { true, "sets selected trisoups collision type to Terrain" } },
+			{ "TriSoupCollisionExtrude", { true, "sets selected trisoups collision type to Extrude" } },
+			{ "TriSoupCollisionObjectDetail", { true, "sets selected trisoups collision type to Object Detail" } },
+			{ "TriSoupCollisionWrapDetail", { true, "sets selected trisoups collision type to Wrap Detail" } },
 			{ "TriSoupCutFace", { true, "midpoint-cuts the selected trisoup face between two selected edges; otherwise starts the interactive cut tool" } },
 #endif
 		};
@@ -4222,7 +4229,8 @@ private:
 		data["shader"] = QString::fromLatin1( triSoup->GetShader() );
 		data["content_flags"] = static_cast<double>( triSoup->ContentFlags() );
 		data["surface_flags"] = static_cast<double>( triSoup->SurfaceFlags() );
-		data["value"] = static_cast<double>( triSoup->Value() );
+		data["collision_type"] = static_cast<double>( triSoup->CollisionType() );
+		data["value"] = static_cast<double>( triSoup->CollisionType() ); // legacy alias (3rd flag int)
 		data["nonsolid"] = triSoup->IsNonsolid();
 		data["polygons"] = polygons;
 		data["polygons_truncated"] = static_cast<double>( polygonTotal ) > static_cast<double>( polygons.size() );
@@ -4652,7 +4660,7 @@ private:
 		}
 		int contentFlags = triSoup->ContentFlags();
 		int surfaceFlags = triSoup->SurfaceFlags();
-		int value = triSoup->Value();
+		int collisionType = triSoup->CollisionType();
 		const auto readFlagInt = [&args]( const char* name, int& out ) -> QJsonObject {
 			if ( !args.contains( name ) ){
 				return QJsonObject();
@@ -4673,7 +4681,12 @@ private:
 		if ( !parseError.isEmpty() ){
 			return parseError;
 		}
-		parseError = readFlagInt( "value", value );
+		parseError = readFlagInt( "collision_type", collisionType );
+		if ( !parseError.isEmpty() ){
+			return parseError;
+		}
+		// Legacy name for the same third flag int.
+		parseError = readFlagInt( "value", collisionType );
 		if ( !parseError.isEmpty() ){
 			return parseError;
 		}
@@ -4681,19 +4694,18 @@ private:
 			if ( !args["nonsolid"].isBool() ){
 				return errReply( "invalid_args", "nonsolid must be a boolean" );
 			}
-			if ( args["nonsolid"].toBool() ){
-				surfaceFlags |= c_trisoupSurfaceFlagNonsolid;
-			} else {
-				surfaceFlags &= ~c_trisoupSurfaceFlagNonsolid;
-			}
+			collisionType = args["nonsolid"].toBool()
+				? static_cast<int>( TriSoupCollisionType::None )
+				: static_cast<int>( TriSoupCollisionType::Extrude );
 		}
 		QJsonObject data = withUndo( McpTools::kSetTrisoupFlags, [&]() -> QJsonObject {
-			triSoup->SetFlags( contentFlags, surfaceFlags, value );
+			triSoup->SetFlags( contentFlags, surfaceFlags, collisionType );
 			QJsonObject out;
 			out["handle"] = registerHandle( *instance );
 			out["content_flags"] = static_cast<double>( triSoup->ContentFlags() );
 			out["surface_flags"] = static_cast<double>( triSoup->SurfaceFlags() );
-			out["value"] = static_cast<double>( triSoup->Value() );
+			out["collision_type"] = static_cast<double>( triSoup->CollisionType() );
+			out["value"] = static_cast<double>( triSoup->CollisionType() ); // legacy alias
 			out["nonsolid"] = triSoup->IsNonsolid();
 			return out;
 		} );

@@ -60,10 +60,35 @@
 
 class TriSoupInstance;
 
-// Surface flag bits shared with the map/compiler flag set; trisoupDef will
-// serialize the same three integers brushDef faces carry (contents, surface,
-// value). In-memory only for now.
-constexpr int c_trisoupSurfaceFlagNonsolid = 0x4000; // SURF_NONSOLID
+// Collision type of a trisoup primitive, mirrored from makebsp's
+// modelCategory_t (qbsp.h). The numeric values are persisted in trisoupDef's
+// third flag int (the brushDef/patchDef "value" slot), so the ordering must
+// stay append-only in both codebases. New trisoups default to Extrude; 0
+// (MC_NONE) also covers unset/legacy values.
+enum class TriSoupCollisionType : int
+{
+	None = 0,         // MC_NONE: render-only, no collision
+	Object = 1,       // MC_OBJECT
+	Wrap = 2,         // MC_WRAP
+	Terrain = 3,      // MC_TERRAIN
+	Extrude = 4,      // MC_EXTRUDE
+	ObjectDetail = 5, // MC_OBJECTDETAIL
+	WrapDetail = 6,   // MC_WRAPDETAIL
+};
+
+inline const char* TriSoup_CollisionTypeName( int collisionType ){
+	switch ( static_cast<TriSoupCollisionType>( collisionType ) )
+	{
+	case TriSoupCollisionType::None: return "None";
+	case TriSoupCollisionType::Object: return "Object";
+	case TriSoupCollisionType::Wrap: return "Wrap";
+	case TriSoupCollisionType::Terrain: return "Terrain";
+	case TriSoupCollisionType::Extrude: return "Extrude";
+	case TriSoupCollisionType::ObjectDetail: return "Object Detail";
+	case TriSoupCollisionType::WrapDetail: return "Wrap Detail";
+	}
+	return "Unknown";
+}
 
 void TriSoup_addTextureChangedCallback( const SignalHandler& handler );
 void TriSoup_textureChanged();
@@ -324,9 +349,9 @@ private:
 			const CopiedString& shader,
 			int contentFlags,
 			int surfaceFlags,
-			int value ) :
+			int collisionType ) :
 			m_vertices( vertices ), m_faces( faces ), m_triangles( triangles ), m_nextId( nextId ), m_indices( indices ),
-			m_shader( shader ), m_contentFlags( contentFlags ), m_surfaceFlags( surfaceFlags ), m_value( value ){
+			m_shader( shader ), m_contentFlags( contentFlags ), m_surfaceFlags( surfaceFlags ), m_collisionType( collisionType ){
 		}
 
 		void release() override {
@@ -341,7 +366,7 @@ private:
 		CopiedString m_shader;
 		int m_contentFlags;
 		int m_surfaceFlags;
-		int m_value;
+		int m_collisionType;
 	};
 
 	scene::Node* m_node;
@@ -378,11 +403,12 @@ private:
 	CopiedString m_shader;
 	Shader* m_state;
 	// Same three integers as brushDef face flags (contents, surface, value).
-	// Currently only surface flags are used (NONSOLID); trisoupDef will persist
-	// all three once native trisoup serialization lands.
+	// trisoupDef will persist all three; the third slot holds the collision
+	// type (TriSoupCollisionType) instead of a shader value. New primitives
+	// default to Extrude.
 	int m_contentFlags = 0;
 	int m_surfaceFlags = 0;
-	int m_value = 0;
+	int m_collisionType = static_cast<int>( TriSoupCollisionType::Extrude );
 
 	void captureShader(){
 		m_state = GlobalShaderCache().capture( m_shader.c_str() );
@@ -458,7 +484,7 @@ public:
 		m_state( 0 ),
 		m_contentFlags( other.m_contentFlags ),
 		m_surfaceFlags( other.m_surfaceFlags ),
-		m_value( other.m_value ){
+		m_collisionType( other.m_collisionType ){
 		captureShader();
 		rebuildEdges();
 		revertTransform();
@@ -701,23 +727,23 @@ public:
 	int SurfaceFlags() const {
 		return m_surfaceFlags;
 	}
-	int Value() const {
-		return m_value;
+	int CollisionType() const {
+		return m_collisionType;
 	}
 	bool IsNonsolid() const {
-		return ( m_surfaceFlags & c_trisoupSurfaceFlagNonsolid ) != 0;
+		return m_collisionType == static_cast<int>( TriSoupCollisionType::None );
 	}
-	// Sets the primitive's map flags (content, surface, value). No-op when
-	// unchanged so callers do not create empty undo entries; undoable and
+	// Sets the primitive's map flags (content, surface, collision type). No-op
+	// when unchanged so callers do not create empty undo entries; undoable and
 	// in-memory only until trisoupDef serialization exists.
-	void SetFlags( int contentFlags, int surfaceFlags, int value ){
-		if ( m_contentFlags == contentFlags && m_surfaceFlags == surfaceFlags && m_value == value ) {
+	void SetFlags( int contentFlags, int surfaceFlags, int collisionType ){
+		if ( m_contentFlags == contentFlags && m_surfaceFlags == surfaceFlags && m_collisionType == collisionType ) {
 			return;
 		}
 		undoSave();
 		m_contentFlags = contentFlags;
 		m_surfaceFlags = surfaceFlags;
-		m_value = value;
+		m_collisionType = collisionType;
 		TriSoup_textureChanged();
 		SceneChangeNotify();
 	}
@@ -908,7 +934,7 @@ public:
 	}
 	UndoMemento* exportState() const override {
 		return new SavedState( m_vertices, m_faces, m_triangles, m_nextId, m_indices, m_shader,
-			m_contentFlags, m_surfaceFlags, m_value );
+			m_contentFlags, m_surfaceFlags, m_collisionType );
 	}
 	void importState( const UndoMemento* state ) override {
 		undoSave();
@@ -923,7 +949,7 @@ public:
 		m_indices = other.m_indices;
 		m_contentFlags = other.m_contentFlags;
 		m_surfaceFlags = other.m_surfaceFlags;
-		m_value = other.m_value;
+		m_collisionType = other.m_collisionType;
 		rebuildVertexLookup();
 		rebuildTriangleLookup();
 		rebuildEdges();

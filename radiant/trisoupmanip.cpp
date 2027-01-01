@@ -773,6 +773,43 @@ void TriSoup_AverageNormals(){
 	GlobalSceneGraph().traverse( TriSoupAverageNormalsWalker() );
 }
 
+class TriSoupSetCollisionTypeWalker final : public scene::Graph::Walker
+{
+	const int m_collisionType;
+public:
+	explicit TriSoupSetCollisionTypeWalker( int collisionType ) :
+		m_collisionType( collisionType ){
+	}
+	bool pre( const scene::Path& path, scene::Instance& instance ) const override {
+		if ( !path.top().get().visible() ) {
+			return true;
+		}
+		TriSoupInstance* triSoupInstance = InstanceTypeCast<TriSoupInstance>::cast( instance );
+		if ( triSoupInstance == 0 || !Instance_isSelected( instance ) ) {
+			return true;
+		}
+		TriSoup* triSoup = Node_getTriSoup( path.top().get() );
+		if ( triSoup == 0 || triSoup->CollisionType() == m_collisionType ) {
+			return true;
+		}
+		triSoup->SetFlags( triSoup->ContentFlags(), triSoup->SurfaceFlags(), m_collisionType );
+		return true;
+	}
+};
+
+void TriSoup_SetCollisionTypeSelected_Internal( int collisionType ){
+	UndoableCommand undo( "trisoupSetCollisionType" );
+	GlobalSceneGraph().traverse( TriSoupSetCollisionTypeWalker( collisionType ) );
+}
+
+void TriSoup_CollisionNone(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::None ) ); }
+void TriSoup_CollisionObject(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::Object ) ); }
+void TriSoup_CollisionWrap(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::Wrap ) ); }
+void TriSoup_CollisionTerrain(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::Terrain ) ); }
+void TriSoup_CollisionExtrude(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::Extrude ) ); }
+void TriSoup_CollisionObjectDetail(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::ObjectDetail ) ); }
+void TriSoup_CollisionWrapDetail(){ TriSoup_SetCollisionTypeSelected_Internal( static_cast<int>( TriSoupCollisionType::WrapDetail ) ); }
+
 class TriSoupSetShaderWalker final : public scene::Graph::Walker
 {
 	const char* m_shader;
@@ -1140,6 +1177,13 @@ void TriSoup_registerCommands(){
 	GlobalCommands_insert( "TriSoupAutoUVPlanarAxis", makeCallbackF( TriSoup_AutoUVPlanarAxis ) );
 	GlobalCommands_insert( "TriSoupSetNormalsToFace", makeCallbackF( TriSoup_SetNormalsToFace ) );
 	GlobalCommands_insert( "TriSoupAverageNormals", makeCallbackF( TriSoup_AverageNormals ) );
+	GlobalCommands_insert( "TriSoupCollisionNone", makeCallbackF( TriSoup_CollisionNone ) );
+	GlobalCommands_insert( "TriSoupCollisionObject", makeCallbackF( TriSoup_CollisionObject ) );
+	GlobalCommands_insert( "TriSoupCollisionWrap", makeCallbackF( TriSoup_CollisionWrap ) );
+	GlobalCommands_insert( "TriSoupCollisionTerrain", makeCallbackF( TriSoup_CollisionTerrain ) );
+	GlobalCommands_insert( "TriSoupCollisionExtrude", makeCallbackF( TriSoup_CollisionExtrude ) );
+	GlobalCommands_insert( "TriSoupCollisionObjectDetail", makeCallbackF( TriSoup_CollisionObjectDetail ) );
+	GlobalCommands_insert( "TriSoupCollisionWrapDetail", makeCallbackF( TriSoup_CollisionWrapDetail ) );
 	GlobalToggles_insert( "TrisoupShowTrianglesOverlay", makeCallbackF( TriSoup_ToggleShowTrianglesOverlay ), ToggleItem::AddCallbackCaller( g_trisoupShowTrianglesOverlay_item ) );
 }
 
@@ -1166,6 +1210,60 @@ void TriSoup_constructMenu( QMenu* menu ){
 		QMenu* normalsMenu = menu->addMenu( "Normals" );
 		create_menu_item_with_mnemonic( normalsMenu, "Set Normals to Face", "TriSoupSetNormalsToFace" );
 		create_menu_item_with_mnemonic( normalsMenu, "Average Normals", "TriSoupAverageNormals" );
+	}
+	{
+		QMenu* collisionMenu = menu->addMenu( "Collision Type" );
+		struct CollisionMenuEntry {
+			int m_type;
+			const char* m_command;
+		};
+		const CollisionMenuEntry entries[] = {
+			{ static_cast<int>( TriSoupCollisionType::None ), "TriSoupCollisionNone" },
+			{ static_cast<int>( TriSoupCollisionType::Object ), "TriSoupCollisionObject" },
+			{ static_cast<int>( TriSoupCollisionType::Wrap ), "TriSoupCollisionWrap" },
+			{ static_cast<int>( TriSoupCollisionType::Terrain ), "TriSoupCollisionTerrain" },
+			{ static_cast<int>( TriSoupCollisionType::Extrude ), "TriSoupCollisionExtrude" },
+			{ static_cast<int>( TriSoupCollisionType::ObjectDetail ), "TriSoupCollisionObjectDetail" },
+			{ static_cast<int>( TriSoupCollisionType::WrapDetail ), "TriSoupCollisionWrapDetail" },
+		};
+		std::vector<QAction*> actions;
+		for ( const CollisionMenuEntry& entry : entries )
+		{
+			auto* action = collisionMenu->addAction( TriSoup_CollisionTypeName( entry.m_type ) );
+			action->setCheckable( true );
+			const char* commandName = entry.m_command;
+			QObject::connect( action, &QAction::triggered, [commandName](){
+				GlobalCommands_find( commandName ).m_callback();
+			} );
+			actions.push_back( action );
+		}
+		QObject::connect( collisionMenu, &QMenu::aboutToShow, [collisionMenu, actions, entries](){
+			int current = -1;
+			bool mixed = false;
+			Scene_forEachSelectedTriSoupInstance( [&]( TriSoupInstance& instance ){
+				if ( !instance.path().top().get().visible() ) {
+					return;
+				}
+				TriSoup* triSoup = Node_getTriSoup( instance.path().top().get() );
+				if ( triSoup == nullptr ) {
+					return;
+				}
+				const int type = triSoup->CollisionType();
+				if ( current < 0 ) {
+					current = type;
+				}
+				else if ( type != current ) {
+					mixed = true;
+				}
+			} );
+			for ( std::size_t i = 0; i != actions.size(); ++i )
+			{
+				actions[i]->setChecked( !mixed && current >= 0 && entries[i].m_type == current );
+			}
+			collisionMenu->setTitle( ( current < 0 || mixed )
+				? QStringLiteral( "Collision Type" )
+				: QStringLiteral( "Collision Type (%1)" ).arg( TriSoup_CollisionTypeName( current ) ) );
+		} );
 	}
 	menu->addSeparator();
 	create_check_menu_item_with_mnemonic( menu, "Show triangles overlay", "TrisoupShowTrianglesOverlay" );

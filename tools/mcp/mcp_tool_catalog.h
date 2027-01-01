@@ -366,8 +366,8 @@ inline constexpr ToolDef kTools[] = {
 	  R"({"type":"object","properties":{"handle":{"type":"string"},"corners":{"type":"array"},"polygon":{"type":"integer"},"vertex_id":{"type":"integer"},"translate_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scale":{},"rotate_deg":{"type":"number"},"pivot_uv":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["handle"],"additionalProperties":false})",
 	  false, false, false },
 	{ McpTools::kSetTrisoupFlags, "Set trisoup flags",
-	  "Set the trisoup primitive's map flags (same three integers as brushDef face flags, in-memory only until trisoupDef serialization): content_flags, surface_flags, value. Omitted fields keep their current values. nonsolid is a convenience boolean that sets or clears the SURF_NONSOLID bit (0x4000) in surface_flags (applied after surface_flags if both are given). No-op-safe undoable. Trisoup branch only.",
-	  R"({"type":"object","properties":{"handle":{"type":"string"},"content_flags":{"type":"integer"},"surface_flags":{"type":"integer"},"value":{"type":"integer"},"nonsolid":{"type":"boolean"}},"required":["handle"],"additionalProperties":false})",
+	  "Set the trisoup primitive's map flags (same three integers as brushDef face flags, in-memory only until trisoupDef serialization): content_flags, surface_flags, and collision_type in the third slot (makebsp modelCategory_t enum: 0 none, 1 object, 2 wrap, 3 terrain, 4 extrude, 5 objectdetail, 6 wrapdetail; new trisoups default to extrude). Legacy alias value sets the same slot. nonsolid is a convenience boolean mapping true->collision none, false->extrude (applied last). Omitted fields keep current values. No-op-safe undoable. Trisoup branch only.",
+	  R"({"type":"object","properties":{"handle":{"type":"string"},"content_flags":{"type":"integer"},"surface_flags":{"type":"integer"},"collision_type":{"type":"integer"},"value":{"type":"integer"},"nonsolid":{"type":"boolean"}},"required":["handle"],"additionalProperties":false})",
 	  false, false, false },
 #endif
 };
