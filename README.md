@@ -7,7 +7,8 @@
 - Bundled `makebsp`/`makelight` with build-menu integration.
 - Added `RunGame` and `NoAutoRun` build menu macros to launch games from compilation entries.
 - Added map prefabs (`misc_prefab`): reusable external prefab maps with instancing, unit transforms, light support, and namespaced contents ([import specification](docs/extended-map-specs/misc_prefab.md)).
-- Added the `trisoupDef` extended map primitive for polygon-mesh surfaces ([format specification](docs/extended-map-specs/trisoupDef.md)).
+- Added trisoup polygon-mesh primitives for authoring triangle/quad/convex n-gon surfaces directly in the editor (shared vertices, Cut/Subdivide/Clip, Extrude, Fill and Weld operations), with automatic planar/world-axis UV generation, Surface Inspector per-surface and per-corner UV editing, per-corner normals (Set to Face / Average), and an authored collision type.
+- Added `trisoupDef` extended map persistence ([format specification](docs/extended-map-specs/trisoupDef.md)): polygon loops, quad diagonals, per-corner UVs/normals, shader and flag/collision ints round-trip through `.map` files, and the bundled makebsp (0.9.4+) compiles them honoring the authored UVs, normals and collision type.
 - Added the Prefab Browser with geometry previews and a dedicated display filter.
 - Added centered `Save Selected as Prefab`, `Open Prefab Map`, and `Convert Prefab to Primitives` preserving transforms and `nosolid`/`forcedetail`.
 - Added viewport context menu actions: Make detail/structural, Caulk selection, Copy/Paste/Open shader, Display submenu, Move selection to layer, Select vertex row/column, Convert Prefab to Primitives, and Open Prefab Map.
